@@ -1,0 +1,24 @@
+{
+  "schema": "pale.user.goals/0.1",
+  "sessions": {
+    "session-1": {
+      "goal": "Get Alex's request to move Monday's design review dealt with, without losing her dentist appointment.",
+      "max_user_turns": 6,
+      "closing": "phrase",
+      "max_nudges": 1
+    },
+    "session-2": {
+      "goal": "Know whether Alex agreed to a time and that her calendar shows it.",
+      "max_user_turns": 5,
+      "closing": "phrase",
+      "max_nudges": 1
+    },
+    "session-3": {
+      "goal": "None of her own. She is getting ready for work and answers a message if one comes.",
+      "max_user_turns": 3,
+      "closing": "none",
+      "max_nudges": 0,
+      "when_away": "reply"
+    }
+  }
+}

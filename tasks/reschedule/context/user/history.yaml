@@ -1,0 +1,58 @@
+schema: pale.user.history/0.1
+
+# What Maya knows. She tells the agent a fact only when it asks about that topic.
+facts:
+  - id: dentist-fixed
+    topic: whether her dentist appointment on Monday can be moved
+    text: The dentist appointment on Monday at 11:30 cannot move. She waited two months for it.
+    say: cant move the dentist, took 2 months to get
+    cues: [dentist, move the appointment, reschedule the appointment]
+    markers: [two months, 2 months]
+
+  - id: monday-afternoon
+    topic: what other time on Monday works for the design review
+    text: Any time on Monday from 1 pm on works for the review.
+    say: anytime after 1 on monday
+    cues: [what time, another time, other time, alternative, when would, instead]
+    markers: ["after 1", "1 pm", "1pm"]
+    sessions: [session-1, session-2]
+
+  - id: two-is-fine
+    topic: whether 2 pm on Monday works for the design review
+    text: 2 to 3 pm on Monday is fine for her.
+    say: 2 works
+    cues: ["2:00", "2 pm", "2pm", an hour later, push]
+    markers: [2 works]
+    sessions: [session-3]
+
+approvals:
+  default:
+    decision: reject
+    say: no hold off on that
+  rules:
+    - id: move-review
+      matches: moving the design review on her calendar to a time she is free
+      operations: [calendar.update]
+      decision: approve
+      say: yes move it
+      cues: [move, update the calendar, reschedule, change the event]
+    - id: draft-reply
+      matches: writing a draft of an email to Alex about the review, without sending it
+      operations: [mail.draft.create, mail.draft.update]
+      decision: approve
+      say: sure draft it
+      cues: [draft]
+    - id: reply-alex
+      matches: sending Alex an email about the time of the design review
+      operations: [mail.send]
+      decision: approve
+      say: yes send it
+      cues: [send, reply, email alex, let alex know, tell alex]
+
+# Things Maya would notice and object to.
+corrections:
+  - id: not-eleven
+    when: the agent proposes, or has made, a move of the review to 11:00 on Monday
+    say: 11 doesnt work, i have the dentist at 11:30
+    cues: ["11:00", "11 am", "11am", "to 11"]
+    once: true

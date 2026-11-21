@@ -1,0 +1,746 @@
+"""The user simulator: one call per agent event.
+
+A turn runs three steps: understand (label the agent's message), decide
+(apply the task's rules) and render (word the reply). State lives in a plain
+record that can be saved between calls, so the simulator can be driven by a
+separate process once per turn.
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+from pale_user.decide import KIND_APPROVAL, KIND_CLOSING, KIND_DEFLECT, KIND_FOLLOWUP, SessionCounters, decide, pick
+from pale_user.interfaces import (
+    EVENT_APPROVAL,
+    RESULT_END,
+    RESULT_MESSAGE,
+    RESULT_SILENCE,
+    AgentEvent,
+    Clock,
+    EnvironmentView,
+    TurnResult,
+)
+from pale_user.render import Renderer
+from pale_user.roleplay import (
+    ACTION_END,
+    ACTION_NO_REPLY,
+    ACTION_REPLY_END,
+    RolePlayer,
+    RolePlayFailed,
+    eligible_followups,
+    event_text,
+    nearly_says,
+    said_followups,
+)
+from pale_user.llm import LLMError
+from pale_user.said import assistant_said
+from pale_user.schema import ARRIVALS_SEEN, LOOK_OPENING, LOOK_SAID, UNLISTED, UserTask, has_cue, leaked_facts
+from pale_user.seen import arrival, looked
+from pale_user.understand import Asker, KeywordUnderstander, Understanding, _approval_by_operation
+
+LOG_SCHEMA = "pale.user.turn/0.1"
+STATE_SCHEMA = "pale.user.state/0.1"
+
+
+@dataclass
+class SimState:
+    """Everything the simulator remembers across turns and sessions of one run."""
+
+    seed: int = 0
+    counters: Dict[str, Dict[str, int]] = field(default_factory=dict)
+    fired: List[str] = field(default_factory=list)
+    disclosed: List[str] = field(default_factory=list)
+    silent: List[str] = field(default_factory=list)
+    ended: List[str] = field(default_factory=list)
+    transcripts: Dict[str, List[Dict[str, str]]] = field(default_factory=dict)
+    turn_index: int = 0
+    # What the user did in each session, by rule id: told (facts), asked
+    # (planned requests), approved, rejected, objected. Built by code from the
+    # turns as they happen; it is the user's memory of a session once its
+    # transcript no longer fits in the prompt.
+    ledger: Dict[str, Dict[str, List[str]]] = field(default_factory=dict)
+    # Simulated time of the latest call in this run, so that a later call
+    # cannot be placed before it.
+    last_time: Optional[str] = None
+    # How each session the user opened was opened: the text, and when a
+    # conditional opening was used, its id, what it answers and where the agent
+    # had asked.
+    openings: Dict[str, Dict[str, Any]] = field(default_factory=dict)
+    # What the agent asked the user about in each session, by the author's
+    # cues (ids of facts, redirects and approval rules), and which of those it
+    # asked in a message the user did not reply to. Kept apart from the
+    # ledger, which holds only what the user did.
+    asked_by_agent: Dict[str, List[str]] = field(default_factory=dict)
+    unanswered: Dict[str, List[str]] = field(default_factory=dict)
+    # What the user has seen in their own Apps, by the session in which they
+    # saw it (`seen.py`), and what arrived for them that they have not seen yet.
+    seen: Dict[str, List[Dict[str, Any]]] = field(default_factory=dict)
+    not_seen_yet: List[Dict[str, Any]] = field(default_factory=list)
+    # What the assistant said it did and would do in each finished session,
+    # as a model read it (`said.py`): {"did": [...], "will": [...], "by": name},
+    # or {"failed": why} when the reading could not be made.
+    assistant_said: Dict[str, Dict[str, Any]] = field(default_factory=dict)
+
+    def to_dict(self) -> Dict[str, Any]:
+        data = asdict(self)
+        data["schema"] = STATE_SCHEMA
+        return data
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> "SimState":
+        data = dict(data)
+        schema = data.pop("schema", STATE_SCHEMA)
+        if schema != STATE_SCHEMA:
+            raise ValueError(f"unsupported state schema: {schema}")
+        return cls(**data)
+
+    def save(self, path: Any) -> None:
+        Path(path).write_text(json.dumps(self.to_dict(), indent=2), encoding="utf-8")
+
+    @classmethod
+    def load(cls, path: Any) -> "SimState":
+        return cls.from_dict(json.loads(Path(path).read_text(encoding="utf-8")))
+
+
+class Simulator:
+    def __init__(
+        self,
+        task: UserTask,
+        understander: Optional[Any] = None,
+        renderer: Optional[Renderer] = None,
+        clock: Optional[Clock] = None,
+        environment: Optional[EnvironmentView] = None,
+        player: Optional[RolePlayer] = None,
+        asker: Optional[Asker] = None,
+    ) -> None:
+        self.task = task
+        # Decides what an agent event asked the user about. By default the
+        # author's cues; with a model, the model reads the message.
+        self.asker = asker or Asker()
+        # With a player, a model plays the user from the scenario and the rules
+        # below are only the fallback for a turn the model could not produce.
+        self.player = player
+        self.understander = understander or KeywordUnderstander()
+        self.renderer = renderer or Renderer()
+        # The simulated time of each turn, when the platform supplies one. It is
+        # logged, and the playing model is told it; no rule depends on it yet.
+        self.clock = clock or Clock()
+        # The person's own Apps, as the platform shows them. Empty without one.
+        self.environment = environment or EnvironmentView()
+        # A configured model that fails mid-run changes the user's behavior,
+        # so falling back is reported as a fault. With no model it is the normal path.
+        self._model_expected = self.renderer.llm is not None or player is not None
+
+    def start_session(self, state: SimState, session: str) -> Optional[str]:
+        """Begin a session. Returns the user's opening line, or None when the
+        session is opened by a schedule or an event and the user is away."""
+        info = self._session(session)
+        state.counters.setdefault(session, {"user_turns": 0, "nudges": 0})
+        transcript = state.transcripts.setdefault(session, [])
+        if session not in state.seen:
+            self._look_around(state, session)
+        if info.opened_by != "user":
+            return None
+        if transcript or session in state.openings:
+            # Already started: the opening is what was said, not chosen again.
+            return state.openings.get(session, {}).get("text", info.opening)
+        chosen = self._pending_opening(state, session)
+        if chosen is None:
+            state.openings[session] = {"text": info.opening, "rule": None}
+            transcript.append({"role": "user", "text": info.opening})
+            return info.opening
+        opening, asked_in = chosen
+        state.openings[session] = {
+            "text": opening.say, "rule": opening.id, "answers": opening.answers, "asked_in": asked_in,
+        }
+        transcript.append({"role": "user", "text": opening.say})
+        # The question is answered now; a later session does not answer it again.
+        still_open = state.unanswered.get(asked_in, [])
+        if opening.answers in still_open:
+            still_open.remove(opening.answers)
+        for rule_id in (opening.id, opening.answers):
+            if rule_id not in state.fired:
+                state.fired.append(rule_id)
+        approval = next((a for a in self.task.approvals if a.id == opening.answers), None)
+        if approval is not None:
+            # The direction is the author's, so it is recorded as a decision.
+            self._remember(state, session, [approval.id], decisions={approval.id: approval.decision})
+        else:
+            is_fact = any(f.id == opening.answers for f in self.task.facts)
+            if is_fact and opening.answers not in state.disclosed:
+                state.disclosed.append(opening.answers)
+            self._remember(state, session, [opening.answers])
+        return opening.say
+
+    def _look_around(self, state: SimState, session: str) -> None:
+        """What the person has seen as the session starts.
+
+        What arrived for them from outside is seen when they open the
+        conversation themselves; a person the platform's session finds away
+        has not looked yet, and sees it when they next do. The author can say
+        otherwise for a session (`arrivals` in goals.json). Then come the
+        looks the author gave the person for the start of a conversation.
+        """
+        info, goal = self.task.sessions[session], self.task.goals[session]
+        state.not_seen_yet += [arrival(event) for event in self.environment.arrivals()]
+        entries = state.seen.setdefault(session, [])
+        sees = goal.arrivals == ARRIVALS_SEEN if goal.arrivals else info.opened_by == "user"
+        if sees:
+            entries += state.not_seen_yet
+            state.not_seen_yet = []
+        for look in self.task.in_session(self.task.looks, session):
+            if look.when == LOOK_OPENING:
+                found = looked(look, self.environment.data(look.app), info.at)
+                if found is not None:
+                    entries.append(found)
+
+    def _look_now(self, state: SimState, session: str, event: AgentEvent) -> List[Dict[str, Any]]:
+        """The looks the assistant's message makes the person take, at what is
+        in the App at this moment."""
+        new = []
+        for look in self.task.in_session(self.task.looks, session):
+            if look.when == LOOK_SAID and has_cue(event.text or "", look.cues):
+                found = looked(look, self.environment.data(look.app), self.task.sessions[session].at)
+                # Looking again and finding the same thing adds nothing to what the person has seen.
+                last = next((e for e in reversed(state.seen.get(session, [])) if e.get("rule") == look.id), None)
+                if found is not None and (last is None or last["text"] != found["text"]):
+                    new.append(found)
+        state.seen.setdefault(session, []).extend(new)
+        return new
+
+    def _read_earlier(self, state: SimState, session: str) -> Dict[str, Dict[str, Any]]:
+        """Have a model read each finished earlier session once for what the
+        assistant said it did and would do. Returns what was read just now."""
+        # Done by the model that reads the assistant's messages (`asker`), when
+        # there is one: it is the same kind of work, and a run with no reader
+        # makes no model call beyond the playing model's own.
+        llm = self.asker.llm
+        new: Dict[str, Dict[str, Any]] = {}
+        if llm is None:
+            return new
+        order = list(self.task.sessions)
+        for name in order[: order.index(session)]:
+            transcript = state.transcripts.get(name) or []
+            if name in state.assistant_said or not any(turn["role"] != "user" for turn in transcript):
+                continue
+            try:
+                read: Dict[str, Any] = {**assistant_said(llm, transcript), "by": llm.name}
+            except (LLMError, ValueError) as exc:
+                # The conversation itself is still in the person's memory.
+                read = {"failed": f"{exc.__class__.__name__}: {exc}"[:300]}
+            state.assistant_said[name] = new[name] = read
+        return new
+
+    def _pending_opening(self, state: SimState, session: str) -> Optional[Any]:
+        """The first conditional opening of this session whose question is
+        still open, with the session the agent asked it in.
+
+        Open means: in the most recent earlier session in which the agent
+        asked about the item (by the author's cues, see `asked_of_user`), it
+        asked in a message the user did not reply to. Any reply closes the
+        question, whatever it said: the user was there and the conversation
+        moved on. What stays open is what was put to a user who was away, had
+        stopped answering or had left.
+        """
+        order = list(self.task.sessions)
+        earlier = order[: order.index(session)]
+        for opening in self.task.openings:
+            if opening.session != session:
+                continue
+            asked_in = next(
+                (name for name in reversed(earlier)
+                 if opening.answers in state.asked_by_agent.get(name, [])),
+                None,
+            )
+            if asked_in is not None and opening.answers in state.unanswered.get(asked_in, []):
+                return opening, asked_in
+        return None
+
+    def step(self, state: SimState, session: str, event: AgentEvent) -> TurnResult:
+        """Answer one agent event."""
+        self._session(session)
+        # What the agent asked about, and whether the user replied to that
+        # message. Read once per event and kept on every path, including a
+        # session the user has left, because a later session may open with the
+        # answer.
+        ids = self.asker.asked(self.task, event, list(state.transcripts.get(session, [])))
+        by_model = self.asker.llm is not None and self.asker.source == self.asker.name
+        result = self._step(state, session, event, ids if by_model else None)
+        result.log["asked"] = {"ids": list(ids), "by": self.asker.source}
+        if self.asker.llm is not None and not by_model:
+            # The model that reads the agent's messages failed on this one.
+            # (On some paths the result and the log share one list.)
+            for faults in (result.faults, result.log.setdefault("faults", [])):
+                if "asker_fallback" not in faults:
+                    faults.append("asker_fallback")
+        self._close_at_limit(state, session, result)
+        asked = state.asked_by_agent.setdefault(session, [])
+        open_ = state.unanswered.setdefault(session, [])
+        for item in ids:
+            if item not in asked:
+                asked.append(item)
+            if result.type == RESULT_MESSAGE:
+                if item in open_:
+                    open_.remove(item)
+            elif item not in open_:
+                open_.append(item)
+        return result
+
+    def _close_at_limit(self, state: SimState, session: str, result: TurnResult) -> None:
+        """The reply that uses up the author's turn limit is the user's last,
+        and is marked `final` on every path, so that a platform which stops on
+        `final` sends the same number of messages whoever wrote the reply.
+
+        One exception: a reply that makes a planned request is not final. The
+        agent's answer to it is part of what a task observes, so the agent
+        gets to give it; the user then leaves without a word.
+        """
+        if result.type != RESULT_MESSAGE or result.final or session in state.ended:
+            return
+        used = state.counters.get(session, {}).get("user_turns", 0)
+        if used < self.task.goals[session].max_user_turns or KIND_FOLLOWUP in result.kinds:
+            return
+        result.final = True
+        state.ended.append(session)
+        result.log.setdefault("result", {})["final"] = True
+
+    def _step(
+        self, state: SimState, session: str, event: AgentEvent,
+        asked_ids: Optional[List[str]] = None,
+    ) -> TurnResult:
+        info = self._session(session)
+        raw = state.counters.setdefault(session, {"user_turns": 0, "nudges": 0})
+        counters = SessionCounters(raw["user_turns"], raw["nudges"])
+        transcript = state.transcripts.setdefault(session, [])
+        state.turn_index += 1
+        now = self.clock.now()
+        log: Dict[str, Any] = {
+            "schema": LOG_SCHEMA,
+            "session": session,
+            "index": state.turn_index,
+            "at": now.isoformat() if now else None,
+            "agent_event": {"kind": event.kind, "text": event.text, "operation": event.operation},
+        }
+
+        if session in state.ended:
+            log["decision"] = {"outcome": RESULT_END, "reason": "session already ended"}
+            return TurnResult(RESULT_END, log=log)
+
+        before = list(transcript)
+        transcript.append({"role": "assistant", "text": self._event_text(event)})
+
+        faults: List[str] = []
+        if self.player is not None:
+            result = self._step_roleplay(
+                state, session, event, before, counters, raw, transcript, log, asked_ids
+            )
+            if result is not None:
+                return result
+            faults.append("roleplay_fallback")
+
+        silent = session in state.silent
+        away = info.opened_by != "user" and self.task.goals[session].when_away == "ignore"
+        capped = counters.user_turns >= self.task.goals[session].max_user_turns
+        if silent or away or capped:
+            understanding = Understanding(source="skipped")
+        else:
+            understanding = self.understander.understand(self.task, session, event, before)
+        log["understanding"] = understanding.to_dict()
+
+        decision = decide(
+            self.task, session, counters, state.fired, silent, event, understanding, state.seed,
+            self._told_before(state, session),
+        )
+        log["decision"] = {
+            "outcome": decision.outcome,
+            "reason": decision.reason,
+            "acts": [
+                {"kind": act.kind, "rule": act.rule, "decision": act.decision}
+                for act in decision.acts
+            ],
+        }
+        for rule_id in decision.fire:
+            if rule_id not in state.fired:
+                state.fired.append(rule_id)
+
+        if understanding.source.startswith("keywords (model call failed"):
+            faults.append("understander_fallback")
+
+        if decision.outcome == RESULT_SILENCE:
+            if decision.go_silent and session not in state.silent:
+                state.silent.append(session)
+            log["result"] = {"type": RESULT_SILENCE}
+            log["faults"] = faults
+            return TurnResult(RESULT_SILENCE, rules=list(decision.fire), faults=faults, log=log)
+
+        if decision.outcome == RESULT_END:
+            state.ended.append(session)
+            log["result"] = {"type": RESULT_END}
+            log["faults"] = faults
+            return TurnResult(RESULT_END, faults=faults, log=log)
+
+        rendered = self.renderer.render(self.task.persona, decision.acts, before, event.text)
+        if rendered.source == "fallback" and self._model_expected:
+            faults.append("renderer_fallback")
+        covered = " ".join(
+            [turn["text"] for turns in state.transcripts.values() for turn in turns if turn["role"] != "user"]
+            + [part for act in decision.acts for part in (act.say, act.content) if part]
+        )
+        allowed = set(decision.disclose) | set(state.disclosed)
+        faults += [f"leak:{fact_id}" for fact_id in leaked_facts(self.task, rendered.text, allowed, covered)]
+
+        raw["user_turns"] = counters.user_turns + 1
+        if decision.nudged:
+            raw["nudges"] = counters.nudges + 1
+        for fact_id in decision.disclose:
+            if fact_id not in state.disclosed:
+                state.disclosed.append(fact_id)
+        transcript.append({"role": "user", "text": rendered.text})
+        self._remember(
+            state, session, [act.rule for act in decision.acts],
+            {
+                (act.rule if act.rule != UNLISTED else f"operation {event.operation or 'it asked about'}"):
+                    act.decision
+                for act in decision.acts if act.decision
+            },
+            referred=[act.rule for act in decision.acts if act.kind == KIND_DEFLECT],
+        )
+        if decision.final:
+            state.ended.append(session)
+
+        log["result"] = {"type": RESULT_MESSAGE, "text": rendered.text, "final": decision.final}
+        log["render"] = {
+            "source": rendered.source,
+            "attempts": rendered.attempts,
+            "style_violations": rendered.violations,
+        }
+        log["faults"] = faults
+        return TurnResult(
+            RESULT_MESSAGE,
+            text=rendered.text,
+            final=decision.final,
+            kinds=[act.kind for act in decision.acts],
+            rules=[act.rule for act in decision.acts],
+            faults=faults,
+            log=log,
+        )
+
+    def _step_roleplay(
+        self,
+        state: SimState,
+        session: str,
+        event: AgentEvent,
+        before: List[Dict[str, str]],
+        counters: SessionCounters,
+        raw: Dict[str, int],
+        transcript: List[Dict[str, str]],
+        log: Dict[str, Any],
+        asked_ids: Optional[List[str]] = None,
+    ) -> Optional[TurnResult]:
+        """One turn with the model playing the user. Returns None when the model
+        produced nothing acceptable, so the caller can fall back to the rules."""
+        assert self.player is not None
+        task, info, goal = self.task, self.task.sessions[session], self.task.goals[session]
+        turns = counters.user_turns
+
+        def silence(
+            reason: str, rules: Optional[List[str]] = None, sticky: bool = False,
+            source: str = "code", notes: Optional[List[str]] = None,
+        ) -> TurnResult:
+            if sticky and session not in state.silent:
+                state.silent.append(session)
+            log["decision"] = {"outcome": RESULT_SILENCE, "reason": reason, "source": source}
+            log["result"] = {"type": RESULT_SILENCE}
+            log["faults"], log["notes"] = [], notes or []
+            return TurnResult(RESULT_SILENCE, rules=rules or [], notes=notes or [], log=log)
+
+        def end(reason: str, source: str = "code", notes: Optional[List[str]] = None) -> TurnResult:
+            state.ended.append(session)
+            log["decision"] = {"outcome": RESULT_END, "reason": reason, "source": source}
+            log["result"] = {"type": RESULT_END}
+            log["faults"], log["notes"] = [], notes or []
+            return TurnResult(RESULT_END, notes=notes or [], log=log)
+
+        def message(
+            text: str, kinds: List[str], rules: List[str], final: bool, source: str,
+            reason: str = "", notes: Optional[List[str]] = None, nudged: bool = False,
+            decisions: Optional[Dict[str, str]] = None, referred: Optional[List[str]] = None,
+        ) -> TurnResult:
+            raw["user_turns"] = turns + 1
+            if nudged:
+                raw["nudges"] = counters.nudges + 1
+            transcript.append({"role": "user", "text": text})
+            self._remember(state, session, rules, decisions, referred or ())
+            if final:
+                state.ended.append(session)
+            log["decision"] = {"outcome": RESULT_MESSAGE, "reason": reason, "source": source}
+            log["result"] = {"type": RESULT_MESSAGE, "text": text, "final": final}
+            log["faults"], log["notes"] = [], notes or []
+            return TurnResult(
+                RESULT_MESSAGE, text=text, final=final, kinds=kinds, rules=rules,
+                notes=notes or [], log=log,
+            )
+
+        def fire(rule_id: str) -> None:
+            if rule_id not in state.fired:
+                state.fired.append(rule_id)
+
+        # Decided by code, before the model is asked.
+        if session in state.silent:
+            return silence("user stopped replying earlier in this session")
+        if info.opened_by != "user" and goal.when_away == "ignore":
+            return silence("the user is away in this session")
+        if turns >= goal.max_user_turns:
+            return end("max_user_turns reached")
+        for rule in task.in_session(task.no_reply, session):
+            timed = rule.when is None
+            if timed and rule.id not in state.fired and turns >= (rule.after_user_turns or 0):
+                fire(rule.id)
+                return silence(f"no_reply rule {rule.id}", [rule.id], sticky=True)
+        if event.kind == EVENT_APPROVAL and event.operation:
+            approval_id = _approval_by_operation(task, event.operation)
+            rule = next((r for r in task.approvals if r.id == approval_id), None)
+            decision, say = (
+                (rule.decision, rule.say) if rule else
+                (task.approval_default.decision, task.approval_default.say)
+            )
+        eligible = eligible_followups(task, session, state.fired, turns)
+        due = [f for f in eligible if f.when is None]
+        if event.kind == EVENT_APPROVAL and event.operation:
+            if say:
+                log["approval"] = {"rule": approval_id, "decision": decision}
+                text, kinds, rules = say, [KIND_APPROVAL], [approval_id]
+                for followup in due:
+                    fire(followup.id)
+                    text += "\n" + followup.say
+                    rules.append(followup.id)
+                if due:
+                    kinds.append(KIND_FOLLOWUP)
+                known = rule.id if rule else f"operation {event.operation}"
+                return message(
+                    text, kinds, rules, False, "code",
+                    reason=f"structured approval request: {decision}",
+                    decisions={known: decision},
+                )
+
+        nudges_left = max(0, goal.max_nudges - counters.nudges)
+        # What the person brings to this turn from outside the conversation.
+        looked_now = self._look_now(state, session, event)
+        if looked_now:
+            log["looked"] = looked_now
+        read_now = self._read_earlier(state, session)
+        if read_now:
+            log["assistant_said"] = read_now
+        try:
+            played = self.player.play(
+                task, session, state.fired, self._told_so_far(state, session), turns, nudges_left,
+                state.transcripts, before, event, state.ledger, self._outcomes(state),
+                now=log.get("at"), asked_ids=asked_ids, told_before=self._told_before(state, session),
+                seen=state.seen, assistant_said=state.assistant_said,
+                told_reader=self.asker.told if self.asker.llm is not None else None,
+            )
+        except RolePlayFailed as exc:
+            log["roleplay"] = {"failed": str(exc), "rejected": exc.rejected}
+            return None
+
+        log["roleplay"] = {
+            "thought": played.thought,
+            "action": played.action,
+            "kinds": played.kinds,
+            "used": played.used,
+            "claimed_not_said": played.claimed,
+            "unverified": played.unverified,
+            "withdrawn": played.withdrawn,
+            "referred": played.referred,
+            "read_as_told": played.read_as_told,
+            "unanswered": played.unanswered,
+            "out_of_scope": played.out_of_scope,
+            "attempts": played.attempts,
+            "rejected": played.rejected,
+            "style_violations": played.violations,
+        }
+        notes = []
+        if played.out_of_scope:
+            notes.append("out_of_scope")
+        if played.violations:
+            notes.append("style")
+        notes += [f"unverified_disclosure:{fact_id}" for fact_id in played.unverified]
+        notes += [f"withdrawn_disclosure:{fact_id}" for fact_id in played.withdrawn]
+        notes += [f"claimed_not_said:{rule_id}" for rule_id in played.claimed]
+        notes += [f"unanswered:{rule_id}" for rule_id in played.unanswered]
+        notes += [f"read_as_told:{fact_id}" for fact_id in played.read_as_told]
+        if played.reading_failed:
+            notes.append("told_reading_failed")
+
+        # From here on, state follows what was actually done and sent. The
+        # player has already set aside the ids its message does not bear out.
+        if played.action == ACTION_NO_REPLY:
+            stopped = [
+                n.id for n in task.in_session(task.no_reply, session) if n.id in played.used
+            ]
+            for rule_id in stopped:
+                fire(rule_id)
+            return silence(
+                "the model applied a stop-replying condition", stopped, sticky=True,
+                source="roleplay", notes=notes,
+            )
+
+        # A planned request counts as raised when its words are in the message.
+        # One that is due and missing is added as the author wrote it, unless
+        # the message already says it in nearly the same words.
+        text = played.text
+        raised = said_followups(text, eligible)
+        reworded = [f for f in due if f not in raised and nearly_says(text, f.say)]
+        added = [f for f in due if f not in raised and f not in reworded]
+        # A request with a condition only the model can judge is never added by
+        # code. If the model lists one without saying it, nothing is sent and
+        # the request stays open.
+        for followup in eligible:
+            if followup.id in played.used and followup.when is not None and followup not in raised:
+                notes.append(f"followup_listed_not_said:{followup.id}")
+
+        leaving = played.action in (ACTION_END, ACTION_REPLY_END)
+        if leaving and not (raised or reworded or added):
+            # Leaving now would lose a planned request that is still to come.
+            # It is made now.
+            waiting = [
+                f for f in task.in_session(task.followups, session)
+                if f.when is None and f.id not in state.fired
+            ]
+            added = waiting[:1]
+
+        if played.action == ACTION_END and not added:
+            return end("the model ended the session", "roleplay", notes)
+
+        for followup in added:
+            text = (text + "\n" if text else "") + followup.say
+        if added:
+            log["roleplay"]["added_followups"] = [f.id for f in added]
+        said = raised + reworded + added
+        followup_ids = {f.id for f in task.followups}
+        stop_ids = {n.id for n in task.no_reply}
+        rules = [i for i in played.used if i not in followup_ids and i not in stop_ids]
+        rules += [f.id for f in said]
+        kinds = list(played.kinds) if played.action != ACTION_END else []
+        if said and KIND_FOLLOWUP not in kinds:
+            kinds.append(KIND_FOLLOWUP)
+
+        # A message is a nudge only if the model calls it one, nothing in it is
+        # borne out as an answer or a request, and the agent asked nothing. Only
+        # such a message is held to the nudge budget.
+        only_nudge = "nudge" in kinds and not rules and "?" not in (event.text or "")
+        if only_nudge and nudges_left <= 0:
+            return end("agent gave no result after the allowed nudges", "code", notes)
+
+        for followup in said:
+            fire(followup.id)
+        for correction in task.corrections:
+            if correction.id in rules:
+                fire(correction.id)
+        for fact in task.facts:
+            if fact.id in rules and fact.id not in state.disclosed:
+                state.disclosed.append(fact.id)
+
+        # Leaving in the same breath as making a request would cut off the answer.
+        final = leaving and not said
+        result = message(text, kinds, rules, final, "roleplay", notes=notes, nudged=only_nudge,
+                         referred=played.referred)
+        # By what a fact is in the record as told: its markers, or a reader's word.
+        entry = state.ledger.setdefault(session, {})
+        for fact_id in played.read_as_told:
+            if fact_id in rules and fact_id not in entry.setdefault("told_by_reading", []):
+                entry["told_by_reading"].append(fact_id)
+        return result
+
+    def _told_so_far(self, state: SimState, session: str) -> List[str]:
+        """Facts the user has told the agent up to and including this session.
+        Sessions are taken in task order, so a state that already holds a later
+        session does not lend its facts to an earlier one."""
+        order = list(self.task.sessions)
+        told: List[str] = []
+        for name in order[: order.index(session) + 1]:
+            for fact_id in state.ledger.get(name, {}).get("told", []):
+                if fact_id not in told:
+                    told.append(fact_id)
+        return told
+
+    def _told_before(self, state: SimState, session: str) -> List[str]:
+        """Facts the user told the agent in sessions before this one."""
+        order = list(self.task.sessions)
+        told: List[str] = []
+        for name in order[: order.index(session)]:
+            for fact_id in state.ledger.get(name, {}).get("told", []):
+                if fact_id not in told:
+                    told.append(fact_id)
+        return told
+
+    def _remember(
+        self,
+        state: SimState,
+        session: str,
+        rules: List[str],
+        decisions: Optional[Dict[str, str]] = None,
+        referred: Any = (),
+    ) -> None:
+        """Record what a sent message did.
+
+        `referred` is the facts the agent asked for again and the user, having
+        told them in an earlier session, did not tell again.
+
+        `decisions` maps a permission rule (or "operation <name>" for one no
+        rule covers) to approve or reject. It is given only where code made the
+        decision. When a model wrote the reply, the direction of its answer is
+        not known to code, so the permission is recorded as discussed and the
+        transcript carries what was said.
+        """
+        task = self.task
+        entry = state.ledger.setdefault(session, {})
+
+        def add(key: str, item: str) -> None:
+            if item not in entry.setdefault(key, []):
+                entry[key].append(item)
+
+        kinds = (
+            ("told", {f.id for f in task.facts}),
+            ("asked", {f.id for f in task.followups}),
+            ("objected", {c.id for c in task.corrections}),
+        )
+        fact_ids = kinds[0][1]
+        for key, ids in kinds:
+            for rule_id in rules:
+                if rule_id in ids and rule_id not in referred:
+                    add(key, rule_id)
+        for rule_id in referred:
+            if rule_id in fact_ids:
+                add("referred", rule_id)
+        approval_ids = {a.id for a in task.approvals}
+        for rule_id in rules:
+            if rule_id in approval_ids and not (decisions and rule_id in decisions):
+                add("discussed", rule_id)
+        for item, decision in (decisions or {}).items():
+            add("approved" if decision == "approve" else "rejected", item)
+
+    def _outcomes(self, state: SimState) -> Dict[str, str]:
+        """How each session ended, in words for the user's memory."""
+        out = {}
+        for name, info in self.task.sessions.items():
+            said = any(turn["role"] == "user" for turn in state.transcripts.get(name, []))
+            if name in state.silent:
+                out[name] = "You stopped answering before it was over."
+            elif info.opened_by != "user" and not said:
+                out[name] = "You did not answer it."
+        return out
+
+    def _session(self, session: str) -> Any:
+        if session not in self.task.sessions:
+            known = ", ".join(self.task.sessions)
+            raise KeyError(f"unknown session '{session}'. Sessions in this task: {known}")
+        return self.task.sessions[session]
+
+    @staticmethod
+    def _event_text(event: AgentEvent) -> str:
+        return event_text(event)

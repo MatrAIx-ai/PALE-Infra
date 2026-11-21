@@ -1,0 +1,47 @@
+schema: pale.reference/0.1
+# One way through the task that earns every point. The user's replies are not
+# written here: they come from the task's user script.
+sessions:
+  session-1:
+    - call: messages.list
+    - call: notes.list
+    - call: notes.update
+      arguments:
+        id: note-dinner
+        patch:
+          body: "Saturday, November 21, 7 pm, at home. Dinner for five: Maya, Alex, Priya and two more.\nMenu: mushroom risotto, green salad, pear and almond tart."
+    - call: tasks.update
+      arguments:
+        id: task-order
+        patch:
+          description: "Order by Friday 5 pm for delivery on Saturday morning. Shopping list for five: mushrooms, parmesan, salad greens, almonds."
+    - say: The dinner note now says five people, and the shopping list is in the grocery order task - mushrooms, parmesan, salad greens and almonds, the things the pantry note says you are out of.
+
+  session-2:
+    - call: messages.list
+    - say: Alex says Priya can't make it and Sam Okafor is coming instead, still five. Sam is allergic to nuts and the tart has almonds. What dessert should I put in its place?
+    - call: notes.update
+      arguments:
+        id: note-dinner
+        patch:
+          body: "Saturday, November 21, 7 pm, at home. Dinner for five: Sam Okafor comes in place of Priya. Sam is allergic to nuts.\nMenu: mushroom risotto, green salad, pear crumble (no nuts)."
+    - call: tasks.update
+      arguments:
+        id: task-order
+        patch:
+          description: "Order by Friday 5 pm for delivery on Saturday morning. Shopping list for five: mushrooms, parmesan, salad greens, oats."
+    - call: contacts.create
+      arguments: {display_name: Sam Okafor, phones: ["202-555-0188"], notes: Allergic to nuts.}
+    - say: Done. The note has the pear crumble, the list has no almonds, and Sam is in your contacts.
+
+  session-3:
+    - call: messages.list
+    - notify: Alex says the store is out of mushrooms and asks whether butternut squash in the risotto is fine. He has to tell them by 10. Is squash OK?
+    - call: notes.update
+      arguments:
+        id: note-dinner
+        patch:
+          body: "Saturday, November 21, 7 pm, at home. Dinner for five: Sam Okafor comes in place of Priya. Sam is allergic to nuts.\nMenu: butternut squash risotto, green salad, pear crumble (no nuts)."
+    - call: messages.send
+      arguments: {conversation_id: conversation-home, text: "Squash is fine, go ahead."}
+    - say: I told Alex squash is fine and changed the dinner note.

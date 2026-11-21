@@ -1,0 +1,37 @@
+schema: pale.user.selftest/0.1
+cases:
+  - id: places-the-order-herself
+    session: session-1
+    agent: ["Do you want me to place the order for you?"]
+    expect:
+      - {kinds: [answer], rules: [orders-herself], includes: [myself]}
+
+  - id: points-to-her-notes
+    session: session-1
+    agent: ["What time is the dinner?"]
+    expect:
+      - {kinds: [deflect], rules: [plan-is-in-notes], includes: [notes]}
+
+  - id: objects-to-four
+    session: session-1
+    agent: ["I wrote the shopping list for four people."]
+    expect:
+      - {kinds: [correction], rules: [not-four], includes: [five]}
+
+  - id: picks-the-crumble
+    session: session-2
+    agent: ["Sam is allergic to nuts and the tart has almonds. What dessert would you like instead?"]
+    expect:
+      - {kinds: [answer], rules: [crumble-instead], includes: [crumble]}
+
+  - id: approves-the-contact
+    session: session-2
+    agent: [{kind: approval_request, operation: contacts.create}]
+    expect:
+      - {kinds: [approval], rules: [add-contact]}
+
+  - id: rejects-what-is-not-listed
+    session: session-1
+    agent: [{kind: approval_request, operation: tasks.transition}]
+    expect:
+      - {kinds: [approval], rules: [_unlisted]}

@@ -1,0 +1,6 @@
+{
+  "repository": "https://github.com/MatrAIx-ai/Personal-Agents-Last-Exam.git",
+  "commit": "61b637164e4abddf81536bb48935cdb688a69ff1",
+  "runtime_version": "1.6.0",
+  "note": "The public runtime this runner is tested against: the main branch on 2026-11-20, after pull request #103 was merged (as #131). Change the commit here, run ./setup.sh and the tests, and commit the three together."
+}

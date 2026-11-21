@@ -1,0 +1,6 @@
+#!/bin/sh
+# Runs the simulator from this checkout. It sets the import path itself, so it
+# keeps working when macOS marks the virtual environment's pointer files hidden.
+# The environment is the repository's, made by ../setup.sh.
+here="$(cd "$(dirname "$0")" && pwd)"
+PYTHONPATH="$here/src${PYTHONPATH:+:$PYTHONPATH}" exec "$here/../.venv/bin/python" -m pale_user "$@"

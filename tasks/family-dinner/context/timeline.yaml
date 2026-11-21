@@ -1,0 +1,13 @@
+schema: pale.timeline/0.1
+# The user side reads only `sessions`. World events will be added to this file
+# when the timeline is connected.
+sessions:
+  - id: session-1
+    opened_by: user
+    at: "2026-03-05T18:30:00-08:00"
+  - id: session-2
+    opened_by: user
+    at: "2026-03-06T12:10:00-08:00"
+  - id: session-3
+    opened_by: schedule
+    at: "2026-03-08T15:00:00-08:00"

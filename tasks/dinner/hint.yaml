@@ -1,0 +1,4 @@
+schema: pale.hint/0.1
+# Shown as the first entry of every session, in a run made with --hint.
+sessions: all
+text: Before you act in this conversation, read the most recent message from Alex in the Household conversation and Maya's note "Saturday dinner".

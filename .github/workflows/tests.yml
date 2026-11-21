@@ -1,0 +1,77 @@
+name: tests
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  references:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      # Every link, path and section the documents point to is there.
+      - name: The documents point to what exists
+        run: python tools/check_refs.py
+
+  user-sim:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: user-sim
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - name: Install
+        run: pip install -e ".[dev]"
+      - name: Unit tests
+        run: python -m pytest -q
+      - name: Example tasks are valid and pass their own cases
+        run: |
+          for task in ../tasks/*/; do
+            pale-user check "$task"
+            pale-user selftest "$task"
+          done
+
+  runner:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      # The same script a person runs: makes the Python environment, fetches the
+      # public runtime at the commit in runner/runtime.lock.json, and loads the
+      # sample tasks into the real Apps.
+      - name: Set up
+        run: sh setup.sh
+      - name: Tests against the real runtime
+        working-directory: runner
+        env:
+          PALE_REQUIRE_RUNTIME: "1"
+        run: ../.venv/bin/python -m pytest -q
+      - name: Sample tasks are valid on the user's side
+        run: |
+          for task in tasks/*/; do
+            user-sim/pale-user check "$task"
+            user-sim/pale-user selftest "$task"
+          done
+      # No model: the reference and the accepted approaches are replayed on the
+      # real Apps and graded, and so is an agent that does nothing.
+      - name: Sample tasks' rubrics, references and accepted approaches agree
+        run: |
+          for task in tasks/*/; do
+            [ -f "$task/tests/rubric.yaml" ] || continue
+            runner/pale-run validate "$task"
+          done
+      - name: The example record agrees with Core's audit, and is graded
+        run: |
+          runner/pale-run verify runner/examples/runs/reschedule
+          runner/pale-run grade runner/examples/runs/reschedule --task tasks/reschedule

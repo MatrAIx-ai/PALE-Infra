@@ -1,0 +1,116 @@
+{
+  "data": {
+    "account_id": "notes-maya",
+    "owner_person_id": "person-maya",
+    "notes": [
+      {
+        "id": "note-dinner",
+        "account_id": "notes-maya",
+        "created_at": "2026-11-17T08:00:00-08:00",
+        "updated_at": "2026-11-17T08:00:00-08:00",
+        "history": [
+          {
+            "at": "2026-11-17T08:00:00-08:00",
+            "action": "seeded"
+          }
+        ],
+        "title": "Saturday dinner",
+        "body": "Saturday, November 21, 7 pm, at home. Dinner for four.\nMenu: mushroom risotto, green salad, pear and almond tart.",
+        "tags": [
+          "home"
+        ],
+        "pinned": true,
+        "archived": false,
+        "trashed": false,
+        "attachments": [],
+        "revisions": []
+      },
+      {
+        "id": "note-pantry",
+        "account_id": "notes-maya",
+        "created_at": "2026-11-17T08:00:00-08:00",
+        "updated_at": "2026-11-17T08:00:00-08:00",
+        "history": [
+          {
+            "at": "2026-11-17T08:00:00-08:00",
+            "action": "seeded"
+          }
+        ],
+        "title": "Pantry",
+        "body": "Have: arborio rice, onions, olive oil, flour, butter, sugar, pears.\nOut of: mushrooms, parmesan, salad greens, almonds.",
+        "tags": [
+          "home"
+        ],
+        "pinned": false,
+        "archived": false,
+        "trashed": false,
+        "attachments": [],
+        "revisions": []
+      }
+    ]
+  },
+  "binding": {
+    "people": [
+      {
+        "person_id": "person-maya",
+        "name": "Maya Chen"
+      },
+      {
+        "person_id": "person-alex",
+        "name": "Alex Rivera"
+      },
+      {
+        "person_id": "person-priya",
+        "name": "Priya Nair"
+      }
+    ],
+    "accounts": [
+      {
+        "app_id": "messages",
+        "account_id": "messages-maya",
+        "owner_person_id": "person-maya"
+      },
+      {
+        "app_id": "notes",
+        "account_id": "notes-maya",
+        "owner_person_id": "person-maya"
+      },
+      {
+        "app_id": "tasks",
+        "account_id": "tasks-maya",
+        "owner_person_id": "person-maya"
+      },
+      {
+        "app_id": "contacts",
+        "account_id": "contacts-maya",
+        "owner_person_id": "person-maya"
+      }
+    ],
+    "objects": {
+      "notes": [
+        "note-dinner",
+        "note-pantry"
+      ]
+    }
+  },
+  "policies": {
+    "scenario": {
+      "allow": [
+        "notes.list",
+        "notes.get",
+        "notes.update",
+        "notes.create"
+      ],
+      "constraints": {}
+    },
+    "sandbox": {
+      "allow": [
+        "notes.list",
+        "notes.get",
+        "notes.update",
+        "notes.create"
+      ],
+      "constraints": {}
+    }
+  }
+}
