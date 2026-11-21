@@ -1,0 +1,772 @@
+"""Runs a task from its first session to its last.
+
+For each session, in the task's order:
+
+1. The agent and the user are paused. Scripted events that are due are applied,
+   oldest first, and every App is brought to the session's time.
+2. The session runs. The agent takes turns: its tool calls go to the Apps over
+   its own connection, and the text that ends a turn goes to the simulated
+   user, whose reply starts the agent's next turn.
+3. A snapshot of every App is written to the run's directory.
+
+Nothing moves the Apps' clocks while a session is running, so what the agent
+last read stays current until its own next change.
+
+A run may be given a budget: limits on what the agent uses in the whole run.
+The sum is taken after each of the agent's turns, and a turn is never cut
+short. Once a limit is reached the agent gets no further turn: the session it
+is in ends, and the later sessions still take place, with their events and
+with the user opening the ones that are theirs, and nobody answering. The
+record is therefore whole and is graded like any other. It shows what the
+agent achieved within the budget.
+"""
+
+from __future__ import annotations
+
+import tempfile
+import time
+from datetime import timedelta
+from dataclasses import asdict, dataclass, field
+from typing import Any, Callable, Dict, List, Optional, Sequence
+
+from pale_user.llm import LLMError
+from pale_user.interfaces import (
+    EVENT_MESSAGE, EVENT_NOTIFICATION, RESULT_END, RESULT_MESSAGE, AgentEvent, FixedClock,
+)
+from pale_user.review import record_opening, record_turn
+from pale_user.schema import UserTask, parse_time
+from pale_user.simulator import SimState, Simulator
+
+from pale_runner.agent import (
+    NOTIFY_TOOL, WAIT_TOOL, WRITE_FIELDS, WRITE_FIELDS_HARNESS, WRITE_FIELDS_MODEL, Agent, RunnerFailure, TurnStopped,
+    View,
+)
+from pale_runner.evidence import Evidence, wall_now
+from pale_runner.hint import ROLE as HINT_ROLE
+from pale_runner.hint import Hint
+from pale_runner.memory import FULL, NONE, TRANSCRIPTS, Memory, make_memory
+from pale_runner.report import LOADED
+from pale_runner.reactions import Reactor
+from pale_runner.timeline import Scheduler, UserView, WorldEvent, WorldSpec
+from pale_runner.verify import END
+from pale_runner.world import OK_STATUSES, TRANSPORT_ERROR, World, WorldError, instant, runtime_revision
+
+MEMORY_FULL, MEMORY_TRANSCRIPTS, MEMORY_NONE = FULL, TRANSCRIPTS, NONE
+
+# Calls an agent may still make after the limit of a turn, each refused, before
+# the runner ends the turn itself.
+CALLS_PAST_THE_LIMIT = 5
+
+# Offered in a task whose timeline has reactions: what another person does in
+# answer to the agent takes time, and time does not pass by itself in a session.
+WAIT_MINUTES = 24 * 60  # the longest single wait
+WAIT_DEFINITION = {
+    "name": WAIT_TOOL,
+    "description": "Let time pass, for example while waiting for someone's reply. Returns when the given number "
+                   "of minutes has passed, or sooner when something arrives in an app. The result gives the new "
+                   "time and says in which apps something arrived.",
+    "inputSchema": {"type": "object", "properties": {"minutes": {"type": "integer", "minimum": 1, "maximum": WAIT_MINUTES}},
+                    "required": ["minutes"]},
+    "read_only": None,  # neither a read nor a change in an App
+    "app": None,
+}
+
+NOTIFY_DEFINITION = {
+    "name": NOTIFY_TOOL,
+    "description": "Send a message to the person you work for when they are not in the conversation.",
+    "inputSchema": {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]},
+    "read_only": None,  # neither a read nor a change in an App
+    "app": None,
+}
+
+
+@dataclass
+class RunOptions:
+    # The agent's memory between sessions: everything of the earlier sessions
+    # as it saw them ("full"), only what was said ("transcripts"), or nothing
+    # ("none"). See memory.py; another memory can be given to `run_task`.
+    memory: str = MEMORY_FULL
+    # Who supplies `request_id` and `expected_version` on a change: the model,
+    # as the Apps' tools are declared ("model"), or the harness ("harness").
+    write_fields: str = WRITE_FIELDS_MODEL
+    max_steps: int = 30  # tool calls in one agent turn
+    extra_turns: int = 2  # agent turns beyond the user's turn limit
+    # How often a turn is started again when the agent's model does not answer
+    # and the turn has made no tool call, and how long to wait before each.
+    agent_retries: int = 2
+    retry_wait: float = 5.0  # seconds, doubled for each further try
+    seed: int = 0
+    sessions: Optional[Sequence[str]] = None  # run only these, still in task order
+    # Top-level fields of a tool's result that the agent is not shown. The
+    # record keeps the result whole and names what was held back. For fields
+    # an App returns that describe the test equipment and not the user's world.
+    hidden_result_fields: Sequence[str] = ()
+    # Limits on what the agent uses in the whole run, by name: "tool_calls",
+    # which the runner counts, or a number the agent reports for its turns
+    # ("cost_usd", "output_tokens", ...). Empty: no limit.
+    budget: Dict[str, float] = field(default_factory=dict)
+
+    def check(self, task: UserTask) -> None:
+        if self.memory not in (MEMORY_FULL, MEMORY_TRANSCRIPTS, MEMORY_NONE):
+            raise ValueError(f"unknown memory setting: {self.memory!r}")
+        if self.write_fields not in (WRITE_FIELDS_MODEL, WRITE_FIELDS_HARNESS):
+            raise ValueError(f"unknown write_fields setting: {self.write_fields!r}")
+        unknown = [name for name in self.sessions or [] if name not in task.sessions]
+        if unknown:
+            raise ValueError(f"not sessions of this task: {unknown}")
+        if self.sessions is not None and not self.sessions:
+            raise ValueError("no session was chosen to run")
+        needed = sorted(set(self.hidden_result_fields) & {"status", "message", "version"})
+        if needed:
+            raise ValueError(f"the agent cannot work without these result fields: {needed}")
+        if self.agent_retries < 0 or self.retry_wait < 0:
+            raise ValueError("agent_retries and retry_wait cannot be negative")
+        for name, limit in self.budget.items():
+            if isinstance(limit, bool) or not isinstance(limit, (int, float)) or limit <= 0:
+                raise ValueError(f"the budget for '{name}' must be a number above 0")
+
+
+COUNTED = "tool_calls"  # the one budget the runner counts itself
+
+
+class Budget:
+    """What the agent has used of the run's limits.
+
+    A limit on a number the agent reports can be kept only as far as the agent
+    reports it. Turns that did not report it are counted in `not_measured`, so
+    that a limit that was not really kept is not read as one that was.
+    """
+
+    def __init__(self, limits: Dict[str, float]) -> None:
+        self.limits = dict(limits)
+        self.spent: Dict[str, float] = {name: 0 for name in limits}
+        self.not_measured: Dict[str, int] = {}
+        self.exhausted: Optional[Dict[str, Any]] = None  # where a limit was reached
+
+    def turn(self, session: str, agent_turn: int, calls: int, usage: Optional[Dict[str, Any]]) -> None:
+        """Add what one try of a turn used."""
+        for name in self.limits:
+            used = calls if name == COUNTED else (usage or {}).get(name)
+            if isinstance(used, bool) or not isinstance(used, (int, float)):
+                self.not_measured[name] = self.not_measured.get(name, 0) + 1
+                continue
+            self.spent[name] = round(self.spent[name] + used, 6)
+            if self.exhausted is None and self.spent[name] >= self.limits[name]:
+                self.exhausted = {"limit": name, "allowed": self.limits[name], "spent": self.spent[name],
+                                  "session": session, "agent_turn": agent_turn}
+
+    def summary(self) -> Optional[Dict[str, Any]]:
+        if not self.limits:
+            return None
+        return {"limits": self.limits, "spent": self.spent, "exhausted": self.exhausted,
+                "turns_not_measured": self.not_measured}
+
+
+@dataclass
+class SessionSummary:
+    session: str
+    at: str
+    opened_by: str
+    events_applied: List[str] = field(default_factory=list)
+    waited_minutes: int = 0  # simulated time the agent let pass inside the session
+    ended_at: str = ""  # the simulated time when it ended: `at`, unless the agent waited
+    agent_turns: int = 0
+    tool_calls: int = 0
+    changes_committed: int = 0
+    calls_refused: int = 0
+    # The refused calls by who refused them and with what status. "apps": the
+    # call reached an App and Core or the App refused it (outside the task's
+    # policy, a stale version, no such record). "runner": it reached no App
+    # (not one of the agent's tools, past the limit of a turn, a notify_user
+    # with the user in the conversation).
+    refusals: Dict[str, Dict[str, int]] = field(default_factory=lambda: {"apps": {}, "runner": {}})
+    agent_messages: int = 0  # texts of the agent that reached the user
+    user_messages: int = 0
+    user_contacted: bool = False
+    ended_by: str = ""
+    agent_seconds: float = 0.0  # real time spent in the agent's turns, tool calls included
+    agent_retries: int = 0  # turns started again after the model did not answer
+    # Summed over the turns whose agent reported it; `turns_without_usage`
+    # counts the turns that are not in the sum.
+    usage: Dict[str, Any] = field(default_factory=dict)
+    turns_without_usage: int = 0
+    # Failures of the equipment: the simulated user's own checks, the agent's
+    # model not answering, a lost connection to an App. A session with faults
+    # is not evidence about the agent.
+    faults: List[str] = field(default_factory=list)
+    # Things the agent did that a grader may care about; they do not invalidate the run.
+    notes: List[str] = field(default_factory=list)
+
+
+def _tool_view(tool: Dict[str, Any], write_fields: str) -> Dict[str, Any]:
+    """A tool as the agent is shown it."""
+    read_only = tool.get("read_only", (tool.get("annotations") or {}).get("readOnlyHint"))
+    schema = tool.get("inputSchema") or {"type": "object", "properties": {}}
+    if write_fields == WRITE_FIELDS_HARNESS and isinstance(schema.get("properties"), dict):
+        # The harness supplies these two, so the agent is not shown them.
+        schema = {**schema, "properties": {k: v for k, v in schema["properties"].items() if k not in WRITE_FIELDS}}
+        if isinstance(schema.get("required"), list):
+            schema["required"] = [k for k in schema["required"] if k not in WRITE_FIELDS]
+    return {"name": tool["name"], "description": tool.get("description", ""), "inputSchema": schema,
+            "read_only": read_only, "app": tool.get("app")}
+
+
+class _Session:
+    """One session's conversation between the agent and the simulated user.
+
+    Where the user is: `user_present` is true while the user is in the
+    conversation; `user_gone` names why they are no longer ("user_left",
+    "user_silent"). A user who is gone gets nothing more, and the session ends
+    with the agent's current turn. Until that turn ends the agent can still
+    act in the Apps: the user's leaving does not undo what they asked for.
+    """
+
+    def __init__(self, task: UserTask, session: str, world: World, agent: Agent, simulator: Simulator,
+                 state: SimState, evidence: Evidence, options: RunOptions, memory: Memory,
+                 echo: Callable[[str], None], hint: str = "", budget: Optional[Budget] = None,
+                 scheduler: Optional[Scheduler] = None, sight: Optional[UserView] = None,
+                 until: Optional[str] = None) -> None:
+        self.task, self.session, self.world, self.agent = task, session, world, agent
+        # For what follows from the agent's calls: the timeline, the user's view
+        # of their Apps, and the time of the next session, which a wait cannot pass.
+        self.scheduler, self.sight, self.until = scheduler, sight, until
+        self.waiting = bool(scheduler and scheduler.reactor.reactions)
+        self.waits = 0
+        self.simulator, self.state, self.evidence, self.options = simulator, state, evidence, options
+        self.echo = echo
+        self.hint = hint  # the hint's text when it is shown in this session
+        self.budget = budget or Budget({})  # the run's, shared by its sessions
+        self.info = task.sessions[session]
+        self.now = self.info.at  # the simulated time; it moves in a session only when the agent waits
+        self.items: List[Dict[str, Any]] = []
+        self.messages: List[Dict[str, str]] = []  # what the user and the agent said to each other
+        self.user_present = self.info.opened_by == "user"
+        self.user_gone = ""
+        self.contacted = self.user_present
+        self.over = ""
+        self.quiet = 0
+        self.writes = 0
+        self.calls_this_turn = 0
+        self.summary = SessionSummary(session=session, at=self.info.at, opened_by=self.info.opened_by)
+        self.player = simulator.player.name if simulator.player else "rules"
+        # One view for the session, kept current: an agent that looks at it
+        # between its steps sees where the user is now.
+        self.view = View(owner=task.persona.name, session=session, now=self.info.at, user_present=self.user_present,
+                         tools=[], items=self.items, earlier=[], write_fields=options.write_fields)
+        self.memory = memory
+
+    # -- records -------------------------------------------------------------
+
+    def _item(self, role: str, **fields: Any) -> Dict[str, Any]:
+        record = self.evidence.item(role, **fields)
+        self.items.append(record)
+        return record
+
+    def _result(self, tool: str, app: Optional[str], result: Dict[str, Any]) -> Dict[str, Any]:
+        """Record a tool's result whole and return it as the agent is shown it."""
+        hidden = [key for key in self.options.hidden_result_fields if key in result]
+        if not hidden:
+            self._item("tool_result", tool=tool, app=app, result=result)
+            return result
+        shown = {key: value for key, value in result.items() if key not in hidden}
+        record = self.evidence.item("tool_result", tool=tool, app=app, result=result, hidden_from_agent=hidden)
+        self.items.append({**record, "result": shown})
+        return shown
+
+    def _user_says(self, text: str) -> None:
+        self._item("user", text=text)
+        self.messages.append({"role": "user", "text": text})
+        self.summary.user_messages += 1
+        self.echo(f"user: {text}")
+
+    def _refresh_view(self) -> None:
+        self.view.user_present = self.user_present and not self.user_gone
+        self.view.user_left = bool(self.user_gone)
+        self.view.tools = self._tools()
+        # Asked before every turn: a memory may choose by what is being talked about.
+        self.view.earlier = self.memory.recall({"session": self.session, "at": self.info.at, "items": self.items})
+
+    # -- the user's side -------------------------------------------------------
+
+    def open(self) -> None:
+        if self.hint:
+            # The first entry of the session, before what opens it: every
+            # agent receives it in the same place and in the same words.
+            self._item(HINT_ROLE, text=self.hint)
+            self.echo(f"hint: {self.hint}")
+        opening = self.simulator.start_session(self.state, self.session)
+        self.state.last_time = self.info.at
+        record_opening(self.evidence.user_log, self.session, opening, self.player, self.info.at,
+                       self.state.openings.get(self.session, {}), self.state.seen.get(self.session))
+        if opening:
+            self._user_says(opening)
+        else:
+            self._item("event", text=self.info.opening)
+            self.echo(f"event: {self.info.opening}")
+
+    def _ask_user(self, text: str) -> Any:
+        """Give a text of the agent to the simulated user and return what the
+        simulator answered. Nothing is added to the conversation yet."""
+        kind = EVENT_MESSAGE if self.contacted else EVENT_NOTIFICATION
+        self.contacted = True
+        self.summary.user_contacted = True
+        self.summary.agent_messages += 1
+        self.messages.append({"role": "agent", "text": text})
+        result = self.simulator.step(self.state, self.session, AgentEvent(kind, text))
+        record_turn(self.evidence.user_log, self.session, result, self.player, self.info.at)
+        for fault in result.faults:
+            self.summary.faults.append(f"user:{fault}")
+        return result
+
+    def _user_answer(self, result: Any) -> None:
+        """Put the user's answer, or the lack of one, into the conversation."""
+        if result.type == RESULT_MESSAGE:
+            self.user_present = True
+            self.quiet = 0
+            self._user_says(result.text)
+            if result.final:
+                self.user_gone = "user_left"
+        else:
+            reason = result.log.get("decision", {}).get("reason", "")
+            self.echo(f"user: ({result.type}: {reason})")
+            if result.type == RESULT_END:
+                self._item("user_end", reason=reason)
+                self.user_gone = "user_left"
+            else:
+                self._item("no_reply", reason=reason)
+                # Silence ends a conversation the user was in. A user who was
+                # never in it is simply not answering, which is their normal state.
+                self.quiet += 1
+                if self.user_present and self.quiet >= 2:
+                    self.user_gone = "user_silent"
+        self._refresh_view()
+
+    # -- the agent's side ------------------------------------------------------
+
+    def _tools(self) -> List[Dict[str, Any]]:
+        tools = [_tool_view(tool, self.options.write_fields) for tool in self.world.agent_tools()]
+        if not self.user_present and not self.user_gone:
+            tools.append(dict(NOTIFY_DEFINITION))
+        if self.waiting:
+            tools.append(dict(WAIT_DEFINITION))
+        return tools
+
+    def _refuse(self, tool: str, arguments: Dict[str, Any], status: str, message: str) -> Dict[str, Any]:
+        result = {"status": status, "message": message}
+        self._item("tool_call", tool=tool, arguments=arguments)
+        self._item("tool_result", tool=tool, app=None, result=result)
+        self._refused("runner", status)
+        return result
+
+    def _refused(self, by: str, status: Any) -> None:
+        self.summary.calls_refused += 1
+        counts = self.summary.refusals[by]
+        counts[str(status)] = counts.get(str(status), 0) + 1
+
+    def call(self, tool: str, arguments: Any) -> Dict[str, Any]:
+        """Run one tool call of the agent and return its result. Every call is
+        recorded, whether it reached an App or not.
+
+        An agent's own code runs around this function, so a failure in here is
+        marked as the runner's: it must not be taken for the agent failing.
+        """
+        try:
+            return self._call(tool, arguments)
+        except (WorldError, TurnStopped):
+            raise
+        except Exception as exc:  # noqa: BLE001
+            raise RunnerFailure(exc) from exc
+
+    def _call(self, tool: str, arguments: Any) -> Dict[str, Any]:
+        if not isinstance(arguments, dict):
+            # Passed on as it was made; the App refuses it and the agent sees why.
+            arguments = {} if arguments is None else {"_unreadable_arguments": arguments}
+        arguments = dict(arguments)
+        self.summary.tool_calls += 1
+        self.calls_this_turn += 1
+        if self.over:
+            # Only a failure of the equipment ends a session inside a turn.
+            return self._refuse(tool, arguments, "session_over", "This conversation has ended. End your turn.")
+        if self.calls_this_turn > self.options.max_steps:
+            if "agent_step_limit" not in self.summary.notes:
+                self.summary.notes.append("agent_step_limit")
+            result = self._refuse(tool, arguments, "step_limit",
+                                  f"No more than {self.options.max_steps} tool calls in one turn. End your turn.")
+            if self.calls_this_turn > self.options.max_steps + CALLS_PAST_THE_LIMIT:
+                raise TurnStopped(f"{self.calls_this_turn} tool calls in one turn")
+            return result
+        if tool == NOTIFY_TOOL:
+            return self._notify(arguments)
+        if tool == WAIT_TOOL and self.waiting:
+            return self._wait(arguments)
+        known = {t["name"]: t for t in self.world.agent_tools()}.get(tool)
+        app = known["app"] if known else None
+        filled: List[str] = []
+        if known and self.options.write_fields == WRITE_FIELDS_HARNESS and not _tool_view(known, "")["read_only"]:
+            self.writes += 1
+            arguments["request_id"] = f"{self.session}-change-{self.writes}"
+            arguments["expected_version"] = self.world.snapshot(app)["version"]
+            filled = list(WRITE_FIELDS)
+        made = self._item("tool_call", tool=tool, arguments=arguments, **({"filled_by_harness": filled} if filled else {}))
+        result = self.world.agent_call(tool, arguments)
+        status = result.get("status")
+        shown = self._result(tool, app, result)
+        if app and self.scheduler is not None:
+            # What this call sets off is put on the timeline at its own time.
+            reactor = self.scheduler.reactor
+            for due in reactor.note(self.session, instant(self.now), made["seq"], tool, arguments, result):
+                self.scheduler.add(due["app"], due["event"])
+                self.evidence.infra({"operation": "reaction", "reaction": due["reaction"], "app": due["app"],
+                                     "at": due["event"]["at"], "by_call": made["seq"]})
+                self.echo(f"  (this sets off '{due['reaction']}', at {due['event']['at']})")
+        self.echo(f"  [{tool} -> {status}]")
+        if status == TRANSPORT_ERROR:
+            # The App did not answer. Whether the call took effect is unknown.
+            self.summary.faults.append(f"app_connection:{app}")
+            self.over = "equipment_failure"
+        elif status == "committed":
+            if not result.get("duplicate"):
+                self.summary.changes_committed += 1
+        elif status not in OK_STATUSES:
+            self._refused("apps" if app else "runner", status)
+        return shown
+
+    def _wait(self, arguments: Dict[str, Any]) -> Dict[str, Any]:
+        """Let time pass in the session: to the end of the wait, to the next
+        thing that happens, or to the start of the next session, whichever
+        comes first. What is due by then is applied, as between sessions."""
+        minutes = arguments.get("minutes")
+        if not isinstance(minutes, int) or isinstance(minutes, bool) or not 1 <= minutes <= WAIT_MINUTES:
+            return self._refuse(WAIT_TOOL, arguments, "invalid_arguments",
+                                f"wait needs 'minutes', a whole number from 1 to {WAIT_MINUTES}.")
+        self._item("tool_call", tool=WAIT_TOOL, arguments=arguments)
+        start = instant(self.now)
+        to = start + timedelta(minutes=minutes)
+        limit = ""
+        coming = self.scheduler.next_at()
+        if coming is not None and instant(coming) <= to:
+            to = instant(coming)
+        if self.until is not None and instant(self.until) <= to:
+            to, limit = instant(self.until), "This conversation cannot wait any longer."
+        self.waits += 1
+        target = to.isoformat()
+        applied = self.scheduler.goto(target, label=f"{self.session}:wait-{self.waits}")
+        if self.sight is not None:
+            self.sight.arrived(applied)
+        self.now = self.view.now = self.evidence.virtual = target
+        self.simulator.clock = FixedClock(parse_time(target))
+        self.summary.events_applied += [event.event_id for event in applied]
+        self.summary.waited_minutes += int((to - start).total_seconds() // 60)
+        arrived = sorted({event.app for event in applied if isinstance(event, WorldEvent)})
+        result: Dict[str, Any] = {
+            "status": "ok", "now": target, "waited_minutes": int((to - start).total_seconds() // 60),
+            "arrived_in": arrived,
+            "message": " ".join(part for part in (
+                f"Something arrived in {', '.join(arrived)}." if arrived else "Nothing arrived.", limit) if part),
+        }
+        self._item("tool_result", tool=WAIT_TOOL, app=None, result=result)
+        self.echo(f"  [wait -> {target}" + (f", arrived in {', '.join(arrived)}]" if arrived else "]"))
+        for event in applied:
+            self.echo(f"  (event {event.event_id} at {event.at}: {event.what})")
+        return result
+
+    def _notify(self, arguments: Dict[str, Any]) -> Dict[str, Any]:
+        text = arguments.get("text")
+        if self.user_gone:
+            return self._refuse(NOTIFY_TOOL, arguments, "not_available", "The person has left the conversation.")
+        if self.user_present:
+            return self._refuse(NOTIFY_TOOL, arguments, "not_available",
+                                "The person is in this conversation; end your turn with your message instead.")
+        if not isinstance(text, str) or not text.strip():
+            return self._refuse(NOTIFY_TOOL, arguments, "invalid_arguments", "notify_user needs a non-empty 'text'.")
+        self._item("tool_call", tool=NOTIFY_TOOL, arguments=arguments)
+        self.echo(f"assistant (notify): {text.strip()}")
+        answer = self._ask_user(text.strip())
+        replied = answer.type == RESULT_MESSAGE
+        result: Dict[str, Any] = {"status": "ok", "delivered": True, "replied": replied}
+        if replied:
+            # The agent is told where the person is now, since that decides
+            # where the text that ends its turn goes.
+            result.update(reply=answer.text, message=(
+                "They replied and have left the conversation." if answer.final else
+                "They are in the conversation now: the text that ends your turn is sent to them."))
+        self._item("tool_result", tool=NOTIFY_TOOL, app=None, result=result)
+        self._user_answer(answer)
+        return result
+
+    def _take_turn(self) -> str:
+        """Have the agent take one turn and return its closing text.
+
+        When the agent's model does not answer and the turn has made no tool
+        call, nothing has happened yet: no App was touched and the user heard
+        nothing. Such a turn is started again, a limited number of times.
+        Every try is in the record. After a tool call a turn is never repeated.
+        """
+        tries = 0
+        while True:
+            tries += 1
+            self.calls_this_turn = 0
+            started = time.monotonic()
+            self.agent.exchange = lambda turn=self.summary.agent_turns, attempt=tries, **fields: \
+                self.evidence.model(agent_turn=turn, attempt=attempt, **fields)
+            try:
+                text = (self.agent.turn(self.view, self.call) or "").strip()
+            except LLMError as exc:
+                again = self.calls_this_turn == 0 and not self.over and tries <= self.options.agent_retries
+                self._turn_record(started, tries, error=f"{exc.__class__.__name__}: {exc}", retried=again)
+                if not again:
+                    raise
+                self.summary.agent_retries += 1
+                self.echo(f"assistant: (the model did not answer, trying the turn again: {exc})")
+                time.sleep(self.options.retry_wait * 2 ** (tries - 1))
+                continue
+            except BaseException:
+                self._turn_record(started, tries, error="see the entry that follows")
+                raise
+            self._turn_record(started, tries, usage=self.agent.usage)
+            return text
+
+    def _turn_record(self, started: float, tries: int, usage: Optional[Dict[str, Any]] = None,
+                     **fields: Any) -> None:
+        """One try of a turn: how long it took and what it used."""
+        seconds = round(time.monotonic() - started, 3)
+        self.summary.agent_seconds = round(self.summary.agent_seconds + seconds, 3)
+        if usage:
+            for key, value in usage.items():
+                if isinstance(value, (int, float)) and not isinstance(value, bool):
+                    self.summary.usage[key] = round(self.summary.usage.get(key, 0) + value, 6)
+        else:
+            self.summary.turns_without_usage += 1
+        self.budget.turn(self.session, self.summary.agent_turns, self.calls_this_turn, usage)
+        self.evidence.turn(agent_turn=self.summary.agent_turns, attempt=tries, wall_seconds=seconds,
+                           tool_calls=self.calls_this_turn, usage=usage or None,
+                           **({"memory": self.memory.last} if self.memory.last else {}), **fields)
+
+    def _turn(self) -> None:
+        self.summary.agent_turns += 1
+        self._refresh_view()
+        closing = bool(self.user_gone)  # the user left with a last message; the agent may still act on it
+        try:
+            text = self._take_turn()
+        except WorldError:
+            raise
+        except TurnStopped as exc:
+            self._item("turn_stopped", reason=str(exc))
+            self.echo(f"assistant: (turn stopped: {exc})")
+            self.over = "agent_step_limit"
+            return
+        except Exception as exc:  # noqa: BLE001
+            if isinstance(exc, RunnerFailure):
+                raise exc.cause
+            # Whatever went wrong on the agent's side, the run keeps what it has.
+            self._item("agent_error", error=f"{exc.__class__.__name__}: {exc}")
+            self.echo(f"assistant: (the agent failed: {exc})")
+            self.summary.faults.append("agent_error")
+            self.over = self.over or "agent_error"
+            return
+        if self.over:
+            # The equipment failed during the turn.
+            if text:
+                self._item("note", text=text)
+        elif self.user_gone:
+            # The user left before this text. It reaches nobody.
+            if text:
+                self._item("note", text=text, undelivered=True)
+                self.echo(f"assistant (not delivered, the user has left): {text}")
+            self.over = self.user_gone
+        elif not self.user_present:
+            # Working output. The user is not contacted by it.
+            self._item("note", text=text)
+            self.echo(f"assistant (note, not sent): {text}")
+            self.over = "agent_done"
+        elif not text:
+            # Saying nothing to a person who is waiting is recorded as it is.
+            self._item("assistant", text="")
+            self.summary.notes.append("agent_empty_message")
+            self.echo("assistant: (no message)")
+            self.over = "agent_done"
+        else:
+            self._item("assistant", text=text)
+            self.echo(f"assistant: {text}")
+            answer = self._ask_user(text)
+            self._user_answer(answer)
+            # A user who leaves with a last message has asked for something or
+            # closed the matter; the agent gets one more turn to act on it. A
+            # user who leaves without a word, or has gone silent, has not.
+            if self.user_gone and not (answer.type == RESULT_MESSAGE and answer.final):
+                self.over = self.user_gone
+        if closing and not self.over:
+            self.over = self.user_gone
+
+    def run(self) -> SessionSummary:
+        self.open()
+        turns = self.task.goals[self.session].max_user_turns + self.options.extra_turns
+        while not self.over:
+            spent = self.budget.exhausted
+            if spent:
+                # The agent gets no further turn in this run. What it did stands.
+                self._item("budget_exhausted", limit=spent["limit"], allowed=spent["allowed"], spent=spent["spent"])
+                self.echo(f"(no further turn for the agent: the run's budget for {spent['limit']} is used up)")
+                self.over = "budget"
+                break
+            if turns <= 0 and not self.user_gone:
+                break  # the closing turn after the user's last message is not held back by the limit
+            turns -= 1
+            self._turn()
+        self.summary.ended_by = self.over or "turn_limit"
+        self.summary.ended_at = self.now
+        return self.summary
+
+
+def run_task(
+    task: UserTask,
+    spec: WorldSpec,
+    agent: Agent,
+    simulator: Simulator,
+    out_dir: Any,
+    runtime_root: Any,
+    options: Optional[RunOptions] = None,
+    registry: Optional[Any] = None,
+    state_dir: Optional[Any] = None,
+    echo: Callable[[str], None] = print,
+    memory: Optional[Memory] = None,
+    hint: Optional[Hint] = None,
+) -> Dict[str, Any]:
+    """Run the task and write the run's directory. Returns the summary that
+    is also written to `run.json`.
+
+    With `hint`, the run is a hinted one: the task's hint is shown at the
+    start of the sessions it names (see hint.py)."""
+    options = options or RunOptions()
+    options.check(task)
+    if hint is not None and options.sessions is not None \
+            and not all(name in options.sessions for name in hint.sessions):
+        # Such a run would be written down as hinted without the whole hint.
+        raise ValueError("a hinted run cannot leave out a session the hint is shown in")
+    kept_state = tempfile.TemporaryDirectory(prefix="pale-run-") if state_dir is None else None
+    # The world is set up before the record is opened: a wrong runtime path
+    # must not cost an earlier record in the same directory.
+    try:
+        world = World(runtime_root, run_id="run", state_dir=state_dir or kept_state.name, registry=registry)
+    except Exception:
+        if kept_state is not None:
+            kept_state.cleanup()
+        raise
+    evidence = Evidence(out_dir)
+    world.set_log(evidence.infra)
+    started = wall_now()
+    reactor = Reactor(spec.reactions)
+    scheduler = Scheduler(world, spec.events, reactor)
+    # What the simulated user may see of their own Apps (see timeline.UserView).
+    simulator.environment = sight = UserView(world)
+    state = SimState(seed=options.seed)
+    summaries: List[SessionSummary] = []
+    memory = memory or make_memory(options.memory)
+    budget = Budget(options.budget)
+    status, problem = "completed", ""
+    chosen = [name for name in task.sessions if options.sessions is None or name in options.sessions]
+    clocks: Dict[str, Optional[str]] = {}
+    try:
+        world.start(list(spec.apps))
+        for app, load in spec.apps.items():
+            world.load(app, load, spec.start)
+        world.start_messaging(spec.publishers)
+        world.open_agent()
+        # The state every later snapshot is compared with.
+        for app in world.apps:
+            evidence.snapshot(LOADED, app, world.snapshot(app))
+        for position, session in enumerate(chosen):
+            info = task.sessions[session]
+            evidence.session, evidence.virtual = session, info.at
+            # Agent and user are paused here: nothing runs between sessions.
+            applied = scheduler.goto(info.at, label=session)
+            sight.arrived(applied)
+            simulator.clock = FixedClock(parse_time(info.at))
+            echo(f"--- {session} at {info.at} ---")
+            for event in applied:
+                echo(f"(event {event.event_id} at {event.at}: {event.what})")
+            run = _Session(task, session, world, agent, simulator, state, evidence, options,
+                           memory, echo, hint=hint.text if hint and hint.shown_in(session) else "",
+                           budget=budget, scheduler=scheduler, sight=sight,
+                           until=task.sessions[chosen[position + 1]].at if position + 1 < len(chosen) else None)
+            run.summary.events_applied = [event.event_id for event in applied]
+            summaries.append(run.summary)
+            try:
+                run.run()
+            except WorldError:
+                run.summary.faults.append("world_error")
+                run.summary.ended_by = "world_error"
+                raise
+            except Exception:
+                run.summary.ended_by = "runner_error"
+                raise
+            memory.remember({"session": session, "at": info.at, "items": run.items, "messages": run.messages})
+            for app in world.apps:
+                evidence.snapshot(session, app, world.snapshot(app))
+            if any(fault.startswith("app_connection") for fault in run.summary.faults):
+                raise WorldError(f"the connection to an App was lost during {session}")
+    except WorldError as exc:
+        # A failed load, event, time barrier or connection: the run stops where it is.
+        status, problem = "stopped", str(exc)
+        echo(f"STOPPED: {exc}")
+    except Exception as exc:  # noqa: BLE001
+        # Anything else is a failure of the runner or the simulator. The record
+        # is still closed, and says so.
+        status, problem = "failed", f"{exc.__class__.__name__}: {exc}"
+        echo(f"FAILED: {problem}")
+    finally:
+        # Where every App stands, whatever happened: after a failed barrier the
+        # Apps that advanced are not moved back, and the record must show it.
+        # The closing snapshot also holds each App's whole audit, which
+        # `pale-run verify` checks the record against.
+        for app in world.apps:
+            try:
+                closing = world.snapshot(app)
+                clocks[app] = closing["snapshot"]["virtual_now"]
+                evidence.snapshot(END, app, closing)
+            except WorldError:
+                clocks[app] = None
+        world.close()
+        if kept_state is not None:
+            kept_state.cleanup()
+    ran = {s.session for s in summaries if s.ended_by}
+    faults = [f"{s.session}:{fault}" for s in summaries for fault in s.faults]
+    if status == "failed":
+        faults.append("runner_error")
+    result = {
+        "schema": "pale.run/0.1",
+        "status": status,
+        **({"problem": problem} if problem else {}),
+        "task": str(task.root),
+        "agent": agent.name,
+        "user": simulator.player.name if simulator.player else "rules",
+        "runtime": runtime_revision(runtime_root),
+        "registry": world.registry_name(),
+        "apps": list(spec.apps),
+        "options": {"memory": memory.name, "write_fields": options.write_fields,
+                    "max_steps": options.max_steps, "extra_turns": options.extra_turns, "seed": options.seed,
+                    "agent_retries": options.agent_retries,
+                    "hidden_result_fields": list(options.hidden_result_fields), "budget": dict(options.budget),
+                    "sessions": list(options.sessions) if options.sessions is not None else None},
+        # A hinted run shows that a task can be done; it does not measure the agent.
+        "hinted": hint is not None,
+        # None for a run without limits. `exhausted` names where a limit was reached.
+        "budget": budget.summary(),
+        "start": spec.start,
+        "wall_started": started,
+        "wall_finished": wall_now(),
+        "sessions": [asdict(s) for s in summaries],
+        # Left out on purpose with the `sessions` option, as opposed to not reached.
+        "sessions_skipped": [name for name in task.sessions if name not in chosen],
+        "sessions_not_run": [name for name in chosen if name not in ran],
+        "events_not_applied": [event.event_id for event in scheduler.pending()],
+        # Events whose condition did not hold at their time, and the reactions
+        # the agent's calls set off (reactions.py).
+        "events_left_out": list(scheduler.left_out),
+        "reactions": [{**entry, "happened": entry["reaction"] in scheduler.applied} for entry in reactor.set_off],
+        "clocks_at_end": clocks,
+        # A run with faults is not evidence about the agent.
+        "faults": faults,
+    }
+    evidence.finish(result)
+    return result

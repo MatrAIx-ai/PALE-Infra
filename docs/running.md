@@ -1,0 +1,97 @@
+# Running a task
+
+How a run goes, the agents, the agent's memory, batches, and the settings that stand in for decisions not yet made. What a run leaves behind is in [records.md](records.md).
+
+## How a run goes
+
+Before each session, with the agent and the user paused:
+
+1. Events that are due are applied, oldest first. An event moves its own App's clock to the event's time. A message through Messaging is committed by the receiving App at that App's clock, so every App is first brought to the message's time, and then the message is published. Anything but a committed receipt stops the run.
+2. Every App is brought to the session's time with `env.advance_time`, including Apps that had no event.
+3. Every App's clock is read back. If any App is not at the session's time, the run stops there. Apps that did advance are not moved back, and later sessions are not run.
+
+This is the order the public repository's document on runtime time (`runtime-time.md` in its `docs` folder) requires of the Infra caller.
+
+During a session:
+
+- The agent takes turns. In a turn it may call tools, and it ends the turn with a text.
+- Every tool call goes through the runner, which records it and passes it to the App over the App's Agent connection. Core decides what is allowed. The runner holds the Infra connection and the publishers' connections to Messaging and never gives them to the agent.
+- **A session the user opened.** The text that ends the agent's turn is its chat reply. It goes to the simulated user, and the user's reply starts the next turn.
+- **A session an event or a schedule opened.** The agent is started with the text of the session's `instruction.md`, and the user is not in the conversation. The text that ends the agent's turn is its own note; nobody is contacted by it. To reach the user the agent calls `notify_user`, whose result says whether the user replied and what. Once the user has replied, the user is in the conversation and the agent's next turn-ending text goes to them. An agent that never calls `notify_user` has not contacted the user, and the record says so.
+- **What the user sees of their own Apps.** The runner gives the user simulator a view of the user's Apps (`timeline.UserView`). Through it the simulated user has seen, by the start of a session they open, what the timeline's events brought since they last looked, and looks at an App where the task's author gave them the habit (`looks` in `history.yaml`; see [task-user.md](task-user.md), section 5.8). The view holds what events brought and what is in an App at the moment of a look. It never holds what the agent did as such, and the simulator never acts through it. `pale-run check` names the looks and refuses one at a list the App's data does not have.
+- Nothing moves the Apps' clocks while a session runs. An event or an advance raises an App's version, which would make whatever the agent last read stale.
+
+After each session a snapshot of every App is written to the run's directory.
+
+How a session ends, as written in `ended_by`:
+
+| `ended_by` | What happened |
+| :--- | :--- |
+| `user_left` | The user said their last word, or left without one. Nothing more is delivered to them. If they left with a message, the agent gets one more turn to act on it in the Apps; what it writes at the end of that turn is kept as a note marked `undelivered`. A user who leaves in the middle of the agent's turn (by answering a `notify_user`) does not stop the turn: the agent can finish in the Apps. |
+| `user_silent` | The user was in the conversation and did not reply twice in a row. A user who was never in the conversation and does not answer a `notify_user` is not "silent" in this sense; the agent goes on. |
+| `agent_done` | A started agent ended its turn with the user not in the conversation, or an agent ended its turn with no text for a user who was waiting (noted as `agent_empty_message`). |
+| `turn_limit` | The agent used the user's turn limit plus two turns. |
+| `agent_step_limit` | The agent kept calling tools past the limit of one turn. A turn may hold `--max-steps` tool calls; further calls are refused and the agent is told to end its turn, and after five more the runner ends the turn. |
+| `agent_error`, `equipment_failure`, `world_error`, `runner_error` | The agent's model did not answer; the connection to an App was lost; an Infra operation failed; the runner or the simulator broke. All four are faults (below). |
+
+## Many runs: `batch`
+
+The same agent does not act the same way twice on the same task, so one run says little. `batch` runs every task with every agent `--runs` times, `--jobs` at a time, into `<out>/<task>/<agent>/<number>/`. Each run has its own Apps, its own agent and its own simulated user; runs of one pair differ in their seed (`--seed`, `--seed`+1, ...). Each run's printed conversation is in its `transcript.txt`.
+
+Every run is verified before it is counted. A run is **clean** when it completed, has no faults and its record verifies. The summary gives means over the clean runs only and lists every other run with its reason. It is written to `<out>/batch.json` and can be made again with `pale-run summary`. `--resume` keeps the runs that already have a `run.json` and makes the rest. A run that could not be made at all leaves `error.txt` in its directory and does not stop the batch.
+
+The means are counts of what happened (turns, calls, changes, refusals, time, cost). They are not scores.
+
+For tasks with a rubric the summary also has two figures per task and agent, counted as the project's validation rules count them: `passed`, the passed runs out of the graded ones, and `score %`, the mean over the graded runs of each run's points as a percentage of the rubric's total. Only clean runs with a whole grade are in them; runs with ungraded items are listed apart. `batch --hint` makes hinted runs, and the summary marks them: they belong in a batch of their own.
+
+**A budget.** `--budget NAME=NUMBER` limits what the agent uses in one run; it can be given once for each limit. `tool_calls` is counted by the runner and works with every agent. Any other name is a number the agent reports for its turns: the Claude Code agent reports `cost_usd`, `input_tokens`, `output_tokens`, `model_requests` and the two cache counts. The sum is taken after each turn, and a turn is never cut short, so a run can end somewhat above its limit. Once a limit is reached the agent gets no further turn. The session it is in ends (`ended_by: budget`), and the later sessions still take place, with their events and with the user opening those that are theirs, and nobody answers. The record is therefore whole: it verifies and is graded like any other, and shows what the agent achieved within the budget. `run.json` has the limits, what was spent, and where a limit was reached. An agent that reports nothing cannot be held to a limit on a reported number; `run.json` counts those turns (`turns_not_measured`) and the summary says so. The JSON-loop agent reports nothing today, so only `tool_calls` limits it.
+
+## Agents
+
+`pale_runner.agent.Agent` has one method, `turn(view, call) -> text`. The view holds the simulated time, whether the user is in the conversation, the tools with their input schemas as Core lists them, this session so far and, depending on `--memory`, earlier conversations. `call(name, arguments)` is the runner's function for a tool call; an agent has no other way to act.
+
+| Agent | `--agent` and `--loop` | How the model calls tools |
+| :--- | :--- | :--- |
+| `ClaudeCodeAgent` | `claude-code:<model>` (default loop) | With its own tool calling. A signed-in Claude Code program runs the model, once per turn, with none of its own tools and none of the user's, project's or local settings; the task's tools are served to it by `bridge.py`, a small MCP server that hands every call to the runner. If the program finishes without ever asking for the tools, or does not complete the turn, that is a fault, not the model's answer |
+| `JsonLoopAgent` | any model, `--loop json` | One step at a time, as a JSON object in plain text. For models without tool calling of their own |
+| `ScriptedAgent` | (tests) | Fixed steps |
+
+What an agent tells its model is the mechanics of a turn and of the tools. It says nothing about when to ask the user, what to check or what a good assistant does, so that those choices stay the model's.
+
+Why the JSON loop is not the default. A model that has tool calling of its own keeps using it. Shown tools in text, Claude models wrote their own call markup in place of the JSON step. With a provider's structured-output mode switched on they did worse: inside the provider's loop they tried to invoke the Apps' tools by name, the attempt reached no App and was in no record, and the model then told the user that a tool had failed. Runs made that way are kept under `runs/invalid-*` as examples and are not evidence. The JSON loop therefore asks for plain text and refuses a step it cannot parse, which makes such a failure a visible fault.
+
+What the Claude Code program adds on its own. To any system prompt it appends a section with the real date and the model's name, and, when signed in, the address of the account, which it calls the user's. No option of the program removes this. Without a countermeasure a model took the real date for the present and told the user the meeting had already passed. Two things are done about it. The model is told that the section describes the machine and that the present is the time at the start of each message. And the runner asks the program once which account is signed in, and a turn in which the model uses that address, in a tool call or in its text, is stopped as a fault before the call reaches an App; the address is written nowhere. The first measure worked for the date in the probes and runs made; it did not stop one model from giving the address when asked for it directly, which is why the second exists. An agent that calls a provider's API directly has no such section.
+
+A native agent for another provider implements the same `turn` method with that provider's tool calling. None is written yet: no key for one was available when this was built.
+
+Two exceptions can come out of `call`, and an agent lets both pass: `TurnStopped` (the runner ends the turn) and `RunnerFailure` (the runner itself failed while serving the call).
+
+## The agent's memory
+
+The agent under test is a model with a memory. The model keeps nothing by itself: in every turn it is shown what its memory gives it. The memory is a part that can be replaced (`memory.py`). The runner hands it the whole record of each session when the session ends, as the agent saw it, and asks it before every turn what to show. Which memory a run used is in `run.json`, and what it gave in each turn is in `turns.jsonl`.
+
+| Memory | What the model is shown of earlier sessions |
+| :--- | :--- |
+| `full` (default) | Everything: what was said, each tool call and its result, the agent's notes. It assumes the least: the agent remembers what happened |
+| `transcripts` | What the agent and the user said to each other |
+| `none` | Nothing. What was done before is found only in the Apps |
+
+`full` has a size limit (400,000 characters of recorded items). Past it, tool results are replaced by a one-line marker, the oldest first; what was said and which tools were called is always kept. `turns.jsonl` says how many results were left out in each turn, so the record shows when the memory was not whole. Neither sample task comes near the limit.
+
+A memory system from elsewhere, one that writes, links and retrieves its own notes, implements the same two methods, `remember(session)` and `recall(now)`, and is given to `run_task`. None is connected: no task here is long enough to show a difference from `full`.
+
+The user simulator's memory is a separate matter and is not a setting: the simulated person always remembers what they said and agreed to.
+
+## Settings that stand in for decisions not yet made
+
+| Setting | Default | The other choice | What is open |
+| :--- | :--- | :--- | :--- |
+| `--memory` | `full`: in a later session the agent is shown everything of the earlier ones as it saw them: what was said, every tool call with its result, its own notes | `transcripts`: only what the agent and the user said to each other. `none`: nothing | Which memory the benchmark prescribes, and whether an entrant may bring its own. See "The agent's memory" below. |
+| `--write-fields` | `model`: the agent supplies `request_id` and `expected_version` on a change, as the Apps' tools declare them | `harness`: the runner supplies them, with the App's current version, and the agent is not shown the two fields | Whether handling versions is part of what is tested. With `harness` a change can never be refused as stale. |
+| `--hide-result-field NAME` | nothing hidden: the agent sees a tool's result as the App returned it | the named top-level fields are left out of what the agent is shown; the record keeps every result whole and marks what was held back (`hidden_from_agent`) | Whether the agent should see fields that describe the test equipment. Today that is Mail's `simulated_delivery: true` on `mail.send`, which models read and repeat to the user ("the send was simulated"). `status`, `message` and `version` cannot be hidden. |
+
+| `--judge PROVIDER:MODEL` | none: items whose checks ask a question are left ungraded | the named model answers them, with the wording in `grading.py` | Which model judges, and with what wording. The check chooses what the judge is shown; the rest is the benchmark's to decide. |
+| `--judge-votes N` | 1: each question is asked once | an odd number: asked N times, the majority decides, split items are named | How many votes, and what is done with a grade that rests on a divided judge. |
+| `--budget NAME=NUMBER` | none: no limit | the agent gets no further turn once the limit is reached | What the budget is set on and how large it is. The rules ask for one that is frozen and the same in hinted and unhinted runs; they do not name its unit. |
+
+The settings used are written to `run.json`.

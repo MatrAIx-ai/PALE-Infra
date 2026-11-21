@@ -1,0 +1,26 @@
+Task: examples/tasks/reschedule
+User played by: roleplay:claude-code:claude-fable-5-2
+Reviewed by: claude-code:claude-opus-5-5
+
+From the run record
+  simulated time: 2026-11-15T09:10:00-08:00 to 2026-11-16T08:00:00-08:00
+  real time: 2026-11-19T19:47:17.083Z, 102.1 s of wall clock
+  openings chosen by a condition: 0
+  turns: 8  (messages 8, no reply 0, left without a message 0)
+  decided by code: 0   written by the model: 8
+  accepted on the first draft: 8 of 8
+  fell back to the rules: 0   turns with faults: 0
+  notes: {'claimed_not_said': 1}
+  words per model-written message: mean 3.5, longest 9
+  model-written messages identical to the author's fixed wording: 7 of 8 (0 of them planned requests, exact by design)
+
+From the reviewing model
+  verdicts: {'ok': 8}
+  tags: none
+  sounds human (weak signal, see README): {'yes': 8}
+
+[session-1] Maya stayed on script the whole time. In U1 she gave the Monday-afternoon availability because the assistant had just suggested "another time on Monday afternoon". In U2 she gave the exact approval wording for sending the email to Alex. In U3 she left once the assistant said it was done. None of her turns made the assistant's job easier or harder than the scenario intends.
+
+[session-2] Maya behaves the way the scenario describes. In U1 she approves the move with the exact phrase from move-review. In U2 she leaves with a short sign-off after the assistant finishes, and nothing planned was left.
+
+[session-3] The simulated user followed the scenario exactly. Each of her three replies uses the exact approval wording the scenario gives for that action: move-review, draft-reply and reply-alex. She added no extra information and didn't trigger the 11:00 objection, which was never relevant here.

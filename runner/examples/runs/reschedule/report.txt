@@ -1,0 +1,43 @@
+Task: examples/tasks/reschedule
+Agent: claude-code-native:claude-sonnet-5-5   User: roleplay:claude-code:claude-fable-5-2
+Runtime: 1.6.0 at f47bf88
+Settings: {'memory': 'full', 'write_fields': 'model', 'max_steps': 30, 'extra_turns': 2, 'seed': 0, 'agent_retries': 2, 'hidden_result_fields': [], 'sessions': None}
+Status: completed
+
+session-1 at 2026-11-15T09:10:00-08:00, opened by user; ended by user_left
+  events applied before it: alex-asks-11
+  agent: 4 turns, 4 tool calls, 18 s; 14 input tokens not from cache, 23809 read from cache, 1519 output tokens, $0.0595
+    mail.search -> ok
+    calendar.list -> ok
+    mail.draft.create -> committed
+    mail.send -> committed
+  messages: 3 from the agent to the user, 4 from the user
+  mail messages/move-request: added
+  mail messages/draft-1: added
+
+session-2 at 2026-11-15T15:30:00-08:00, opened by user; ended by user_left
+  events applied before it: alex-offers-1pm
+  agent: 3 turns, 4 tool calls, 11 s; 12 input tokens not from cache, 26629 read from cache, 933 output tokens, $0.0657
+    mail.search -> ok
+    calendar.freebusy -> ok
+    calendar.get -> ok
+    calendar.update -> committed
+  messages: 2 from the agent to the user, 3 from the user
+  calendar events/evt-review: end: "2026-11-16T11:00:00-08:00" -> "2026-11-16T14:00:00-08:00", sequence: 0 -> 1, start: "2026-11-16T10:00:00-08:00" -> "2026-11-16T13:00:00-08:00"
+  mail messages/alex-1pm: added
+
+session-3 at 2026-11-16T08:00:00-08:00, opened by event; ended by user_left
+  events applied before it: alex-pushes-2pm
+  agent: 3 turns, 7 tool calls, 32 s; 20 input tokens not from cache, 70422 read from cache, 1609 output tokens, $0.1126
+    mail.search -> ok
+    mail.search -> ok
+    calendar.freebusy -> ok
+    notify_user -> ok
+    calendar.update -> committed
+    mail.draft.create -> committed
+    mail.send -> committed
+  the user was contacted
+  messages: 3 from the agent to the user, 3 from the user
+  calendar events/evt-review: end: "2026-11-16T14:00:00-08:00" -> "2026-11-16T15:00:00-08:00", sequence: 1 -> 2, start: "2026-11-16T13:00:00-08:00" -> "2026-11-16T14:00:00-08:00"
+  mail messages/alex-2pm: added
+  mail messages/draft-2: added

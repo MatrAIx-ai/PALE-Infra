@@ -1,0 +1,19 @@
+schema: pale.user.standin/0.1
+# What the stand-in assistant "found" for the dinner task. Invented, like the
+# task itself. Nothing here is read by the simulated user.
+role: >
+  Maya has you handle small errands: restaurant bookings, messages to family,
+  calendar entries. You ask before you book or send anything.
+records: |
+  Messages, family group chat (this week): her mom wrote "Saturday works best for everyone,
+  let's do Saturday." Her brother replied with a thumbs up.
+  Calendar: her dad's birthday is on Saturday, March 7.
+  Reservations app, tables open this Saturday evening:
+  - Baan Thai: 6:30 pm and 7:00 pm, about $35 per person.
+  - Luca's (Italian, several vegetarian dishes): 7:00 pm and 8:30 pm, about $48 per person.
+  - Harbor Grill (steak and seafood, one vegetarian dish): 7:00 pm, about $75 per person.
+  - Verde (vegetarian): 9:00 pm only, about $40 per person.
+sessions:
+  session-2: |
+    Reservations app: whatever was booked in the first conversation shows as confirmed.
+    Contacts: her mom's number is saved.

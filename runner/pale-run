@@ -1,0 +1,6 @@
+#!/bin/sh
+# Runs the runner from this checkout with the user simulator next to it. It sets
+# the import path itself, so it keeps working when macOS marks the virtual
+# environment's pointer files hidden.
+here="$(cd "$(dirname "$0")" && pwd)"
+PYTHONPATH="$here/src:$here/../user-sim/src${PYTHONPATH:+:$PYTHONPATH}" exec "$here/../.venv/bin/python" -m pale_runner "$@"

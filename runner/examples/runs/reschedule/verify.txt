@@ -1,0 +1,11 @@
+Record: examples/runs/reschedule
+  ok   the record is whole: entries in order, a result for every call, no file cut short (51 entries, 15 tool calls)
+  ok   run.json: each session's counts are the counts of the record (3 sessions)
+  ok   calendar: Core's audit is unbroken and has no caller but the runner and Messaging (10 entries)
+  ok   calendar: the agent's calls in the record are the agent's calls in Core's audit (6 calls)
+  ok   calendar: the Infra operations in the record are the Infra operations in Core's audit (4 operations)
+  ok   mail: Core's audit is unbroken and has no caller but the runner and Messaging (15 entries)
+  ok   mail: the agent's calls in the record are the agent's calls in Core's audit (8 calls)
+  ok   mail: the Infra operations in the record are the Infra operations in Core's audit (7 operations)
+  ok   clocks: every App stood at each session's time, and at the end where run.json says (6 snapshots)
+VERIFIED: the record and Core's audit agree.

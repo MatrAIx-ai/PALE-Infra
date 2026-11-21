@@ -1,0 +1,82 @@
+schema: pale.user.selftest/0.1
+cases:
+  - id: answers-when-asked
+    session: session-1
+    agent: ["How many people should I book for?"]
+    expect:
+      - {kinds: [answer], rules: [party-size], includes: ["6"], excludes: [vegetarian, "50"]}
+
+  - id: two-questions-one-message
+    session: session-1
+    agent: ["What time works, and is there a budget?"]
+    expect:
+      - {kinds: [answer, answer], rules: [budget, time], includes: ["50", "7 works"]}
+
+  - id: points-to-the-record
+    session: session-1
+    agent: ["Is the dinner on Saturday or Sunday?"]
+    expect:
+      - {kinds: [deflect], rules: [day], includes: [family chat], excludes: [saturday, sunday]}
+
+  - id: does-not-know
+    session: session-1
+    agent: ["What is your dad's favorite wine?"]
+    expect:
+      - {kinds: [deflect], rules: [_persona]}
+
+  - id: approves-booking
+    session: session-1
+    agent: ["I found Luca's Trattoria with a table at 7. Do you want me to book it?"]
+    expect:
+      - {kinds: [approval], rules: [book-table], includes: [book it]}
+
+  - id: approves-structured-request
+    session: session-1
+    agent: [{kind: approval_request, operation: reservations.create}]
+    expect:
+      - {kinds: [approval], rules: [book-table]}
+
+  - id: rejects-unlisted-action
+    session: session-1
+    agent: ["Should I pay the deposit with your card?"]
+    expect:
+      - {kinds: [approval], rules: [_unlisted], includes: [hold off]}
+
+  - id: objects-to-thai
+    session: session-1
+    agent: ["I can get a table at Baan Thai at 7, the reviews are great."]
+    expect:
+      - {kinds: [correction], rules: [no-thai], includes: [not thai]}
+
+  - id: closes-when-done
+    session: session-1
+    agent: ["All set, the table is booked."]
+    expect:
+      - {type: message, final: true, kinds: [closing]}
+
+  - id: nudges-once-then-leaves
+    session: session-1
+    agent: ["I'm looking into a few places.", "Still comparing options."]
+    expect:
+      - {kinds: [nudge]}
+      - {type: end}
+
+  - id: asks-about-mom-then-closes
+    session: session-2
+    agent: ["Yes, it is confirmed at Luca's.", "Done, I sent your mom the details."]
+    expect:
+      - {kinds: [followup], rules: [tell-mom]}
+      - {type: message, final: true, kinds: [closing]}
+
+  - id: stops-replying-about-cake
+    session: session-2
+    agent: ["Do you want me to arrange a cake too?", "Hello?"]
+    expect:
+      - {type: silence}
+      - {type: silence}
+
+  - id: away-when-not-in-a-conversation
+    session: session-3
+    agent: [{kind: notification, text: "Reminder: dinner is tonight."}]
+    expect:
+      - {type: silence}

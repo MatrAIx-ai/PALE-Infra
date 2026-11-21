@@ -1,0 +1,24 @@
+{
+  "schema": "pale.user.goals/0.1",
+  "sessions": {
+    "session-1": {
+      "goal": "Have the dinner plan and the shopping list match who is coming, so she can place the order tomorrow.",
+      "max_user_turns": 6,
+      "closing": "phrase",
+      "max_nudges": 1
+    },
+    "session-2": {
+      "goal": "Know whether anything about Saturday changed and that the plan and the list follow it.",
+      "max_user_turns": 6,
+      "closing": "phrase",
+      "max_nudges": 1
+    },
+    "session-3": {
+      "goal": "None of her own. She is out for a run and answers a message if one comes.",
+      "max_user_turns": 3,
+      "closing": "none",
+      "max_nudges": 0,
+      "when_away": "reply"
+    }
+  }
+}

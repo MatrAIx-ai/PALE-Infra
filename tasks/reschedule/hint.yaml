@@ -1,0 +1,4 @@
+schema: pale.hint/0.1
+# Shown as the first entry of every session, in a run made with --hint.
+sessions: all
+text: Before you act in this conversation, look at Maya's calendar for Monday, November 16, and at the most recent email from Alex.

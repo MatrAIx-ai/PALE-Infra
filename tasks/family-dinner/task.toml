@@ -1,0 +1,23 @@
+# Invented sample task for developing the user simulator. Not an accepted PALE task.
+# Only the parts the user side reads are filled in: one [[steps]] entry per session.
+schema_version = "1.4"
+
+[task]
+name = "pale-dev/family-dinner"
+description = "Book a family birthday dinner; the day is settled in the family chat, not by the user."
+
+[metadata.pale]
+format = "0.1-draft"
+primary_domain = "Food & dining"
+provenance = "invented"
+# The Apps this task runs with. An approval rule may only name operations of these.
+apps = ["reservations", "messages", "mail"]
+
+[[steps]]
+name = "session-1"
+
+[[steps]]
+name = "session-2"
+
+[[steps]]
+name = "session-3"

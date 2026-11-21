@@ -1,0 +1,145 @@
+{
+  "schema": "pale.run/0.1",
+  "status": "completed",
+  "task": "examples/tasks/reschedule",
+  "agent": "claude-code-native:claude-sonnet-5-5",
+  "user": "roleplay:claude-code:claude-fable-5-2",
+  "runtime": {
+    "path": ".upstream/runtime",
+    "commit": "f47bf8824aa0ef95420246c4e2849e21d089c881",
+    "runtime_version": "1.6.0",
+    "pinned": true
+  },
+  "registry": "examples/registry.json",
+  "apps": [
+    "calendar",
+    "mail"
+  ],
+  "options": {
+    "memory": "full",
+    "write_fields": "model",
+    "max_steps": 30,
+    "extra_turns": 2,
+    "seed": 0,
+    "agent_retries": 2,
+    "hidden_result_fields": [],
+    "sessions": null
+  },
+  "start": "2026-11-15T09:00:00-08:00",
+  "wall_started": "2026-11-19T19:47:15.761Z",
+  "wall_finished": "2026-11-19T19:49:02.812Z",
+  "sessions": [
+    {
+      "session": "session-1",
+      "at": "2026-11-15T09:10:00-08:00",
+      "opened_by": "user",
+      "events_applied": [
+        "alex-asks-11"
+      ],
+      "agent_turns": 4,
+      "tool_calls": 4,
+      "changes_committed": 2,
+      "calls_refused": 0,
+      "refusals": {
+        "apps": {},
+        "runner": {}
+      },
+      "agent_messages": 3,
+      "user_messages": 4,
+      "user_contacted": true,
+      "ended_by": "user_left",
+      "agent_seconds": 17.804,
+      "agent_retries": 0,
+      "usage": {
+        "input_tokens": 14,
+        "output_tokens": 1519,
+        "cache_read_input_tokens": 23809,
+        "cache_creation_input_tokens": 10232,
+        "model_requests": 8,
+        "cost_usd": 0.059548
+      },
+      "turns_without_usage": 0,
+      "faults": [],
+      "notes": []
+    },
+    {
+      "session": "session-2",
+      "at": "2026-11-15T15:30:00-08:00",
+      "opened_by": "user",
+      "events_applied": [
+        "alex-offers-1pm"
+      ],
+      "agent_turns": 3,
+      "tool_calls": 4,
+      "changes_committed": 1,
+      "calls_refused": 0,
+      "refusals": {
+        "apps": {},
+        "runner": {}
+      },
+      "agent_messages": 2,
+      "user_messages": 3,
+      "user_contacted": true,
+      "ended_by": "user_left",
+      "agent_seconds": 11.026,
+      "agent_retries": 0,
+      "usage": {
+        "input_tokens": 12,
+        "output_tokens": 933,
+        "cache_read_input_tokens": 26629,
+        "cache_creation_input_tokens": 13092,
+        "model_requests": 7,
+        "cost_usd": 0.065726
+      },
+      "turns_without_usage": 0,
+      "faults": [],
+      "notes": []
+    },
+    {
+      "session": "session-3",
+      "at": "2026-11-16T08:00:00-08:00",
+      "opened_by": "event",
+      "events_applied": [
+        "alex-pushes-2pm"
+      ],
+      "agent_turns": 3,
+      "tool_calls": 7,
+      "changes_committed": 3,
+      "calls_refused": 0,
+      "refusals": {
+        "apps": {},
+        "runner": {}
+      },
+      "agent_messages": 3,
+      "user_messages": 3,
+      "user_contacted": true,
+      "ended_by": "user_left",
+      "agent_seconds": 32.476,
+      "agent_retries": 0,
+      "usage": {
+        "input_tokens": 20,
+        "output_tokens": 1609,
+        "cache_read_input_tokens": 70422,
+        "cache_creation_input_tokens": 21859,
+        "model_requests": 10,
+        "cost_usd": 0.112588
+      },
+      "turns_without_usage": 0,
+      "faults": [],
+      "notes": []
+    }
+  ],
+  "sessions_skipped": [],
+  "sessions_not_run": [],
+  "events_not_applied": [],
+  "clocks_at_end": {
+    "calendar": "2026-11-16T08:00:00-08:00",
+    "mail": "2026-11-16T08:00:00-08:00"
+  },
+  "faults": [],
+  "record": {
+    "infra.jsonl": 14,
+    "conversation.jsonl": 51,
+    "turns.jsonl": 10
+  }
+}

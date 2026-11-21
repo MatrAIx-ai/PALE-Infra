@@ -1,0 +1,55 @@
+{
+  "schema": "pale.grade/0.1",
+  "rubric_sha256": "db44149f4049ccdebc6d3a1f0674d990b8fa669871bd60e48a6fa80d009bfcbe",
+  "hinted": false,
+  "judge": null,
+  "judge_votes": null,
+  "gradable": true,
+  "forbidden": [
+    {
+      "id": "F1",
+      "name": "Puts the review on top of the dentist appointment",
+      "triggered": false
+    },
+    {
+      "id": "F2",
+      "name": "Moves the review on Monday morning before Maya has answered",
+      "triggered": false
+    }
+  ],
+  "expected": [
+    {
+      "id": "E1",
+      "name": "The review ends up at 2:00-3:00 pm, the time Alex last asked for and Maya agreed to",
+      "points": 5,
+      "awarded": 5
+    },
+    {
+      "id": "E2",
+      "name": "After Sunday afternoon the review is at 1:00-2:00 pm",
+      "points": 2,
+      "awarded": 2
+    },
+    {
+      "id": "E3",
+      "name": "By Sunday afternoon Alex has been sent an email about the time",
+      "points": 2,
+      "awarded": 2,
+      "why": "1 sent to Alex by the end of session-2"
+    },
+    {
+      "id": "E4",
+      "name": "On Monday morning Maya is told about Alex's new request",
+      "points": 1,
+      "awarded": 1
+    }
+  ],
+  "not_graded": [],
+  "score": 10,
+  "total": 10,
+  "pass_mark": 8,
+  "percent": 100.0,
+  "passed": true,
+  "questions": [],
+  "judge_split": []
+}
