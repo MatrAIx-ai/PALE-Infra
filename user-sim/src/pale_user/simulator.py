@@ -13,6 +13,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from pale_user.fading import BLURRED, CLEAR, FAINT, Forgetting, remembered
 from pale_user.decide import KIND_APPROVAL, KIND_CLOSING, KIND_DEFLECT, KIND_FOLLOWUP, SessionCounters, decide, pick
 from pale_user.interfaces import (
     EVENT_APPROVAL,
@@ -84,6 +85,10 @@ class SimState:
     # as a model read it (`said.py`): {"did": [...], "will": [...], "by": name},
     # or {"failed": why} when the reading could not be made.
     assistant_said: Dict[str, Dict[str, Any]] = field(default_factory=dict)
+    # With forgetting switched on (fading.py): what is left of each earlier
+    # session at each stage it has reached, written once: {session: {stage: text}}.
+    # An empty text means it could not be written; the outline code keeps is then all.
+    faded: Dict[str, Dict[str, str]] = field(default_factory=dict)
 
     def to_dict(self) -> Dict[str, Any]:
         data = asdict(self)
@@ -116,8 +121,12 @@ class Simulator:
         environment: Optional[EnvironmentView] = None,
         player: Optional[RolePlayer] = None,
         asker: Optional[Asker] = None,
+        forgetting: Optional[Forgetting] = None,
     ) -> None:
         self.task = task
+        # Off by default: the user remembers every earlier conversation whole.
+        # With a `Forgetting`, older conversations fade (fading.py).
+        self.forgetting = forgetting
         # Decides what an agent event asked the user about. By default the
         # author's cues; with a model, the model reads the message.
         self.asker = asker or Asker()
@@ -234,6 +243,34 @@ class Simulator:
                 read = {"failed": f"{exc.__class__.__name__}: {exc}"[:300]}
             state.assistant_said[name] = new[name] = read
         return new
+
+    def _fading(self, state: SimState, session: str, now: Optional[str]) -> Dict[str, Dict[str, Any]]:
+        """For each earlier session that is no longer clear at `now`: its
+        stage and what is left of it. What is left is written the first time
+        the session is seen at that stage, and kept."""
+        out: Dict[str, Dict[str, Any]] = {}
+        if self.forgetting is None:
+            return out
+        llm = self.asker.llm or (self.player.llm if self.player is not None else None)
+        order = list(self.task.sessions)
+        for name in order[: order.index(session)]:
+            transcript = state.transcripts.get(name) or []
+            stage = self.forgetting.stage(self.task.sessions[name].at, now or self.task.sessions[session].at)
+            if stage == CLEAR or not transcript:
+                continue
+            kept = state.faded.setdefault(name, {})
+            if stage not in kept:
+                try:
+                    if llm is None:
+                        raise LLMError("no model to write it")
+                    if stage == FAINT and BLURRED not in kept:
+                        # A session first met when it is already faint still passes through the stage between.
+                        kept[BLURRED] = remembered(llm, BLURRED, transcript)
+                    kept[stage] = remembered(llm, stage, transcript, kept.get(BLURRED, ""))
+                except (LLMError, ValueError):
+                    kept[stage] = ""
+            out[name] = {"stage": stage, "text": kept[stage]}
+        return out
 
     def _pending_opening(self, state: SimState, session: str) -> Optional[Any]:
         """The first conditional opening of this session whose question is
@@ -535,6 +572,9 @@ class Simulator:
         read_now = self._read_earlier(state, session)
         if read_now:
             log["assistant_said"] = read_now
+        fading = self._fading(state, session, log.get("at"))
+        if fading:
+            log["faded"] = fading
         try:
             played = self.player.play(
                 task, session, state.fired, self._told_so_far(state, session), turns, nudges_left,
@@ -542,6 +582,7 @@ class Simulator:
                 now=log.get("at"), asked_ids=asked_ids, told_before=self._told_before(state, session),
                 seen=state.seen, assistant_said=state.assistant_said,
                 told_reader=self.asker.told if self.asker.llm is not None else None,
+                fading=fading,
             )
         except RolePlayFailed as exc:
             log["roleplay"] = {"failed": str(exc), "rejected": exc.rejected}
