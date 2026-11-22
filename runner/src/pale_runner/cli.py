@@ -48,6 +48,7 @@ from pathlib import Path
 from typing import Any, List, Optional
 
 from pale_user.cli import _simulator
+from pale_user.fading import Forgetting
 from pale_user.llm import CLAUDE_CODE, LLMError, make_llm, parse_spec
 from pale_user.schema import FormatError, load_task
 
@@ -216,13 +217,27 @@ def _agent(spec: str, loop: str) -> Agent:
     return ClaudeCodeAgent(model)
 
 
+def _forgets(args: argparse.Namespace) -> Optional[dict]:
+    """`--user-forgets` alone, or with `CLEAR_DAYS,FAINT_DAYS`."""
+    given = getattr(args, "user_forgets", None)
+    if given is None:
+        return None
+    try:
+        clear, faint = (float(part) for part in given.split(","))
+        Forgetting(clear, faint)
+    except ValueError:
+        raise SystemExit("--user-forgets takes two numbers of days, CLEAR,FAINT, with 0 <= CLEAR <= FAINT "
+                         f"(for example 2,30); got {given!r}") from None
+    return {"clear_days": clear, "faint_days": faint}
+
+
 def _options(args: argparse.Namespace, seed: Optional[int] = None) -> RunOptions:
     return RunOptions(
         memory=args.memory, write_fields=args.write_fields, max_steps=args.max_steps,
         seed=args.seed if seed is None else seed, agent_retries=args.retries,
         hidden_result_fields=tuple(args.hide_result_field or ()),
         sessions=[s.strip() for s in args.sessions.split(",")] if args.sessions else None,
-        budget=_budget(args),
+        budget=_budget(args), user_forgets=_forgets(args),
     )
 
 
@@ -469,6 +484,10 @@ def main(argv: Optional[List[str]] = None) -> int:
                        help="a limit on what the agent uses in the whole run; may be repeated. NAME is tool_calls, "
                             "or a number the agent reports for its turns, such as cost_usd or output_tokens. When "
                             "a limit is reached the agent gets no further turn and the run goes on without it")
+        p.add_argument("--user-forgets", nargs="?", const="2,30", metavar="CLEAR_DAYS,FAINT_DAYS",
+                       help="off by default. Given, the simulated user's memory of earlier sessions fades with "
+                            "simulated time: clear for CLEAR_DAYS, then blurred, and faint after FAINT_DAYS "
+                            "(2,30 when no numbers are given). Needs a model as the user")
         judged(p)
 
     def judged(p: argparse.ArgumentParser) -> None:

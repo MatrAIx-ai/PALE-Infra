@@ -23,6 +23,7 @@ from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 from typing import Any, Dict, List, Optional, Sequence
 
+from pale_user.fading import FAINT, faded as faded_entry
 from pale_user.interfaces import EVENT_APPROVAL, EVENT_NOTIFICATION, AgentEvent
 from pale_user.llm import LLM, LLMError, ReplyFormatError, extract_json
 from pale_user.render import apply_style, style_violations
@@ -551,8 +552,13 @@ def memory(
     now: Optional[str] = None,
     seen: Optional[Dict[str, List[Dict[str, Any]]]] = None,
     said: Optional[Dict[str, Dict[str, Any]]] = None,
+    fading: Optional[Dict[str, Dict[str, Any]]] = None,
 ) -> List[str]:
     """Earlier conversations, oldest first, word for word within a budget.
+
+    `fading` holds, for the sessions the person no longer remembers clearly,
+    the stage and what is left (fading.py). Such a session is shown as that
+    and not as it was. Without it every session is clear.
 
     `now` is the simulated time of this turn when the platform gives one;
     otherwise the session's own start time stands in for it.
@@ -565,7 +571,10 @@ def memory(
     # lines as the budget still allows, and never fewer than MEMORY_TAIL.
     left = MEMORY_CHARS
     shown: Dict[str, int] = {}
-    texts = {name: [_line(turn, CURRENT_LINE_CHARS) for turn in transcripts[name]] for name in earlier}
+    dim = {name: faded_entry(fading or {}, name) for name in earlier}
+    # A session that has faded takes no room: its words are not shown.
+    texts = {name: [] if dim[name] else [_line(turn, CURRENT_LINE_CHARS) for turn in transcripts[name]]
+             for name in earlier}
     for name in reversed(earlier):
         count = 0
         for text in reversed(texts[name]):
@@ -579,6 +588,16 @@ def memory(
         at = task.sessions[name].at
         header = " · ".join(part for part in (name, _when(at), _ago(at, now)) if part)
         lines.append(f"[{header}]")
+        if dim[name]:
+            # What code knows was done is kept to its outline: the topics, not the answers.
+            lines += _recap(task, name, ledger.get(name, {}), outcomes.get(name, ""))
+            if dim[name].get("text"):
+                lines.append(("All you still remember of it: " if dim[name]["stage"] == FAINT else
+                              "What you still remember of it: ") + dim[name]["text"])
+            lines.append("(You remember no more of this conversation than that. Asked for a detail that is not "
+                         "here, say that you don't remember exactly. Do not make one up.)")
+            lines.append("")
+            continue
         lines += _recap(task, name, ledger.get(name, {}), outcomes.get(name, ""), (said or {}).get(name))
         if (seen or {}).get(name):
             lines.append("Seen in your own apps at the time:")
@@ -604,6 +623,7 @@ def conversation(
     hint: Sequence[str] = (),
     seen: Optional[Dict[str, List[Dict[str, Any]]]] = None,
     said: Optional[Dict[str, Dict[str, Any]]] = None,
+    fading: Optional[Dict[str, Dict[str, Any]]] = None,
 ) -> str:
     """The user-turn prompt: earlier sessions, what the person has seen in
     their apps, this conversation, the new message.
@@ -611,7 +631,7 @@ def conversation(
     `hint` is the ids of things the person knows that a first reading found
     the new message to ask about. It is offered, not imposed: the model is
     told to check it."""
-    lines = memory(task, session, transcripts, ledger or {}, outcomes or {}, now, seen, said)
+    lines = memory(task, session, transcripts, ledger or {}, outcomes or {}, now, seen, said, fading)
     if (seen or {}).get(session):
         lines.append("Seen. What you have seen in your own apps since you last talked to your assistant:")
         lines += seen_lines(seen[session], _when)
@@ -966,6 +986,7 @@ class RolePlayer:
         seen: Optional[Dict[str, List[Dict[str, Any]]]] = None,
         assistant_said: Optional[Dict[str, Dict[str, Any]]] = None,
         told_reader: Optional[Any] = None,
+        fading: Optional[Dict[str, Dict[str, Any]]] = None,
     ) -> Played:
         """`asked_ids` is what the agent's message asks the user about when a
         model has read it (see `understand.Asker`); None means go by the
@@ -1014,7 +1035,7 @@ class RolePlayer:
             attempt += 1
             prompt = conversation(
                 task, session, transcripts, before, event, drafts.feedback, ledger, outcomes, now, hint, seen,
-                assistant_said,
+                assistant_said, fading,
             )
             try:
                 data = _clean(extract_json(self.llm.complete(system, prompt, schema)), turn.ids)

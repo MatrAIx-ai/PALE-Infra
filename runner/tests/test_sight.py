@@ -95,3 +95,25 @@ def test_a_look_at_a_list_the_app_does_not_have_is_found_by_check(tmp_path, caps
         "history.yaml look 'checks-the-review': the data of 'calendar' has no list 'meetings' (it has: events)"]
     assert main(["check", str(with_looks(tmp_path / "ok", REVIEW))]) == 0
     assert "the user looks at: calendar.events (checks-the-review)" in capsys.readouterr().out
+
+
+# -- the user's fading memory is a setting of the run ----------------------------------------
+
+
+def test_a_fading_memory_is_off_unless_asked_for_and_is_written_down_with_the_run(tmp_path, task, spec):
+    from pale_runner.cli import _forgets
+    from pale_runner.session import RunOptions
+
+    assert _run(tmp_path / "plain", task, spec, GOOD)["options"]["user_forgets"] is None
+    result = _run(tmp_path / "fading", task, spec, GOOD, user_forgets={"clear_days": 1, "faint_days": 7})
+    assert result["options"]["user_forgets"] == {"clear_days": 1, "faint_days": 7}
+    assert result["status"] == "completed" and result["faults"] == []
+    # The limits have to fit one another, and the command says how they are written.
+    import argparse
+    import pytest
+    with pytest.raises(ValueError):
+        RunOptions(user_forgets={"clear_days": 9, "faint_days": 1}).check(task)
+    assert _forgets(argparse.Namespace(user_forgets=None)) is None
+    assert _forgets(argparse.Namespace(user_forgets="2,30")) == {"clear_days": 2.0, "faint_days": 30.0}
+    with pytest.raises(SystemExit):
+        _forgets(argparse.Namespace(user_forgets="soon"))

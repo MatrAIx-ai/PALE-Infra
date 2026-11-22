@@ -121,6 +121,9 @@ def record_turn(
             # what a model read of earlier sessions just before this turn.
             "looked": log.get("looked"),
             "assistant_said": log.get("assistant_said"),
+            # With forgetting on: the earlier sessions that had faded by this
+            # turn, with the stage and what the user still remembered of each.
+            "faded": log.get("faded"),
         },
     )
 

@@ -34,6 +34,7 @@ from pale_user.interfaces import (
     EVENT_MESSAGE, EVENT_NOTIFICATION, RESULT_END, RESULT_MESSAGE, AgentEvent, FixedClock,
 )
 from pale_user.review import record_opening, record_turn
+from pale_user.fading import Forgetting
 from pale_user.schema import UserTask, parse_time
 from pale_user.simulator import SimState, Simulator
 
@@ -105,6 +106,10 @@ class RunOptions:
     # which the runner counts, or a number the agent reports for its turns
     # ("cost_usd", "output_tokens", ...). Empty: no limit.
     budget: Dict[str, float] = field(default_factory=dict)
+    # Off (None) by default: the simulated user remembers every earlier session
+    # whole. Given as {"clear_days", "faint_days"}, its memory of them fades
+    # with simulated time (pale_user.fading).
+    user_forgets: Optional[Dict[str, float]] = None
 
     def check(self, task: UserTask) -> None:
         if self.memory not in (MEMORY_FULL, MEMORY_TRANSCRIPTS, MEMORY_NONE):
@@ -116,6 +121,8 @@ class RunOptions:
             raise ValueError(f"not sessions of this task: {unknown}")
         if self.sessions is not None and not self.sessions:
             raise ValueError("no session was chosen to run")
+        if self.user_forgets is not None:
+            Forgetting(**self.user_forgets)  # raises ValueError when the two limits do not fit
         needed = sorted(set(self.hidden_result_fields) & {"status", "message", "version"})
         if needed:
             raise ValueError(f"the agent cannot work without these result fields: {needed}")
@@ -659,6 +666,8 @@ def run_task(
     scheduler = Scheduler(world, spec.events, reactor)
     # What the simulated user may see of their own Apps (see timeline.UserView).
     simulator.environment = sight = UserView(world)
+    if options.user_forgets is not None:
+        simulator.forgetting = Forgetting(**options.user_forgets)
     state = SimState(seed=options.seed)
     summaries: List[SessionSummary] = []
     memory = memory or make_memory(options.memory)
@@ -747,6 +756,7 @@ def run_task(
                     "max_steps": options.max_steps, "extra_turns": options.extra_turns, "seed": options.seed,
                     "agent_retries": options.agent_retries,
                     "hidden_result_fields": list(options.hidden_result_fields), "budget": dict(options.budget),
+                    "user_forgets": simulator.forgetting.to_dict() if simulator.forgetting else None,
                     "sessions": list(options.sessions) if options.sessions is not None else None},
         # A hinted run shows that a task can be done; it does not measure the agent.
         "hinted": hint is not None,
