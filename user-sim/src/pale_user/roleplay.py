@@ -30,6 +30,7 @@ from pale_user.render import apply_style, style_violations
 from pale_user.schema import (
     AGAIN_FORGOT,
     AGAIN_REPEAT,
+    PHRASE_DEFAULTS,
     Followup,
     UserTask,
     _contains_word,
@@ -736,6 +737,11 @@ class _Turn:
     # A reader model's word on which facts a message tells (`Asker.told`), or None.
     told_reader: Optional[Any] = None
     now: str = ""  # the time of the turn, in words
+    # The person's stock phrases that the user has already sent word for word
+    # in this run. The scenario gives them as examples to vary, and a model
+    # left to itself sends the same one every time: in three batches 58 of 68
+    # closings were one of two phrases, where real users seldom repeat a line.
+    worn: Any = ()
 
     def __post_init__(self) -> None:
         self.ids = [item.id for group in self.items.values() for item in group]
@@ -948,6 +954,8 @@ def _problems(turn: _Turn, played: Played, drafts: _Drafts) -> tuple:
     points, scripted = _room(turn, played)
     style_card = turn.task.persona.style
     style = style_violations(played.text, style_card, points, turn.agent_text, scripted)
+    if _norm(played.text) in turn.worn:
+        style.append("you have sent exactly these words before: say it another way, or shorter")
     limit = style_card.max_words * points + scripted
     words = len(played.text.split())
     if words > limit and (played.unverified or words > FAR_TOO_LONG * limit):
@@ -957,6 +965,28 @@ def _problems(turn: _Turn, played: Played, drafts: _Drafts) -> tuple:
         if question:
             hard.append(question)
     return hard, style
+
+
+def _stock_phrases(task: UserTask) -> set:
+    """The persona's phrases that are examples of how the person puts a
+    common thing, and so are not to be sent twice in the same words.
+
+    Left out, so that nothing an author wrote to be said is ever held back:
+    wording the author fixed for a rule (an answer, a permission, an
+    objection, a planned request, a pointer to a record), which may well be
+    the same words as a phrase; the plain phrases used where the author wrote
+    none; and a single word, which anyone says again ("ok", "sure").
+    """
+    fixed = {_norm(text) for text in (
+        [f.say for f in task.facts] + [r.say for r in task.redirects] + [a.say for a in task.approvals]
+        + [task.approval_default.say] + [c.say for c in task.corrections] + [f.say for f in task.followups]
+        + [o.say for o in task.openings]
+    ) if text}
+    plain = {_norm(phrase) for options in PHRASE_DEFAULTS.values() for phrase in options}
+    return {
+        phrase for phrase in (_norm(p) for options in task.persona.phrases.values() for p in options)
+        if len(phrase.split()) > 1 and phrase not in fixed and phrase not in plain
+    }
 
 
 class RolePlayer:
@@ -1012,6 +1042,11 @@ class RolePlayer:
             asked_ids=asked_ids,
             told_reader=told_reader,
             now=_when(now or task.sessions[session].at),
+            worn=_stock_phrases(task) & {
+                _norm(said["text"])
+                for said in [s for name in earlier_sessions(task, session, transcripts) for s in transcripts[name]] + before
+                if said["role"] == "user"
+            },
         )
         # What the agent's questions are about. Used to notice a question that
         # the draft leaves unanswered.

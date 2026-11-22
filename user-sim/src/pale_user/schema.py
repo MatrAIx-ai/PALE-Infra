@@ -40,9 +40,11 @@ LOOK_WHEN = (LOOK_OPENING, LOOK_SAID)
 LOOK_LIMIT = 20  # records one look can show
 # An App id, as in the first part of an operation name such as `mail.send`.
 APP_ID = re.compile(r"[a-z][a-z0-9_-]*")
-PHRASE_KEYS = ("dont_know", "closing", "nudge")
-# Phrases an author may leave out; the wording used then is plain.
+PHRASE_KEYS = ("dont_know", "nudge")
+# Phrases an author may leave out; the wording used then is plain. A closing
+# phrase is among them since a user says one only where the author asks for it.
 PHRASE_DEFAULTS = {
+    "closing": ("ok",),
     "already_told": ("I already told you that.",),
     "forgot": ("I don't remember exactly. I told you before, you should have it.",),
 }
@@ -483,7 +485,9 @@ def _load_goals(path: Path, problems: List[str]) -> Dict[str, SessionGoal]:
         goals[session_id] = SessionGoal(
             goal=item.text("goal"),
             max_user_turns=item.integer("max_user_turns", 8, minimum=1),
-            closing=item.choice("closing", CLOSING, "phrase"),
+            # Without a word unless the author says otherwise: of real users' last
+            # messages to a chatbot, about 3 in 100 are a thank-you (docs/task-user.md).
+            closing=item.choice("closing", CLOSING, "none"),
             max_nudges=item.integer("max_nudges", 1),
             when_away=item.choice("when_away", WHEN_AWAY, "ignore"),
             arrivals=item.optional_choice("arrivals", ARRIVALS),

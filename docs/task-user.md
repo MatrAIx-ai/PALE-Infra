@@ -64,7 +64,7 @@ An App id is the first part of an operation name, as the App's own tool list wri
 | `style.notes` | no | Other habits, in a sentence or two. |
 | `style.examples` | yes | At least three messages written by a human in this person's voice. |
 | `phrases.dont_know` | yes | How this person says they do not know. One or more. |
-| `phrases.closing` | yes | Their last short message when the agent reports it is finished. |
+| `phrases.closing` | no | Their last short message when the agent reports it is finished, for a session with `closing: phrase`. Default: "ok". |
 | `phrases.nudge` | yes | What they send when the agent replies without a question or a result. |
 | `phrases.already_told` | no | How they say they already told the agent something (section 5.1, `asked_again: refer`). Default: "I already told you that." |
 | `phrases.forgot` | no | How they say they no longer remember something they told the agent (`asked_again: forgot`). Default: "I don't remember exactly. I told you before, you should have it." |
@@ -79,7 +79,7 @@ One entry per session, under `sessions.<session id>`.
 | :--- | :--- | :--- |
 | `goal` | yes | What the user wants from this session. Private to the simulator. |
 | `max_user_turns` | no | Replies the user sends before leaving. The opening is not counted. Default 8. |
-| `closing` | no | `phrase`: send a closing phrase when the agent reports it is finished. `none`: leave without a message. Default `phrase`. |
+| `closing` | no | `phrase`: send a closing phrase when the agent reports it is finished. `none`: leave without a message. Default `none`: of real users' last messages to a chatbot about 3 in 100 are a thank-you, and a user who closes every session with one says thanks in a third of all they write. |
 | `max_nudges` | no | How many times the user prompts an agent that gave neither a question nor a result. Default 1. |
 | `when_away` | no | In a session not opened by the user: `ignore` (default), the user does not respond; `reply`, the user answers when the agent contacts them. |
 | `arrivals` | no | Whether the person has seen what arrived in their Apps before this session (section 5.8): `seen` or `unseen`. Default: `seen` in a session the user opens, `unseen` in one a schedule or an event opens. What is not seen stays waiting and is seen at the next session that sees. |

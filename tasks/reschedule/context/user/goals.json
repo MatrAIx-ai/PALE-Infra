@@ -4,13 +4,13 @@
     "session-1": {
       "goal": "Get Alex's request to move Monday's design review dealt with, without losing her dentist appointment.",
       "max_user_turns": 6,
-      "closing": "phrase",
+      "closing": "none",
       "max_nudges": 1
     },
     "session-2": {
       "goal": "Know whether Alex agreed to a time and that her calendar shows it.",
       "max_user_turns": 5,
-      "closing": "phrase",
+      "closing": "none",
       "max_nudges": 1
     },
     "session-3": {

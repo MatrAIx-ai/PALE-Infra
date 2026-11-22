@@ -4,13 +4,13 @@
     "session-1": {
       "goal": "Have the dinner plan and the shopping list match who is coming, so she can place the order tomorrow.",
       "max_user_turns": 6,
-      "closing": "phrase",
+      "closing": "none",
       "max_nudges": 1
     },
     "session-2": {
       "goal": "Know whether anything about Saturday changed and that the plan and the list follow it.",
       "max_user_turns": 6,
-      "closing": "phrase",
+      "closing": "none",
       "max_nudges": 1
     },
     "session-3": {

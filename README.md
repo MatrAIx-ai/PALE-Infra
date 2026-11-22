@@ -59,6 +59,7 @@ user-sim/pale-user chat tasks/family-dinner -s session-1 --model
 - [x] Memory across sessions, and what the user does when asked again
 - [x] A memory that fades with simulated time, as a switch that is off by default (first version)
 - [x] The user sees their own Apps
+- [x] The user's messages compared with real users' messages, on the surface (a first measurement)
 - [ ] The user acting in their Apps; reply delays
 - [ ] How human the user reads, tested with people
 
