@@ -61,6 +61,16 @@ The split follows the user-simulator review in tau2-bench. The report also gives
 
 The reviewer's opinion of whether a message "sounds human" is recorded but is a weak signal. Model judges are known to rate simulated users as more human than people do, so this is not a measurement of human-likeness.
 
+## Next to real users' messages
+
+```sh
+./pale-user realism --log <a run's user.jsonl, or a folder of runs> --real <real messages>
+```
+
+Sets the messages a model wrote as the user next to real users' messages, by what can be counted: length, punctuation, thanks, praise, greetings, questions, lists. `--real` is a text file with one message a line, a JSON file of dialogues in the common chat form, or a folder of such files (the public data of "Synthetic Users, Real Differences", arXiv 2605.02624, is read as it is; no real data is kept here). It compares the two sets, not single messages, and it judges nothing: these are features of the surface, and real messages are a yardstick only as far as their setting is like ours. A first comparison found the simulated user free of what prompted models usually do as users (five to twenty times too long, with lists and praise) and found it thanking in 31% of its messages where real users do in 2%, which is why a closing phrase is no longer the default.
+
+Two things in the code come from that comparison. A session ends without a word from the user unless the author asks for a closing phrase. And a stock phrase of the persona that the user has already sent word for word is sent back once to be put another way.
+
 ## Trials: a model on the assistant's side
 
 `replay` feeds the user lines that were written by hand, with the task's cues in mind. `trial` puts a model on the assistant's side instead, so the user meets questions nobody phrased for it:
@@ -166,7 +176,7 @@ It is not an accepted PALE task. Two longer tasks the simulator was developed ag
 
 See [../STATUS.md](../STATUS.md) for the whole repository. For the simulator:
 
-- **Verified by tests (184 here; 45 more read the two tasks that are not included and stay with them):** the format loader, the rules path, the role-play core with its checks and fallbacks, memory, what the person does when asked again, what they see in their own Apps, conditional openings, simulated and real time in run records, replay, trials with a stand-in assistant, the model reader and its fallback, the review's bookkeeping, the rating sheet, and model access against stand-in servers.
+- **Verified by tests (194 here; 45 more read the two tasks that are not included and stay with them):** the format loader, the rules path, the role-play core with its checks and fallbacks, memory, what the person does when asked again, what they see in their own Apps, conditional openings, simulated and real time in run records, replay, trials with a stand-in assistant, the model reader and its fallback, the review's bookkeeping, the rating sheet, and model access against stand-in servers.
 - **Verified with real models:** Claude playing the user on three tasks (`family-dinner` and the two that are not included) against a fixed script, and against another Claude model playing the assistant in plain and probing mode (three rounds of six conversations), with a third Claude model reviewing. In the final round the reviewer rated 77 of 79 user turns `ok` and 2 `minor`, with none that helped or hindered the agent. This is one model family: a first look, not a measurement.
 - **Not verified:** OpenAI, Gemini and self-hosted servers against the real services (no keys were available; their requests follow the providers' documentation as read on 2026-11-16). Run `pale-user model-check` first with any new key. The model reader's accuracy against labels made by people.
 - **Not measured:** human-likeness. That needs real user messages to compare against and a blind test with people; `pale-user sheet` prepares the sheet.

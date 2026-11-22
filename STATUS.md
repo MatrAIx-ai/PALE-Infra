@@ -18,15 +18,16 @@ Nothing here has been adopted by the project yet. The file formats are what the 
 
 ## How it was checked
 
-- **Tests.** Runner: 238, against the real runtime, no model needed. Simulated user: 184. A further 45 of the simulator's tests, among them those of conditional openings, read two tasks that are not included here and are kept with those tasks. The workflow in `.github/workflows/tests.yml` runs both suites, validates the sample tasks, re-checks the example record, and checks every reference in the documents (`tools/check_refs.py`).
+- **Tests.** Runner: 238, against the real runtime, no model needed. Simulated user: 194. A further 45 of the simulator's tests, among them those of conditional openings, read two tasks that are not included here and are kept with those tasks. The workflow in `.github/workflows/tests.yml` runs both suites, validates the sample tasks, re-checks the example record, and checks every reference in the documents (`tools/check_refs.py`).
 - **Sample tasks.** `reschedule` and `dinner` each have a rubric, a hint, a reference solution, one other accepted approach and one control. `validate` finds all of them consistent.
 - **Real models.** Runs were made with Claude models only, in every role (agent, user, reader, judge). Runs with GPT and Gemini models have not been made; their request code follows the providers' documentation and has been tested against stand-in servers only.
 - **The simulated user, in batches.** Three batches of twelve runs on the two sample tasks (2026-11-21), with a model as the user: no fault of the simulator in 252 user turns. In the last, the provider refused requests of one agent model in three runs; the runner marked them as faults and kept them out of the counts.
 - **The reading models.** A model reads what each message of the agent asks. Of 24 readings drawn at random, 23 agreed with the message and one could not be judged from the part looked at; after the standard for "asked" was written down, the 93 messages of one batch were read again and one of ten changed readings was wrong. These are small samples.
 - **The judge.** Tried on 69 questions with one model, 68 answered correctly; with three votes, one model was unanimous on 21 questions and a smaller one was divided on 6 ([docs/grading.md](docs/grading.md), [runner/README.md](runner/README.md)).
+- **Against real users' messages.** The replies a model wrote as the user were set next to 5,103 turns of real users with a chatbot (the public data of arXiv 2605.02624; `pale-user realism`), by what can be counted. The simulated user does not write the way prompted models usually do as users (five to twenty times too long, with lists and praise). It did thank in 31% of its messages where real users do in 2%; after closing phrases stopped being the default, a batch of twelve runs gave 1.7%. It is still shorter than real users (a median of 6 words to 11) and, with the one persona of the sample tasks, all lowercase. These are features of the surface, the real messages come from another setting, and it is one model, one persona and two tasks.
 - **The fading memory.** Tried with one model on two recorded sessions: asked for a detail named only in a conversation two days before, the user gave it with forgetting off and at the blurred stage, and said they did not remember exactly at the faint stage (twice each). No batch has been run with it on.
 - **Not yet run with a model.** The `wait` tool and reactions: they are covered by tests on the real runtime with a scripted agent.
-- **Not measured.** Whether the simulated user reads as a person. That needs real user messages and a blind test with people.
+- **Not measured.** Whether the simulated user reads as a person to people. The comparison above counts features of the surface; a blind test with people has not been made.
 
 ## Waiting for a decision by the project
 
@@ -41,7 +42,8 @@ Nothing here has been adopted by the project yet. The file formats are what the 
 9. **What the user has seen.** By default the user has seen what arrived in their Apps before a session they open, and not before one a schedule or an event opens.
 10. **Waiting.** The agent can let time pass inside a session only in a task that has reactions. Whether every task should allow it changes what every agent can do.
 11. **Training.** Which tasks may be used for training. A model trained on a task's rollouts has seen the task.
-12. **Whether the user forgets.** `--user-forgets` makes the user's memory of earlier sessions fade: clear for 2 days of simulated time, then blurred, faint after 30. Research supports that wording goes before meaning and that recall of a conversation drops over a month; it gives no interval for this, so the two limits are settings ([docs/running.md](docs/running.md)).
+12. **How a session ends.** A session ends without a word from the user unless the author writes `closing: phrase` for it; a closing phrase in the persona is optional. This was the other way round until the comparison with real users' messages. `pale-user check` says when closing phrases are written and no session asks for one.
+13. **Whether the user forgets.** `--user-forgets` makes the user's memory of earlier sessions fade: clear for 2 days of simulated time, then blurred, faint after 30. Research supports that wording goes before meaning and that recall of a conversation drops over a month; it gives no interval for this, so the two limits are settings ([docs/running.md](docs/running.md)).
 
 ## Not built
 

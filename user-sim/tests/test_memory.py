@@ -498,3 +498,80 @@ def test_a_reading_never_lets_through_what_a_marker_forbids(editable):
     result = simulator.step(state, "session-2", ASKS_BUDGET)
     assert result.text == "told you already" and "you already told the assistant [budget]" in llm.calls[-1]["user"]
     assert len(reader.calls) == 3 and not [call for call in reader.calls if "Report `told`" in call["user"]]
+
+
+# -- a stock phrase is not sent twice ----------------------------------------------------------------------
+
+
+def test_a_stock_phrase_already_sent_is_sent_back_once_to_be_put_another_way(editable):
+    task = load_task(editable)
+    phrase = task.persona.phrases["dont_know"][0]
+    asks = AgentEvent(text="What is your landlord's middle name?")
+    simulator, state, llm = play(task, [draft(phrase, kinds=["deflect"], out_of_scope=True),
+                                        draft(phrase, kinds=["deflect"], out_of_scope=True),
+                                        draft("no clue, why", kinds=["deflect"], out_of_scope=True)])
+    simulator.start_session(state, "session-1")
+    first = simulator.step(state, "session-1", asks)
+    assert first.text == phrase and first.log["roleplay"]["attempts"] == 1  # the first time it is simply said
+    second = simulator.step(state, "session-1", asks)
+    assert second.text == "no clue, why" and "you have sent exactly these words before" in llm.calls[-1]["user"]
+    # Only the person's stock phrases are held to this: an answer may be given twice in the same words.
+    llm.replies += [draft("6 of us", used=["party-size"]), draft("6 of us", used=["party-size"])]
+    how_many = AgentEvent(text="How many people should I book for?")
+    assert simulator.step(state, "session-1", how_many).text == "6 of us"
+    again = simulator.step(state, "session-1", how_many)
+    assert again.text == "6 of us" and again.log["roleplay"]["attempts"] == 1
+
+
+def test_a_stock_phrase_the_model_keeps_to_is_still_sent(editable):
+    task = load_task(editable)
+    phrase = task.persona.phrases["dont_know"][0]
+    asks = AgentEvent(text="What is your landlord's middle name?")
+    simulator, state, _ = play(task, [draft(phrase, kinds=["deflect"], out_of_scope=True)] * 4)
+    simulator.start_session(state, "session-1")
+    simulator.step(state, "session-1", asks)
+    result = simulator.step(state, "session-1", asks)
+    # It is a matter of style, not a fault: the turn is not lost over it.
+    assert result.text == phrase and result.faults == [] and "style" in result.notes
+
+
+def test_a_closing_is_said_only_where_the_author_asks_for_one(editable):
+    change(editable, "goals.json", lambda data: [session.pop("closing", None) for session in data["sessions"].values()])
+    change(editable, "persona.json", lambda data: data["phrases"].pop("closing"))
+    task = load_task(editable)
+    assert {goal.closing for goal in task.goals.values()} == {"none"}
+    assert task.persona.phrases["closing"] == ("ok",)  # there if an author switches a closing on and writes none
+    from pale_user.roleplay import scenario
+    assert "leave without a message (action end)" in scenario(task, "session-1", [], 0, 1)
+    # Without a model, too: told that it is done, the user is simply gone.
+    simulator, state = Simulator(task), SimState()
+    simulator.start_session(state, "session-1")
+    result = simulator.step(state, "session-1", AgentEvent(text="The table is booked. All done."))
+    assert result.type != "message" and result.text == ""
+
+
+def test_nothing_an_author_fixed_is_held_back_as_a_worn_phrase(editable):
+    from pale_user.roleplay import _stock_phrases
+
+    def edit(data):
+        data["phrases"]["closing"] = ["yes book it", "ok", "all good then"]  # the first is also a permission's wording
+
+    change(editable, "persona.json", edit)
+    task = load_task(editable)
+    stock = _stock_phrases(task)
+    assert "all good then" in stock and "no idea" in stock
+    # Not: the words of a rule the author fixed, nor a single word.
+    assert "yes book it" not in stock and "ok" not in stock
+    # Not: the plain phrases that stand in where the author wrote none.
+    change(editable, "persona.json", lambda data: data["phrases"].pop("closing"))
+    assert not {"ok", "i already told you that"} & _stock_phrases(load_task(editable))
+
+
+def test_check_says_when_closing_phrases_would_never_be_said(editable, capsys):
+    from pale_user import cli
+
+    assert cli.main(["check", str(editable)]) == 0
+    assert "the phrases are never said" not in capsys.readouterr().out  # two sessions ask for a closing
+    change(editable, "goals.json", lambda data: [s.pop("closing", None) for s in data["sessions"].values()])
+    assert cli.main(["check", str(editable)]) == 0
+    assert "persona.json has closing phrases, and no session in goals.json has 'closing: phrase'" in capsys.readouterr().out

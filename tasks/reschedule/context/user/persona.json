@@ -10,16 +10,15 @@
     "end_punctuation": false,
     "notes": "Types fast on her phone. Often drops apostrophes. Never uses emoji with the assistant.",
     "examples": [
-      "can you move my 3pm to tomorrow",
-      "whats the wifi password at moms again",
+      "can you move my 3pm to tomorrow?",
+      "whats the wifi password at moms again?",
       "ok do that",
       "no the other one, the blue one",
-      "did the package come"
+      "did the package come?"
     ]
   },
   "phrases": {
     "dont_know": ["no idea", "not sure, can you check"],
-    "closing": ["ok thanks", "great thx"],
     "nudge": ["any update", "so is it done"]
   }
 }

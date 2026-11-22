@@ -30,7 +30,7 @@ from pale_user.interfaces import EVENT_KINDS, EVENT_MESSAGE, RESULT_MESSAGE, Age
 from pale_user.render import style_violations
 from pale_user.review import read_run, record_opening, record_turn, render, review_run
 from pale_user.roleplay import GUIDELINES, RolePlayer, scenario
-from pale_user.schema import FormatError, UserTask, _contains_word, load_task, parse_time
+from pale_user.schema import PHRASE_DEFAULTS, FormatError, UserTask, _contains_word, load_task, parse_time
 from pale_user.selftest import run_cases
 from pale_user.simulator import SimState, Simulator
 from pale_user.sheet import HOW_MODEL, real_messages, simulated_messages, surface, write_sheet
@@ -137,6 +137,11 @@ def _lint(task: UserTask) -> List[str]:
             notes.append(f"fact {fact.id}: no fixed wording, so a model writes the answer")
         if not fact.markers:
             notes.append(f"fact {fact.id}: no markers, so leaks of this fact cannot be detected")
+    # Something the author wrote that would never be said.
+    written = task.persona.phrases.get("closing") != PHRASE_DEFAULTS["closing"]
+    if written and not any(goal.closing == "phrase" for goal in task.goals.values()):
+        notes.append("persona.json has closing phrases, and no session in goals.json has 'closing: phrase': "
+                     "the user leaves without a word, and the phrases are never said")
     matchable = (
         [("fact", x) for x in task.facts]
         + [("redirect", x) for x in task.redirects]
@@ -509,6 +514,20 @@ def cmd_sheet(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_realism(args: argparse.Namespace) -> int:
+    """Set the simulated user's messages next to real users'. Judges nothing itself."""
+    from pale_user import realism
+
+    simulated = realism.simulated_messages(args.log, every=args.all_messages)
+    real = realism.real_messages(args.real, turns=args.turns)
+    result = realism.compare(simulated, real)
+    print(realism.render(result))
+    if args.out:
+        Path(args.out).write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        print(f"written to {args.out}")
+    return 0 if simulated and real else 1
+
+
 def cmd_review(args: argparse.Namespace) -> int:
     task = _load(args.task)
     if task is None:
@@ -636,6 +655,19 @@ def main(argv: Optional[List[str]] = None) -> int:
                    help="also openings, code-decided lines and messages that are the author's wording")
     p.add_argument("--seed", type=int, default=0, help="order of the sheet")
     p.set_defaults(func=cmd_sheet)
+
+    p = sub.add_parser("realism", help="compare the user's messages in run records with real users' messages")
+    p.add_argument("--log", required=True, action="append",
+                   help="a run's user.jsonl, or a folder with runs below it; may be given more than once")
+    p.add_argument("--real", required=True,
+                   help="real users' messages: a text file with one a line, a JSON file of dialogues, or a "
+                        "folder of such files")
+    p.add_argument("--turns", choices=["later", "first", "all"], default="later",
+                   help="which of a real dialogue's user turns to take (default: those after the first)")
+    p.add_argument("--all-messages", action="store_true",
+                   help="also the simulated user's openings and lines decided by code")
+    p.add_argument("--out", help="write the figures as JSON")
+    p.set_defaults(func=cmd_realism)
 
     p = sub.add_parser("model-check", help="send one small request to the chosen model")
     p.add_argument(
