@@ -1,0 +1,100 @@
+# Plugging in an agent harness
+
+What is evaluated is a personal agent: a model and the harness around it. The runner comes with its own agents (see [running.md](running.md), "Agents"). Any other harness can be run in their place without writing Python against the runner: it is started as a program once per turn, reaches the task's tools through MCP, and answers with one JSON line.
+
+```bash
+runner/pale-run run tasks/shed --agent "exec:python my_harness.py --model some-model" --user claude-code:claude-sonnet-5-5
+runner/pale-run batch tasks/shed tasks/dinner --agent "exec:python my_harness.py --model a" --agent claude-code:claude-sonnet-5-5 --runs 5 --out runs/b1
+```
+
+Everything else stays as it is for any agent: the timeline, the simulated user, the record of every call, the grade, `verify`, `export` and `qualify`. The harness only takes turns.
+
+## A turn
+
+The runner gives the agent one turn at a time: at the start of a session, after each message of the user, and when the platform wakes it. In a turn the agent may call tools, as many as it needs, and ends with a text. While the person is in the conversation that text is the chat reply and goes to them; when the platform woke the agent and the person is away, it is the agent's own note, and the agent reaches the person only through the tool `notify_user`.
+
+For each turn the runner:
+
+1. writes an MCP configuration file and puts its path in the environment variable `PALE_MCP_CONFIG`;
+2. starts the command given after `exec:` (split as a shell splits it), in an empty directory of its own;
+3. writes the turn, one JSON object, to the program's standard input and closes it;
+4. serves the program's tool calls, one at a time, through that MCP server;
+5. reads the turn result from the last line of the program's standard output that is one.
+
+The program ends when the turn ends. What a harness remembers between turns is what the turn gives it (`items`, `earlier`); keeping state of its own across turns is possible, through files outside the empty directory, but such state is not in the record.
+
+## The tools: MCP
+
+The configuration file has one server, `pale`, in the common `mcpServers` form:
+
+```json
+{"mcpServers": {"pale": {"command": "/path/to/python", "args": ["-m", "pale_runner.bridge", "/tmp/pale-agent-x/s"], "env": {"PYTHONPATH": "..."}}}}
+```
+
+It is a stdio server: start it as given and speak MCP over its standard input and output (the methods "initialize", "tools/list" and "tools/call"). The Claude Agent SDK takes the file's path as it is (`mcp_servers`); for another framework, the entry is the usual description of a stdio server. The server holds no tools of its own: every call goes to the runner, which records it and passes it to the App, so a call made this way is graded like any other.
+
+Tool names have no dots (`mail.draft.create` is served as `mail__draft__create`), since MCP clients commonly allow only letters, digits, `_` and `-`. A client that prefixes server names calls them `mcp__pale__mail__draft__create`. A tool's result is the App's result as JSON text; `isError` is set when its `status` is neither `ok` nor `committed`.
+
+## The turn: `pale.turn/0.1`
+
+| Field | What it is |
+| :--- | :--- |
+| `schema` | `"pale.turn/0.1"` |
+| `owner` | The person the agent works for |
+| `session` | The session's id |
+| `now` | The simulated time, with its UTC offset. This is the present; the machine's clock is not |
+| `user_present` | The person is in the conversation now: the text that ends the turn goes to them |
+| `user_left` | The person was in the conversation and has left |
+| `write_fields` | `model`: a change needs `request_id` and `expected_version` from the agent; `harness`: the runner fills them |
+| `mcp_server` | `"pale"`, the server's name in the configuration |
+| `tools` | Each tool: `name` (as the server serves it), `tool` (the App's own name), `app`, `description`, `read_only`, `inputSchema`. `notify_user` is among them when the person is away, and `wait` in a task where something can happen while the agent waits |
+| `items` | This conversation so far, oldest first. Each entry has a `role` (`user`, `assistant`, `note`, `tool_call`, `tool_result`, `event`, `hint`, `no_reply`, `time_passed`, ...) and what goes with it (`text`, or `tool` and `arguments`, or `tool` and `result`), and the simulated time it was made at (`virtual_time`) |
+| `earlier` | Earlier conversations as the agent's memory gives them (`--memory`): each with `session`, `at` and `items` |
+| `prompt` | The runner's reference prompt: `system` and `input`, as its own agents are given them |
+
+`prompt` is there so that a harness can use the same wording as the runner's agents and differ from them only in what it does with it. A harness may also write its own from the structured fields. The runner's wording tells the model the mechanics of a turn and of the tools and nothing about what a good assistant does; a harness that adds guidance of its own is a different harness, and its record shows what it was given (see `messages` below).
+
+The real date and the record's own bookkeeping are left out of `items`.
+
+## The result: `pale.turn-result/0.1`
+
+The last line of standard output that parses as JSON with this schema. Earlier lines, and anything on standard error, are ignored (standard error is quoted when the turn fails).
+
+```json
+{"schema": "pale.turn-result/0.1",
+ "text": "Inés has agreed; I told the group.",
+ "usage": {"input_tokens": 1200, "output_tokens": 300, "model_requests": 4, "cost_usd": 0.004},
+ "served": {"models": ["claude-sonnet-5-5"], "also_used": [], "program": "my-harness 1.2", "effort": "high"},
+ "messages": [{"role": "assistant", "content": "..."}]}
+```
+
+| Field | Required | What it is |
+| :--- | :--- | :--- |
+| `text` | yes | The text that ends the turn. Empty is allowed and recorded as an empty message |
+| `usage` | no | What the turn used, as the harness can tell: `input_tokens`, `output_tokens`, `cache_read_input_tokens`, `cache_creation_input_tokens`, `model_requests`, `cost_usd`. Other keys are left out. A budget on one of these (`--budget`) can hold only an agent that reports it |
+| `served` | no | Who answered, as the model's provider reported it: `models` (the names the answers came back with), `also_used`, `program` (the harness's and its model program's versions), `effort`. Written to `run.json`; `qualify` treats runs with different values as made differently. Report what the provider says, not the name asked for |
+| `messages` | no | What the model was sent and wrote in the turn, for `model.jsonl` |
+
+## Failures
+
+A program that cannot be started, exits with a status other than 0, writes no result, or does not finish within the turn's time (900 s) has failed as equipment. A turn that failed before any tool call is started again (`--retries`); after a tool call it is recorded as a fault, and a run with faults is not evidence about the agent. A tool call the App refuses is not a failure: it is the agent's, and its result says why.
+
+The runner may end a turn itself, for example when the agent goes past the limit of tool calls in a turn (`--max-steps`); the program is then stopped. Further calls in a turn that is over return `turn_over`.
+
+The Claude Code program puts the address of the account signed in on the machine into its model's context. A call or a result of a harness that holds that address is stopped before it reaches an App, and the turn is a fault; the address is written nowhere. This applies to every harness when a Claude Code program is on the machine (`PALE_USER_CLAUDE_BIN` or `claude` on the path), since a harness built on that program meets the same address.
+
+## In the record
+
+`run.json` names the agent as `exec:` and the command, with paths inside this repository written from its root. `served.agent` is what the harness reported. `model.jsonl` holds, for each turn, the reference prompt the harness was given, the result text and the harness's `messages`.
+
+## Baselines
+
+| Harness | Where | Needs |
+| :--- | :--- | :--- |
+| The runner's Claude Code agent | `--agent claude-code:<model>` | A signed-in Claude Code program |
+| The runner's JSON-step agent | `--agent <provider>:<model> --loop json` | A key for the provider |
+| Claude Agent SDK | [`baselines/claude-agent-sdk/`](../baselines/claude-agent-sdk/) | Its own environment (`requirements.txt`) and a signed-in Claude Code program |
+
+The Claude Agent SDK runs the Claude Code program underneath (SDK 0.2.187 bundles program version 2.1.330), so it differs from the runner's Claude Code agent in the loop that drives the program, not in the program. It is here first as a check of this interface with a real model and as a pattern for other harnesses; it is not a second, independent kind of harness.
+
+A minimal client of the exchange, with the standard library only, is the stand-in used in the tests: [`runner/tests/fake_harness.py`](../runner/tests/fake_harness.py).

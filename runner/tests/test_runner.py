@@ -316,6 +316,11 @@ def test_a_whole_run(tmp_path, task, spec):
     user = lines(out / "user.jsonl")
     assert [r["session"] for r in user if r["event"] == "opening"] == ["session-1", "session-2", "session-3"]
     assert json.loads((out / "run.json").read_text(encoding="utf-8")) == result
+    # The record names the task as it was run, this repository's commit, and who answered.
+    from pale_runner.world import task_digest
+    assert result["task_sha256"] == task_digest(task.root) and len(result["task_sha256"]) == 64
+    assert set(result["infra"]) == {"commit", "modified"}
+    assert result["served"]["agent"] == {"models": [], "also_used": [], "program": None, "effort": None}
 
 
 def test_woken_agent_that_does_not_notify_has_not_contacted_the_user(tmp_path, task, spec):

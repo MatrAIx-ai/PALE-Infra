@@ -141,7 +141,7 @@ The project's contribution rules ("Task difficulty and validation") set what a t
 | Pass rate 0/n | None of them passed. |
 | Mean score below 50%, flagship below 30%; exactly 50% or 30% does not meet it | The mean of the runs' percentages of the available points. |
 | A hinted run reaches 100% and passes | One clean hinted run with every point and `passed`. |
-| Task, rubric, configuration and budget frozen | One rubric hash, one judge, and the same settings (agent, user, runtime commit, options) in every counted run, the seed apart. |
+| Task, rubric, configuration and budget frozen | One rubric hash, one judge, and the same settings in every counted run, the seed apart: the task's digest, this repository's commit, the runtime's commit, the agent and the user as named and as their providers reported them (the models that answered, the program's version, the effort), and the options. |
 
 Each line is `met`, `not met` or `open`. `open` means the runs there are do not settle it. Nothing is selected: the rules ask for every trace and score, so a clean run without a whole grade leaves the question open and is not dropped. Runs that are not clean are left out and listed, since the rules say infrastructure faults do not establish difficulty. With `--roster`, given once for each designated model, a task qualifies when every model of the roster meets the thresholds; without it each model is judged by itself. The command ends with status 0 only when everything is met. `--out FILE` writes the result as JSON.
 

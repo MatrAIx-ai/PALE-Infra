@@ -39,6 +39,7 @@ from __future__ import annotations
 from typing import Any, Dict, List, Optional, Sequence
 
 from pale_runner.batch import label, summarize
+from pale_runner.harness import shown_spec
 
 ACCEPTED, FLAGSHIP = 50.0, 30.0  # mean score, in percent, a task must stay below
 RECOMMENDED = 5  # unhinted rollouts per model
@@ -133,7 +134,7 @@ def qualify(outs: Sequence[Any], roster: Sequence[str] = ()) -> Dict[str, Any]:
         for group in summarize(out)["groups"]:
             rows.setdefault((group["task"], group["agent"]), []).extend(group["rows"])
     models = [_model(task, agent, found) for (task, agent), found in sorted(rows.items())]
-    wanted = [label(name) for name in roster]
+    wanted = [label(shown_spec(name)) for name in roster]
     tasks = []
     for task in sorted({model["task"] for model in models}):
         mine = {model["model"]: model for model in models if model["task"] == task}

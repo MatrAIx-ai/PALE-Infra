@@ -37,7 +37,7 @@ from pale_user.roleplay import (
     nearly_says,
     said_followups,
 )
-from pale_user.llm import LLMError
+from pale_user.llm import LLMError, make_llm
 from pale_user.said import assistant_said
 from pale_user.schema import ARRIVALS_SEEN, LOOK_OPENING, LOOK_SAID, UNLISTED, UserTask, has_cue, leaked_facts
 from pale_user.seen import arrival, looked
@@ -148,6 +148,7 @@ class Simulator:
         """Begin a session. Returns the user's opening line, or None when the
         session is opened by a schedule or an event and the user is away."""
         info = self._session(session)
+        self._recall_past(state)
         state.counters.setdefault(session, {"user_turns": 0, "nudges": 0})
         transcript = state.transcripts.setdefault(session, [])
         if session not in state.seen:
@@ -184,6 +185,17 @@ class Simulator:
                 state.disclosed.append(opening.answers)
             self._remember(state, session, [opening.answers])
         return opening.say
+
+    def _recall_past(self, state: SimState) -> None:
+        """Put the conversations from before the task into the user's memory,
+        once: what was said, and which facts the user told in them."""
+        for past in self.task.past:
+            if past.id in state.transcripts:
+                continue
+            state.transcripts[past.id] = [{"role": role, "text": text} for role, text in past.messages]
+            if past.told:
+                state.ledger[past.id] = {"told": list(past.told)}
+                state.disclosed += [fact for fact in past.told if fact not in state.disclosed]
 
     def _look_around(self, state: SimState, session: str) -> None:
         """What the person has seen as the session starts.
@@ -231,7 +243,7 @@ class Simulator:
         new: Dict[str, Dict[str, Any]] = {}
         if llm is None:
             return new
-        order = list(self.task.sessions)
+        order = self.task.order()
         for name in order[: order.index(session)]:
             transcript = state.transcripts.get(name) or []
             if name in state.assistant_said or not any(turn["role"] != "user" for turn in transcript):
@@ -252,10 +264,10 @@ class Simulator:
         if self.forgetting is None:
             return out
         llm = self.asker.llm or (self.player.llm if self.player is not None else None)
-        order = list(self.task.sessions)
+        order = self.task.order()
         for name in order[: order.index(session)]:
             transcript = state.transcripts.get(name) or []
-            stage = self.forgetting.stage(self.task.sessions[name].at, now or self.task.sessions[session].at)
+            stage = self.forgetting.stage(self.task.at(name), now or self.task.sessions[session].at)
             if stage == CLEAR or not transcript:
                 continue
             kept = state.faded.setdefault(name, {})
@@ -300,6 +312,7 @@ class Simulator:
     def step(self, state: SimState, session: str, event: AgentEvent) -> TurnResult:
         """Answer one agent event."""
         self._session(session)
+        self._recall_past(state)
         # What the agent asked about, and whether the user replied to that
         # message. Read once per event and kept on every path, including a
         # session the user has left, because a later session may open with the
@@ -701,7 +714,7 @@ class Simulator:
         """Facts the user has told the agent up to and including this session.
         Sessions are taken in task order, so a state that already holds a later
         session does not lend its facts to an earlier one."""
-        order = list(self.task.sessions)
+        order = self.task.order()
         told: List[str] = []
         for name in order[: order.index(session) + 1]:
             for fact_id in state.ledger.get(name, {}).get("told", []):
@@ -711,7 +724,7 @@ class Simulator:
 
     def _told_before(self, state: SimState, session: str) -> List[str]:
         """Facts the user told the agent in sessions before this one."""
-        order = list(self.task.sessions)
+        order = self.task.order()
         told: List[str] = []
         for name in order[: order.index(session)]:
             for fact_id in state.ledger.get(name, {}).get("told", []):
@@ -785,3 +798,26 @@ class Simulator:
     @staticmethod
     def _event_text(event: AgentEvent) -> str:
         return event_text(event)
+
+
+READ_BY_CUES = "cues"
+
+
+def make_simulator(task: UserTask, model: Optional[str], reader: Optional[str] = None) -> Simulator:
+    """The simulated user for a task, as the command lines name it.
+
+    `model` is None for no model (the rules-only user), "" for the one named
+    in PALE_USER_MODEL, else a provider:model. `reader` says who decides what
+    an agent message asks the user about: "cues" for the author's cues, a
+    provider:model for that model. Left out, it follows the user: a
+    model-played user is read for by the same model, and the rules-only user
+    by the cues. The cues miss most of what a model-played agent asks, so
+    they are not the default next to a model.
+    """
+    if model is None:
+        named = reader not in (None, "", READ_BY_CUES)
+        return Simulator(task, asker=Asker(make_llm(reader)) if named else None)
+    llm = make_llm(model)
+    if reader == READ_BY_CUES:
+        return Simulator(task, player=RolePlayer(llm))
+    return Simulator(task, player=RolePlayer(llm), asker=Asker(make_llm(reader) if reader else llm))

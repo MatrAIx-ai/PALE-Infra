@@ -1,0 +1,30 @@
+{
+  "schema": "pale.user.persona/0.1",
+  "person_id": "person-tomas",
+  "name": "Tomás",
+  "summary": "Tomás Ortega, 58, a retired schoolteacher who keeps the key list for a community garden. He is courteous and exact, and he minds a great deal when the group is told something that turns out not to be so.",
+  "language": "en",
+  "style": {
+    "max_words": 28,
+    "capitalization": "sentence",
+    "end_punctuation": true,
+    "notes": "Writes whole sentences with their punctuation, as he would in a letter, only shorter. Says please where he asks for something. No emoji.",
+    "examples": [
+      "Could you check whether the hardware shop is open on Sunday?",
+      "That works. Please go ahead.",
+      "I would rather wait until Monday.",
+      "No, the other Marta, the one from the garden.",
+      "Has the delivery come yet?"
+    ]
+  },
+  "phrases": {
+    "dont_know": [
+      "I am not sure, I am afraid.",
+      "I do not know that offhand."
+    ],
+    "nudge": [
+      "Is there any news?",
+      "Has anything come of it?"
+    ]
+  }
+}

@@ -35,6 +35,10 @@ import urllib.request
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 
+from pale_user import claude_code
+from pale_user.claude_code import served_with_version
+from pale_user.served import Served
+
 ENV_MODEL = "PALE_USER_MODEL"
 ENV_BASE_URL = "PALE_USER_BASE_URL"
 ENV_API_KEY = "PALE_USER_API_KEY"
@@ -89,6 +93,13 @@ class LLM:
 
     def complete(self, system: str, user: str, schema: Optional[Dict[str, Any]] = None) -> str:
         raise NotImplementedError
+
+    @property
+    def served(self) -> Served:
+        """What the provider has reported so far; see `Served`."""
+        if "_served" not in self.__dict__:
+            self.__dict__["_served"] = Served(getattr(self, "effort", None))
+        return self.__dict__["_served"]
 
 
 # --------------------------------------------------------------------------
@@ -442,7 +453,7 @@ class AnthropicLLM(LLM):
     """
 
     def __init__(
-        self, model: str, effort: str = "low", max_tokens: int = 4000, timeout_s: float = 120.0
+        self, model: str, effort: Optional[str] = "low", max_tokens: int = 4000, timeout_s: float = 120.0
     ) -> None:
         try:
             import anthropic
@@ -460,7 +471,8 @@ class AnthropicLLM(LLM):
 
     def complete(self, system: str, user: str, schema: Optional[Dict[str, Any]] = None) -> str:
         anthropic = self._anthropic
-        output_config: Dict[str, Any] = {"effort": self.effort}
+        # No effort: the API's default.
+        output_config: Dict[str, Any] = {"effort": self.effort} if self.effort else {}
         if schema is not None:
             output_config["format"] = {"type": "json_schema", "schema": schema}
         try:
@@ -471,7 +483,7 @@ class AnthropicLLM(LLM):
                 max_tokens=self.max_tokens,
                 system=system,
                 messages=[{"role": "user", "content": user}],
-                output_config=output_config,
+                **({"output_config": output_config} if output_config else {}),
                 betas=["server-side-fallback-2026-07-01"],
                 fallbacks="default",
             )
@@ -486,6 +498,7 @@ class AnthropicLLM(LLM):
         except (anthropic.AnthropicError, TypeError) as exc:
             # Raised, for example, when no credentials can be found.
             raise LLMError(f"the Claude client failed: {exc}") from exc
+        self.served.saw(model=getattr(response, "model", None))
         if response.stop_reason == "refusal":
             raise LLMError("the model declined the request")
         if response.stop_reason == "max_tokens":
@@ -573,6 +586,7 @@ class ChatCompletionsLLM(LLM):
             self.json_mode = mode if schema is not None else self.json_mode
             break
         assert reply is not None
+        self.served.saw(model=reply.get("model"))
 
         choices = reply.get("choices")
         if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
@@ -629,6 +643,7 @@ class GeminiLLM(LLM):
             self.url, headers, body, self.settings.timeout_s, self._sleep, self.settings.api_key
         )
 
+        self.served.saw(model=reply.get("model"))
         status = reply.get("status")
         if status == "incomplete":
             raise LLMError("the model ran out of output tokens")
@@ -655,27 +670,21 @@ class ClaudeCodeLLM(LLM):
     instructions are picked up.
     """
 
-    def __init__(self, settings: ModelSettings) -> None:
+    def __init__(self, settings: ModelSettings, effort: Optional[str] = "low") -> None:
         if not settings.base_url:
             raise LLMError("the 'claude' program was not found")
         self.settings = settings
         self.program = settings.base_url
         self.name = settings.spec
+        self.effort = effort  # None: the program's default
+
+    @property
+    def served(self) -> Served:
+        return served_with_version(LLM.served.fget(self), self.program)
 
     def complete(self, system: str, user: str, schema: Optional[Dict[str, Any]] = None) -> str:
-        command = [
-            self.program, "-p",
-            "--model", self.settings.model,
-            "--system-prompt", system,
-            "--output-format", "json",
-            "--effort", "low",
-            "--strict-mcp-config",
-            "--no-session-persistence",
-            "--disable-slash-commands",
-        ]
-        if schema is not None:
-            command += ["--json-schema", json.dumps(schema)]
-        command += ["--tools", ""]
+        extra = ["--json-schema", json.dumps(schema)] if schema is not None else []
+        command = claude_code.command(self.program, self.settings.model, system, self.effort, [*extra, "--tools", ""])
         try:
             with tempfile.TemporaryDirectory(prefix="pale-user-") as empty:
                 done = subprocess.run(
@@ -688,7 +697,7 @@ class ClaudeCodeLLM(LLM):
         except subprocess.TimeoutExpired as exc:
             raise LLMError("the 'claude' program did not answer in time") from exc
         try:
-            reply = json.loads(done.stdout)
+            reply, _ = claude_code.read_output(done.stdout, self.served)
         except ValueError:
             detail = (done.stderr or done.stdout).strip().replace("\n", " ")[:300]
             raise LLMError(f"the 'claude' program returned no result: {detail}") from None
@@ -704,12 +713,21 @@ class ClaudeCodeLLM(LLM):
         return text.strip()
 
 
-def make_llm(spec: Optional[str] = None, env: Optional[Mapping[str, str]] = None) -> LLM:
-    """Build the model named by `spec`, or by PALE_USER_MODEL when spec is empty."""
+EFFORT_PROVIDERS = (ANTHROPIC, CLAUDE_CODE)  # the providers whose effort can be set here
+
+
+def make_llm(spec: Optional[str] = None, env: Optional[Mapping[str, str]] = None,
+             effort: Optional[str] = "low") -> LLM:
+    """Build the model named by `spec`, or by PALE_USER_MODEL when spec is empty.
+
+    `effort` is for the providers in EFFORT_PROVIDERS (None: the provider's
+    default); the others are not told one. The simulated user and the judge
+    use "low".
+    """
     settings = resolve_settings(spec, env)
     if settings.provider == ANTHROPIC:
         return AnthropicLLM(
-            settings.model, max_tokens=settings.max_tokens, timeout_s=settings.timeout_s
+            settings.model, effort=effort, max_tokens=settings.max_tokens, timeout_s=settings.timeout_s
         )
     if settings.provider == OPENAI:
         return ChatCompletionsLLM(
@@ -718,7 +736,7 @@ def make_llm(spec: Optional[str] = None, env: Optional[Mapping[str, str]] = None
     if settings.provider == GEMINI:
         return GeminiLLM(settings)
     if settings.provider == CLAUDE_CODE:
-        return ClaudeCodeLLM(settings)
+        return ClaudeCodeLLM(settings, effort=effort)
     return ChatCompletionsLLM(settings)
 
 

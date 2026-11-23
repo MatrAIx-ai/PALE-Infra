@@ -495,8 +495,9 @@ def _line(turn: Dict[str, str], limit: int, flatten: bool = False) -> str:
 def earlier_sessions(
     task: UserTask, session: str, transcripts: Dict[str, List[Dict[str, str]]]
 ) -> List[str]:
-    """Sessions that come before this one in the task and have a transcript."""
-    order = list(task.sessions)
+    """Conversations that come before this one and have a transcript: those
+    from before the task, and its earlier sessions."""
+    order = task.order()
     return [name for name in order[: order.index(session)] if transcripts.get(name)]
 
 
@@ -586,7 +587,7 @@ def memory(
         shown[name] = count
     lines = ["Earlier conversations with your assistant, oldest first:"]
     for name in earlier:
-        at = task.sessions[name].at
+        at = task.at(name)
         header = " · ".join(part for part in (name, _when(at), _ago(at, now)) if part)
         lines.append(f"[{header}]")
         if dim[name]:

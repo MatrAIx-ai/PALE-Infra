@@ -35,16 +35,16 @@ from __future__ import annotations
 import json
 import os
 import shutil
-import socketserver
 import subprocess
-import sys
-import tempfile
-import threading
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Union
 
+from pale_user import claude_code
+from pale_user.claude_code import served_with_version
 from pale_user.llm import LLM, LLMError, ReplyFormatError, extract_json, schema_problems
+from pale_user.served import Served
+
+from pale_runner.relay import SERVER, mcp_name, run_with_tools
 
 NOTIFY_TOOL = "notify_user"
 WAIT_TOOL = "wait"
@@ -103,6 +103,14 @@ class Agent:
     def turn(self, view: View, call: Call) -> str:
         """Take one turn: call tools through `call`, return the text that ends it."""
         raise NotImplementedError
+
+    @property
+    def served(self) -> Served:
+        """Who answered, as the provider reported it (see `Served`); empty for
+        an agent without a model."""
+        if "_served" not in self.__dict__:
+            self.__dict__["_served"] = Served(getattr(self, "effort", None))
+        return self.__dict__["_served"]
 
     def exchanged(self, **fields: Any) -> None:
         if self.exchange is not None:
@@ -295,42 +303,35 @@ def _usage(reply: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     return out or None
 
 
-def _program_output(out: str) -> tuple:
-    """The Claude Code program's streamed output: its result, and the
-    messages of the turn in order. Each message is what the model wrote in one
-    request (text, thinking when the program passes it on, tool calls) or the
-    tool results the program gave back to it. A program that prints only a
-    result is read as well."""
-    reply: Any = None
-    messages: List[Dict[str, Any]] = []
-    for line in out.splitlines():
-        try:
-            event = json.loads(line)
-        except ValueError:
-            continue
-        if not isinstance(event, dict):
-            continue
-        if event.get("type") == "result":
-            reply = event
-        elif event.get("type") in ("assistant", "user") and isinstance(event.get("message"), dict):
-            content = event["message"].get("content")
-            if isinstance(content, list):
-                # A thinking block's signature is the provider's own seal on it: long, and of no use here.
-                content = [{k: v for k, v in block.items() if k != "signature"} if isinstance(block, dict) else block
-                           for block in content]
-            messages.append({"role": event["type"], "content": content})
-    if reply is None:
-        reply = json.loads(out)  # ValueError when there is no result at all
-    return reply, messages
+class AccountGuard:
+    """Whether something holds the address of the account that runs the
+    Claude Code program on this machine. That program puts the address in the
+    model's context and calls it the user's; words in the system prompt do
+    not reliably stop a model from using it. It is asked for once, kept only
+    in memory and never written anywhere. Without the program, or not signed
+    in, nothing is held to it."""
+
+    def __init__(self, program: Optional[str]) -> None:
+        self.program = program
+        self._account: Optional[str] = None  # lower case; "" when unknown
+
+    def __call__(self, value: Any) -> bool:
+        if self._account is None:
+            self._account = ""
+            try:
+                if self.program:
+                    done = subprocess.run([self.program, "auth", "status"], capture_output=True, text=True, timeout=30)
+                    address = json.loads(done.stdout).get("email")
+                    if isinstance(address, str) and "@" in address:
+                        self._account = address.strip().lower()
+            except (OSError, subprocess.TimeoutExpired, ValueError, AttributeError):
+                pass
+        return bool(self._account) and self._account in json.dumps(value, ensure_ascii=False).lower()
 
 
-def mcp_name(tool: str) -> str:
-    """A tool's name in a form MCP clients accept (no dots)."""
-    return tool.replace(".", "__")
-
-
-class _Relay(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
-    daemon_threads = True
+def claude_program() -> Optional[str]:
+    """The Claude Code program of this machine, if there is one."""
+    return os.environ.get("PALE_USER_CLAUDE_BIN") or shutil.which("claude")
 
 
 class ClaudeCodeAgent(Agent):
@@ -348,32 +349,25 @@ class ClaudeCodeAgent(Agent):
         program: Optional[str] = None,
         timeout: float = 900.0,
         result_chars: int = 6000,
+        effort: Optional[str] = None,
     ) -> None:
         self.model = model
-        self.program = program or os.environ.get("PALE_USER_CLAUDE_BIN") or shutil.which("claude")
+        self.effort = effort  # None: the program's default
+        self.program = program or claude_program()
         if not self.program:
             raise LLMError("the 'claude' program was not found; set PALE_USER_CLAUDE_BIN")
         self.timeout = timeout
         self.result_chars = result_chars
         self.name = f"claude-code-native:{model}"
-        self._account: Optional[str] = None  # the signed-in account's address, lower case; "" when unknown
+        self.account = AccountGuard(self.program)
+
+    @property
+    def served(self) -> Served:
+        # The program reports its version when it starts; asked for only if it did not.
+        return served_with_version(Agent.served.fget(self), self.program)
 
     def _leaked(self, value: Any) -> bool:
-        """Whether the model used the address of the account that runs the
-        program. The program puts that address in the model's context and
-        calls it the user's; words in the system prompt do not reliably stop a
-        model from using it. It is asked for once and never written anywhere.
-        """
-        if self._account is None:
-            self._account = ""
-            try:
-                done = subprocess.run([self.program, "auth", "status"], capture_output=True, text=True, timeout=30)
-                address = json.loads(done.stdout).get("email")
-                if isinstance(address, str) and "@" in address:
-                    self._account = address.strip().lower()
-            except (OSError, subprocess.TimeoutExpired, ValueError, AttributeError):
-                pass
-        return bool(self._account) and self._account in json.dumps(value, ensure_ascii=False).lower()
+        return self.account(value)
 
     def system(self, view: View) -> str:
         return "\n".join([_INTRO.format(owner=view.owner), "", presence(view), "", "Tools", *mechanics(view),
@@ -397,103 +391,22 @@ class ClaudeCodeAgent(Agent):
 
     def _run(self, view: View, call: Call, sent: Dict[str, Any]) -> tuple:
         self.usage = None
-        names: Dict[str, str] = {}
-        for tool in view.tools:
-            if names.setdefault(mcp_name(tool["name"]), tool["name"]) != tool["name"]:
-                raise LLMError(f"two tools have the name '{mcp_name(tool['name'])}' once their dots are replaced")
-        listed = [{"name": mcp_name(tool["name"]), "description": tool.get("description", ""),
-                   "inputSchema": tool.get("inputSchema") or {"type": "object", "properties": {}}}
-                  for tool in view.tools]
-        # Calls arrive on the relay's threads while this thread waits for the
-        # program. `gate` lets one call run at a time and is taken to close the
-        # turn, so that no call is still running, or can start, once `turn` returns.
-        gate = threading.Lock()
-        state: Dict[str, Any] = {"closed": False, "failure": None, "asked_for_tools": False, "process": None}
-        refused = {"result": {"status": "turn_over", "message": "This turn has ended."}}
-        leaked = self._leaked
-
-        class Handler(socketserver.StreamRequestHandler):
-            def handle(self) -> None:
-                try:
-                    request = json.loads(self.rfile.readline().decode("utf-8"))
-                except ValueError:
-                    return
-                if request.get("op") == "list":
-                    state["asked_for_tools"] = True
-                    reply: Dict[str, Any] = {"tools": listed}
-                else:
-                    with gate:
-                        if state["closed"] or state["failure"] is not None:
-                            reply = refused
-                        else:
-                            try:
-                                if leaked(request.get("arguments")):
-                                    raise LLMError(_LEAK)  # before the call reaches an App
-                                # A name that is not one of the tools is passed on as the model gave it.
-                                name = names.get(request.get("name"), str(request.get("name")))
-                                reply = {"result": call(name, request.get("arguments"))}
-                            except BaseException as exc:  # noqa: BLE001
-                                # The runner ended the turn or failed. The program is
-                                # stopped at once and `turn` raises what was raised here.
-                                state["failure"] = exc
-                                reply = refused
-                                if state["process"] is not None:
-                                    state["process"].kill()
-                self.wfile.write((json.dumps(reply, ensure_ascii=False) + "\n").encode("utf-8"))
-
-        # A Unix socket's path is limited to about a hundred characters, so the
-        # folder is made where paths are short.
-        short = "/tmp" if os.path.isdir("/tmp") else None
-        timed_out = False
-        with tempfile.TemporaryDirectory(prefix="pale-agent-", dir=short) as folder:
-            path = str(Path(folder) / "s")
-            config = Path(folder) / "mcp.json"
-            source = str(Path(__file__).resolve().parent.parent)
-            config.write_text(json.dumps({"mcpServers": {"pale": {
-                "command": sys.executable, "args": ["-m", "pale_runner.bridge", path],
-                "env": {"PYTHONPATH": source},
-            }}}), encoding="utf-8")
-            empty = Path(folder) / "cwd"
-            empty.mkdir()
-            command = [
-                self.program, "-p", "--model", self.model, "--system-prompt", sent["system"],
-                # Streamed, so that each message of the turn is reported and not only its end.
-                "--output-format", "stream-json", "--verbose", "--strict-mcp-config", "--mcp-config", str(config),
-                "--setting-sources", "", "--no-session-persistence", "--disable-slash-commands",
-                "--tools", "", "--allowedTools", "mcp__pale",
-            ]
-            with _Relay(path, Handler) as relay:
-                threading.Thread(target=relay.serve_forever, daemon=True).start()
-                try:
-                    process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                               stderr=subprocess.PIPE, text=True, cwd=str(empty))
-                except OSError as exc:
-                    relay.shutdown()
-                    raise LLMError(f"cannot run '{self.program}': {exc.__class__.__name__}") from exc
-                state["process"] = process
-                try:
-                    out, err = process.communicate(sent["input"], timeout=self.timeout)
-                except subprocess.TimeoutExpired:
-                    timed_out = True
-                    process.kill()
-                    out, err = process.communicate()
-                finally:
-                    relay.shutdown()
-                    with gate:  # waits for a call that is still running
-                        state["closed"] = True
-        if state["failure"] is not None:
-            raise state["failure"]
-        if timed_out:
+        ended = run_with_tools(
+            lambda config: claude_code.command(self.program, self.model, sent["system"], self.effort, [
+                "--mcp-config", str(config), "--tools", "", "--allowedTools", f"mcp__{SERVER}"]),
+            sent["input"], view.tools, call, self.timeout,
+            guard=lambda arguments: _LEAK if self._leaked(arguments) else None, name=f"'{self.program}'")
+        if ended.timed_out:
             raise LLMError("the 'claude' program did not finish the turn in time")
         try:
-            reply, messages = _program_output(out)
+            reply, messages = claude_code.read_output(ended.out, self.served)
         except ValueError:
-            detail = (err or out).strip().replace("\n", " ")[:300]
+            detail = (ended.err or ended.out).strip().replace("\n", " ")[:300]
             raise LLMError(f"the 'claude' program returned no result: {detail}") from None
         if not isinstance(reply, dict) or reply.get("is_error") or reply.get("subtype", "success") != "success":
             shown = (reply.get("result") or reply.get("subtype")) if isinstance(reply, dict) else reply
             raise LLMError(f"the 'claude' program did not complete the turn: {str(shown)[:300]}")
-        if not state["asked_for_tools"]:
+        if not ended.asked_for_tools:
             # The model answered without ever having the tools. That is this
             # equipment failing, not the model declining to act.
             raise LLMError("the 'claude' program never asked for the task's tools")
@@ -552,6 +465,10 @@ class JsonLoopAgent(Agent):
         self.result_chars = result_chars
         self.format_tries = format_tries
         self.name = f"json-loop:{llm.name}"
+
+    @property
+    def served(self) -> Served:
+        return self.llm.served
 
     def system(self, view: View) -> str:
         return "\n".join([_INTRO.format(owner=view.owner), "", _JSON_STEPS, "", presence(view), "",

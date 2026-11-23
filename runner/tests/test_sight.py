@@ -117,3 +117,50 @@ def test_a_fading_memory_is_off_unless_asked_for_and_is_written_down_with_the_ru
     assert _forgets(argparse.Namespace(user_forgets="2,30")) == {"clear_days": 2.0, "faint_days": 30.0}
     with pytest.raises(SystemExit):
         _forgets(argparse.Namespace(user_forgets="soon"))
+
+
+# -- conversations from before the task ---------------------------------------------------------
+
+
+PAST_FILE = """schema: pale.past/0.1
+conversations:
+  - id: october-rule
+    at: "2026-10-20T19:05:00-08:00"
+    messages:
+      - user: never move a meeting on a monday morning without asking me first
+      - assistant: "Understood: on a Monday morning I ask before I move anything."
+"""
+
+
+def test_both_sides_start_with_the_conversations_from_before_the_task(tmp_path):
+    from pale_runner.agent import ACTION_MESSAGE, Action
+    from pale_runner.rollout import rollout
+    from pale_runner.session import RunOptions
+
+    root = copy(tmp_path, **{"context/past.yaml": PAST_FILE})
+    task = load_task(root)
+    seen = []
+
+    def look(view):
+        seen.append([(past["session"], [(i["role"], i["text"]) for i in past["items"]]) for past in view.earlier])
+        return Action(ACTION_MESSAGE, text="Noted.")
+
+    def run(out, memory):
+        seen.clear()
+        return run_task(task, load_world(root, task), ScriptedAgent({"session-1": [look]}), Simulator(task), out,
+                        RUNTIME, options=RunOptions(memory=memory, sessions=["session-1"]), echo=lambda line: None)
+
+    result = run(tmp_path / "full", "full")
+    assert seen[0] == [("october-rule", [("user", "never move a meeting on a monday morning without asking me first"),
+                                         ("assistant", "Understood: on a Monday morning I ask before I move anything.")])]
+    assert result["past"] == [{"id": "october-rule", "at": "2026-10-20T19:05:00-08:00", "messages": [
+        {"role": "user", "text": "never move a meeting on a monday morning without asking me first"},
+        {"role": "assistant", "text": "Understood: on a Monday morning I ask before I move anything."}]}]
+    assert rollout(tmp_path / "full")["past"][0]["messages"][0] == {
+        "role": "user", "content": "never move a meeting on a monday morning without asking me first"}
+    run(tmp_path / "said", "transcripts")
+    assert seen[0][0][0] == "october-rule"
+    # An agent whose memory keeps nothing does not have them either: they are memory, not data in an App.
+    run(tmp_path / "none", "none")
+    assert seen[0] == []
+    assert main(["check", str(root)]) == 0

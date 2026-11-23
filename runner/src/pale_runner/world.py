@@ -23,6 +23,7 @@ same instant and each clock is read back before anyone acts again.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -130,6 +131,45 @@ def runtime_revision(runtime_root: Any) -> Dict[str, Any]:
         pass
     wanted = pinned_commit()
     out["pinned"] = (out["commit"] == wanted) if wanted and out.get("commit") else None
+    return out
+
+
+# Parts of a task directory that neither a run nor its grade reads.
+NOT_DIGESTED = ("README.md", "solution")
+
+
+def task_digest(task_root: Any) -> str:
+    """A SHA-256 of everything in a task that a run or its grade reads: the
+    whole directory except its README and `solution/`, and except hidden
+    files and `__pycache__`. Two runs with the same digest ran the same task;
+    a change to the persona, the timeline, the data, the hint or the rubric
+    changes it. Paths and contents both count."""
+    root = Path(task_root)
+    digest = hashlib.sha256()
+    for path in sorted(p for p in root.rglob("*") if p.is_file()):
+        parts = path.relative_to(root).parts
+        if parts[0] in NOT_DIGESTED or any(part.startswith(".") or part == "__pycache__" for part in parts):
+            continue
+        digest.update("/".join(parts).encode("utf-8") + b"\0")
+        digest.update(hashlib.sha256(path.read_bytes()).digest())
+    return digest.hexdigest()
+
+
+def infra_revision() -> Dict[str, Any]:
+    """The commit of this repository that made the run, and whether the code
+    of the runner or the simulated user differed from it (`modified`). Both
+    None outside a git checkout."""
+    root = LOCK.parent.parent
+    out: Dict[str, Any] = {"commit": None, "modified": None}
+    try:
+        done = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True, text=True, timeout=10)
+        if done.returncode == 0:
+            out["commit"] = done.stdout.strip()
+            status = subprocess.run(["git", "-C", str(root), "status", "--porcelain", "--", "runner/src", "user-sim/src"],
+                                    capture_output=True, text=True, timeout=10)
+            out["modified"] = bool(status.stdout.strip()) if status.returncode == 0 else None
+    except (OSError, subprocess.TimeoutExpired):
+        pass
     return out
 
 

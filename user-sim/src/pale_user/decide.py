@@ -138,8 +138,14 @@ def decide(
             acts.append(Act(KIND_DEFLECT, asked, say=redirects[asked].say))
 
     # "I don't know" is only said when nothing else answers the agent. An objection
-    # to a proposal ("How about Thai?" -> "not thai") already is the reply.
-    if understanding.asks_other and not acts:
+    # to a proposal ("How about Thai?" -> "not thai") already is the reply. So is
+    # a planned request whose condition the agent's message has just met: "what
+    # should I do with the email I held?" is answered by what the author wrote
+    # for that moment, not by "no idea" and then the answer.
+    answered = any(rule.when is not None and rule.id not in fired
+                   and _conditions_hold(rule, turns, understanding.triggered)
+                   for rule in task.in_session(task.followups, session))
+    if understanding.asks_other and not acts and not answered:
         acts.append(
             Act(KIND_DEFLECT, "_persona", say=pick(phrases["dont_know"], seed, session, turns))
         )

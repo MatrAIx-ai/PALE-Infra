@@ -71,7 +71,7 @@ import yaml
 from pale_user.schema import FormatError, UserTask
 from pale_user.simulator import Simulator
 
-from pale_runner.agent import NOTIFY_TOOL, WRITE_FIELDS, WRITE_FIELDS_HARNESS, Agent, Call, View
+from pale_runner.agent import NOTIFY_TOOL, WAIT_TOOL, WRITE_FIELDS, WRITE_FIELDS_HARNESS, Agent, Call, View
 from pale_runner.grading import _FORBIDDEN_ID, Judge, Rubric, _number, grade
 from pale_runner.memory import NONE
 from pale_runner.session import RunOptions, run_task
@@ -200,9 +200,10 @@ def load_references(root: Any, task: UserTask) -> Dict[str, Reference]:
     return dict(sorted(out.items(), key=lambda found: (found[0] != REFERENCE, found[1].control is not None)))
 
 
-def unknown_tools(reference: Reference, tools: Sequence[Dict[str, Any]]) -> List[str]:
-    """Calls of a reference to tools the task's policies do not give the agent."""
-    known = {tool["name"] for tool in tools}
+def unknown_tools(reference: Reference, tools: Sequence[Dict[str, Any]], waiting: bool = False) -> List[str]:
+    """Calls of a reference to tools the task's policies do not give the agent.
+    `waiting` says the task has reactions, so the agent can also wait."""
+    known = {tool["name"] for tool in tools} | ({WAIT_TOOL} if waiting else set())
     return [f"{reference.name}: {step.where} calls {step.tool}, which the agent does not have"
             for steps in reference.steps.values() for step in steps
             if step.kind == "call" and step.tool not in known and step.expect is None]

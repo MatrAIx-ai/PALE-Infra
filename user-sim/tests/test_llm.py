@@ -469,3 +469,32 @@ def test_claude_program_that_cannot_be_run_is_a_model_error(tmp_path):
     for target in (str(not_executable), str(tmp_path)):
         with pytest.raises(L.LLMError, match="cannot run"):
             L.make_llm("claude-code:m", {L.ENV_CLAUDE_BIN: target}).complete("s", "u")
+
+
+def test_the_claude_code_program_reports_who_answered_and_is_given_the_effort(tmp_path):
+    record = tmp_path / "seen.txt"
+    program = fake_program(
+        tmp_path,
+        "if [ \"$1\" = --version ]; then echo '3.1.4 (Claude Code)'; exit 0; fi\n"
+        f"printf '%s\\n' \"$@\" > {record}\ncat > /dev/null\n"
+        """echo '{"type": "assistant", "message": {"model": "model-a", "content": []}}'\n"""
+        """echo '{"type": "result", "is_error": false, "result": "x", "modelUsage": {"model-a": {}, "model-b": {}}}'\n""",
+    )
+    llm = L.make_llm("claude-code:m", {L.ENV_CLAUDE_BIN: program})
+    # Nothing answered yet, so nothing is reported and the program is not asked its version.
+    assert llm.served.to_dict() == {"models": [], "also_used": [], "program": None, "effort": "low"}
+    assert llm.complete("s", "u") == "x"
+    assert "--effort\nlow\n" in record.read_text() and "stream-json" in record.read_text()
+    assert llm.served.to_dict() == {"models": ["model-a"], "also_used": ["model-b"],
+                                    "program": "3.1.4 (Claude Code)", "effort": "low"}
+    default = L.make_llm("claude-code:m", {L.ENV_CLAUDE_BIN: program}, effort=None)
+    default.complete("s", "u")
+    assert "--effort" not in record.read_text() and default.served.effort is None
+
+
+def test_a_chat_completions_server_reports_its_model(monkeypatch):
+    llm = L.make_llm("local:m", {L.ENV_BASE_URL: "http://localhost:1/v1"})
+    monkeypatch.setattr(L, "post_json", lambda *a, **k: {"model": "m-2026-01", "choices": [
+        {"message": {"content": "hi"}, "finish_reason": "stop"}]})
+    assert llm.complete("s", "u") == "hi"
+    assert llm.served.to_dict() == {"models": ["m-2026-01"], "also_used": [], "program": None, "effort": None}

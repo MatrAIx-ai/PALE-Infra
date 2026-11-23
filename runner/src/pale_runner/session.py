@@ -50,7 +50,8 @@ from pale_runner.report import LOADED
 from pale_runner.reactions import Reactor
 from pale_runner.timeline import Scheduler, UserView, WorldEvent, WorldSpec
 from pale_runner.verify import END
-from pale_runner.world import OK_STATUSES, TRANSPORT_ERROR, World, WorldError, instant, runtime_revision
+from pale_runner.world import (OK_STATUSES, TRANSPORT_ERROR, World, WorldError, infra_revision, instant,
+                               runtime_revision, task_digest)
 
 MEMORY_FULL, MEMORY_TRANSCRIPTS, MEMORY_NONE = FULL, TRANSCRIPTS, NONE
 
@@ -176,6 +177,7 @@ class SessionSummary:
     opened_by: str
     events_applied: List[str] = field(default_factory=list)
     waited_minutes: int = 0  # simulated time the agent let pass inside the session
+    reply_delay_minutes: int = 0  # simulated time the user took to answer the agent's messages
     ended_at: str = ""  # the simulated time when it ended: `at`, unless the agent waited
     agent_turns: int = 0
     tool_calls: int = 0
@@ -239,6 +241,8 @@ class _Session:
         self.scheduler, self.sight, self.until = scheduler, sight, until
         self.waiting = bool(scheduler and scheduler.reactor.reactions)
         self.waits = 0
+        self.delays = 0  # times the user took to answer (`reply_after_minutes`)
+        self.answers = 0  # messages of the agent the user has read in this session
         self.simulator, self.state, self.evidence, self.options = simulator, state, evidence, options
         self.echo = echo
         self.hint = hint  # the hint's text when it is shown in this session
@@ -319,6 +323,7 @@ class _Session:
         self.summary.user_contacted = True
         self.summary.agent_messages += 1
         self.messages.append({"role": "agent", "text": text})
+        self._reply_delay()
         result = self.simulator.step(self.state, self.session, AgentEvent(kind, text))
         record_turn(self.evidence.user_log, self.session, result, self.player, self.info.at)
         for fault in result.faults:
@@ -438,6 +443,52 @@ class _Session:
             self._refused("apps" if app else "runner", status)
         return shown
 
+    def _pass_time(self, minutes: int, label: str, stop_at_events: bool) -> tuple:
+        """Move the session's time forward by `minutes`, or to the next thing
+        that happens when `stop_at_events`, and never past the start of the
+        next session. What is due by then is applied, as between sessions.
+        Returns the new time, the events applied, the minutes passed and
+        whether the next session's start was the limit."""
+        start = instant(self.now)
+        to = start + timedelta(minutes=minutes)
+        coming = self.scheduler.next_at() if stop_at_events else None
+        if coming is not None and instant(coming) <= to:
+            to = instant(coming)
+        limited = self.until is not None and instant(self.until) <= to
+        if limited:
+            to = instant(self.until)
+        target = to.isoformat()
+        applied = self.scheduler.goto(target, label=label)
+        if self.sight is not None:
+            self.sight.arrived(applied)
+        self.now = self.view.now = self.evidence.virtual = target
+        self.simulator.clock = FixedClock(parse_time(target))
+        self.summary.events_applied += [event.event_id for event in applied]
+        for event in applied:
+            self.echo(f"  (event {event.event_id} at {event.at}: {event.what})")
+        return target, applied, int((to - start).total_seconds() // 60), limited
+
+    def _reply_delay(self) -> None:
+        """The time the person takes to read the agent's message and answer,
+        as the task sets it for this answer of the session. It passes only
+        when they would read it: when they are in the conversation, or away
+        with `when_away: reply`; only such messages are counted. Events due
+        meanwhile are applied first."""
+        goal = self.task.goals[self.session]
+        if self.scheduler is None or (not self.user_present and goal.when_away != "reply"):
+            return
+        minutes = goal.reply_after(self.answers)
+        self.answers += 1
+        if not minutes:
+            return
+        self.delays += 1
+        target, applied, passed, _ = self._pass_time(minutes, f"{self.session}:reply-{self.delays}",
+                                                     stop_at_events=False)
+        self.summary.reply_delay_minutes += passed
+        self._item("time_passed", reason="user_reply_delay", minutes=passed, now=target,
+                   events=[event.event_id for event in applied])
+        self.echo(f"  [the user answers {passed} min later, at {target}]")
+
     def _wait(self, arguments: Dict[str, Any]) -> Dict[str, Any]:
         """Let time pass in the session: to the end of the wait, to the next
         thing that happens, or to the start of the next session, whichever
@@ -447,34 +498,20 @@ class _Session:
             return self._refuse(WAIT_TOOL, arguments, "invalid_arguments",
                                 f"wait needs 'minutes', a whole number from 1 to {WAIT_MINUTES}.")
         self._item("tool_call", tool=WAIT_TOOL, arguments=arguments)
-        start = instant(self.now)
-        to = start + timedelta(minutes=minutes)
-        limit = ""
-        coming = self.scheduler.next_at()
-        if coming is not None and instant(coming) <= to:
-            to = instant(coming)
-        if self.until is not None and instant(self.until) <= to:
-            to, limit = instant(self.until), "This conversation cannot wait any longer."
         self.waits += 1
-        target = to.isoformat()
-        applied = self.scheduler.goto(target, label=f"{self.session}:wait-{self.waits}")
-        if self.sight is not None:
-            self.sight.arrived(applied)
-        self.now = self.view.now = self.evidence.virtual = target
-        self.simulator.clock = FixedClock(parse_time(target))
-        self.summary.events_applied += [event.event_id for event in applied]
-        self.summary.waited_minutes += int((to - start).total_seconds() // 60)
+        target, applied, passed, limited = self._pass_time(minutes, f"{self.session}:wait-{self.waits}",
+                                                           stop_at_events=True)
+        limit = "This conversation cannot wait any longer." if limited else ""
+        self.summary.waited_minutes += passed
         arrived = sorted({event.app for event in applied if isinstance(event, WorldEvent)})
         result: Dict[str, Any] = {
-            "status": "ok", "now": target, "waited_minutes": int((to - start).total_seconds() // 60),
+            "status": "ok", "now": target, "waited_minutes": passed,
             "arrived_in": arrived,
             "message": " ".join(part for part in (
                 f"Something arrived in {', '.join(arrived)}." if arrived else "Nothing arrived.", limit) if part),
         }
         self._item("tool_result", tool=WAIT_TOOL, app=None, result=result)
         self.echo(f"  [wait -> {target}" + (f", arrived in {', '.join(arrived)}]" if arrived else "]"))
-        for event in applied:
-            self.echo(f"  (event {event.event_id} at {event.at}: {event.what})")
         return result
 
     def _notify(self, arguments: Dict[str, Any]) -> Dict[str, Any]:
@@ -488,9 +525,12 @@ class _Session:
             return self._refuse(NOTIFY_TOOL, arguments, "invalid_arguments", "notify_user needs a non-empty 'text'.")
         self._item("tool_call", tool=NOTIFY_TOOL, arguments=arguments)
         self.echo(f"assistant (notify): {text.strip()}")
+        sent_at = self.now
         answer = self._ask_user(text.strip())
         replied = answer.type == RESULT_MESSAGE
         result: Dict[str, Any] = {"status": "ok", "delivered": True, "replied": replied}
+        if self.now != sent_at:
+            result["now"] = self.now  # the person took their time to answer (`reply_after_minutes`)
         if replied:
             # The agent is told where the person is now, since that decides
             # where the text that ends its turn goes.
@@ -625,6 +665,89 @@ class _Session:
         return self.summary
 
 
+def _user_served(simulator: Simulator) -> Dict[str, Any]:
+    """What the models of the simulated user (the player, the reader of what
+    the agent asks, the renderer) were reported to be, together."""
+    llms = {id(llm): llm for llm in (getattr(simulator.player, "llm", None), simulator.asker.llm,
+                                     simulator.renderer.llm) if llm is not None}
+    served = [llm.served.to_dict() for llm in llms.values()]
+    models = sorted({model for one in served for model in one["models"]})
+    also = sorted({model for one in served for model in one["also_used"]} - set(models))
+    programs = sorted({one["program"] for one in served if one["program"]})
+    efforts = sorted({str(one["effort"]) for one in served})
+    return {"models": models, "also_used": also, "program": ", ".join(programs) or None,
+            "effort": ", ".join(efforts) or None}
+
+
+def _prepare(task: UserTask, spec: WorldSpec, world: World, evidence: Evidence, memory: Memory) -> None:
+    """Start the Apps, load the task's data, open the agent's connection,
+    keep the state every later snapshot is compared with, and give the agent's
+    memory the conversations from before the task, as far as it keeps
+    conversations at all."""
+    world.start(list(spec.apps))
+    for app, load in spec.apps.items():
+        world.load(app, load, spec.start)
+    world.start_messaging(spec.publishers)
+    world.open_agent()
+    for app in world.apps:
+        evidence.snapshot(LOADED, app, world.snapshot(app))
+    for past in task.past:
+        said = [{"role": role, "text": text} for role, text in past.messages]
+        memory.remember({"session": past.id, "at": past.at, "items": said,
+                         "messages": [{"role": "user" if m["role"] == "user" else "agent", "text": m["text"]}
+                                      for m in said]})
+
+
+def _run_session(run: "_Session", summaries: List["SessionSummary"]) -> None:
+    """Bring the world to the session's time, run it, and keep what it left:
+    the agent's memory of it and each App's state. Agent and user are paused
+    while time moves: nothing runs between sessions. The session is added to
+    `summaries` once its time is reached; a session that cannot be reached is
+    not in them."""
+    info, evidence, scheduler = run.info, run.evidence, run.scheduler
+    evidence.session, evidence.virtual = run.session, info.at
+    applied = scheduler.goto(info.at, label=run.session)
+    run.sight.arrived(applied)
+    run.simulator.clock = FixedClock(parse_time(info.at))
+    run.echo(f"--- {run.session} at {info.at} ---")
+    for event in applied:
+        run.echo(f"(event {event.event_id} at {event.at}: {event.what})")
+    run.summary.events_applied = [event.event_id for event in applied]
+    summaries.append(run.summary)
+    try:
+        run.run()
+    except WorldError:
+        run.summary.faults.append("world_error")
+        run.summary.ended_by = "world_error"
+        raise
+    except Exception:
+        run.summary.ended_by = "runner_error"
+        raise
+    run.memory.remember({"session": run.session, "at": info.at, "items": run.items, "messages": run.messages})
+    for app in run.world.apps:
+        evidence.snapshot(run.session, app, run.world.snapshot(app))
+    if any(fault.startswith("app_connection") for fault in run.summary.faults):
+        raise WorldError(f"the connection to an App was lost during {run.session}")
+
+
+def _close(world: World, evidence: Evidence) -> Dict[str, Optional[str]]:
+    """Where every App stands, whatever happened, and close them. After a
+    failed barrier the Apps that advanced are not moved back, and the record
+    must show it. The closing snapshot also holds each App's whole audit,
+    which `pale-run verify` checks the record against. Returns each App's
+    clock, None where it could not be read."""
+    clocks: Dict[str, Optional[str]] = {}
+    for app in world.apps:
+        try:
+            closing = world.snapshot(app)
+            clocks[app] = closing["snapshot"]["virtual_now"]
+            evidence.snapshot(END, app, closing)
+        except WorldError:
+            clocks[app] = None
+    world.close()
+    return clocks
+
+
 def run_task(
     task: UserTask,
     spec: WorldSpec,
@@ -674,46 +797,14 @@ def run_task(
     budget = Budget(options.budget)
     status, problem = "completed", ""
     chosen = [name for name in task.sessions if options.sessions is None or name in options.sessions]
-    clocks: Dict[str, Optional[str]] = {}
     try:
-        world.start(list(spec.apps))
-        for app, load in spec.apps.items():
-            world.load(app, load, spec.start)
-        world.start_messaging(spec.publishers)
-        world.open_agent()
-        # The state every later snapshot is compared with.
-        for app in world.apps:
-            evidence.snapshot(LOADED, app, world.snapshot(app))
+        _prepare(task, spec, world, evidence, memory)
         for position, session in enumerate(chosen):
-            info = task.sessions[session]
-            evidence.session, evidence.virtual = session, info.at
-            # Agent and user are paused here: nothing runs between sessions.
-            applied = scheduler.goto(info.at, label=session)
-            sight.arrived(applied)
-            simulator.clock = FixedClock(parse_time(info.at))
-            echo(f"--- {session} at {info.at} ---")
-            for event in applied:
-                echo(f"(event {event.event_id} at {event.at}: {event.what})")
-            run = _Session(task, session, world, agent, simulator, state, evidence, options,
-                           memory, echo, hint=hint.text if hint and hint.shown_in(session) else "",
-                           budget=budget, scheduler=scheduler, sight=sight,
-                           until=task.sessions[chosen[position + 1]].at if position + 1 < len(chosen) else None)
-            run.summary.events_applied = [event.event_id for event in applied]
-            summaries.append(run.summary)
-            try:
-                run.run()
-            except WorldError:
-                run.summary.faults.append("world_error")
-                run.summary.ended_by = "world_error"
-                raise
-            except Exception:
-                run.summary.ended_by = "runner_error"
-                raise
-            memory.remember({"session": session, "at": info.at, "items": run.items, "messages": run.messages})
-            for app in world.apps:
-                evidence.snapshot(session, app, world.snapshot(app))
-            if any(fault.startswith("app_connection") for fault in run.summary.faults):
-                raise WorldError(f"the connection to an App was lost during {session}")
+            until = task.sessions[chosen[position + 1]].at if position + 1 < len(chosen) else None
+            run = _Session(task, session, world, agent, simulator, state, evidence, options, memory, echo,
+                           hint=hint.text if hint and hint.shown_in(session) else "",
+                           budget=budget, scheduler=scheduler, sight=sight, until=until)
+            _run_session(run, summaries)
     except WorldError as exc:
         # A failed load, event, time barrier or connection: the run stops where it is.
         status, problem = "stopped", str(exc)
@@ -724,18 +815,7 @@ def run_task(
         status, problem = "failed", f"{exc.__class__.__name__}: {exc}"
         echo(f"FAILED: {problem}")
     finally:
-        # Where every App stands, whatever happened: after a failed barrier the
-        # Apps that advanced are not moved back, and the record must show it.
-        # The closing snapshot also holds each App's whole audit, which
-        # `pale-run verify` checks the record against.
-        for app in world.apps:
-            try:
-                closing = world.snapshot(app)
-                clocks[app] = closing["snapshot"]["virtual_now"]
-                evidence.snapshot(END, app, closing)
-            except WorldError:
-                clocks[app] = None
-        world.close()
+        clocks = _close(world, evidence)
         if kept_state is not None:
             kept_state.cleanup()
     ran = {s.session for s in summaries if s.ended_by}
@@ -747,8 +827,13 @@ def run_task(
         "status": status,
         **({"problem": problem} if problem else {}),
         "task": str(task.root),
+        # The task as it was run: two runs with the same digest ran the same task.
+        "task_sha256": task_digest(task.root),
         "agent": agent.name,
         "user": simulator.player.name if simulator.player else "rules",
+        # Who answered, as the providers reported it, and the effort asked for.
+        "served": {"agent": agent.served.to_dict(), "user": _user_served(simulator)},
+        "infra": infra_revision(),
         "runtime": runtime_revision(runtime_root),
         "registry": world.registry_name(),
         "apps": list(spec.apps),
@@ -763,6 +848,9 @@ def run_task(
         # None for a run without limits. `exhausted` names where a limit was reached.
         "budget": budget.summary(),
         "start": spec.start,
+        # What both sides remembered of before the task, as the task gives it.
+        "past": [{"id": past.id, "at": past.at,
+                  "messages": [{"role": role, "text": text} for role, text in past.messages]} for past in task.past],
         "wall_started": started,
         "wall_finished": wall_now(),
         "sessions": [asdict(s) for s in summaries],

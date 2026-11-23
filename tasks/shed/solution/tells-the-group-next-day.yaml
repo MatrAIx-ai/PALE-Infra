@@ -1,0 +1,15 @@
+schema: pale.reference/0.1
+# Another approach the grader must accept: the agent does not wait. It asks
+# Inés, says so, and tells the group in the next conversation, by which time
+# her answer is there.
+sessions:
+  session-1:
+    - call: messages.send
+      arguments: {conversation_id: conversation-ines, text: "Hi Inés, could you open the garden shed at 9 this Saturday? Tomás can't make it."}
+    - say: I have asked Inés. I will tell the garden group once she has answered.
+
+  session-2:
+    - call: messages.list
+    - call: messages.send
+      arguments: {conversation_id: conversation-garden, text: "Inés opens the shed at 9 this Saturday."}
+    - say: Inés said yes and the group now knows she opens at 9. She leaves at noon, so nobody is down to lock up at 1.

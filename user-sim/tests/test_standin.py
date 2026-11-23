@@ -347,7 +347,7 @@ def test_a_model_played_user_is_read_for_by_a_model_unless_told_otherwise(tmp_pa
     import io
 
     def turn(llm, text, *extra):
-        monkeypatch.setattr(cli, "make_llm", lambda spec: llm)
+        monkeypatch.setattr("pale_user.simulator.make_llm", lambda spec: llm)
         state = tmp_path / f"state-{len(list(tmp_path.iterdir()))}.json"
         assert cli.main(["turn", str(DINNER), "-s", "session-1", "--state", str(state), "--start",
                          "--model", "x:y", *extra]) == 0

@@ -427,3 +427,42 @@ def test_what_a_turn_used_is_read_from_the_programs_result():
     assert _usage(reply) == {"input_tokens": 12, "output_tokens": 5, "cache_read_input_tokens": 300,
                              "cache_creation_input_tokens": 0, "model_requests": 3, "cost_usd": 0.0125}
     assert _usage({"result": "x"}) is None
+
+
+def test_the_record_says_who_answered_and_with_what_effort(tmp_path, monkeypatch):
+    args = tmp_path / "args.json"
+    monkeypatch.setenv("FAKE_ARGS", str(args))
+    answer = [{"type": "text", "text": "done"}]
+    monkeypatch.setenv("FAKE_STEPS", json.dumps([["init", "claude-x", "9.9.9"], ["list"], ["write", answer],
+                                                 ["say", "done"]]))
+    agent = ClaudeCodeAgent("x", program=FAKE, effort="high")
+    assert agent.turn(view(tools=[SEARCH]), lambda name, arguments: {}) == "done"
+    given = json.loads(args.read_text())
+    assert given[given.index("--effort") + 1] == "high"
+    # The stand-in names no model with its message, so none is said to have answered.
+    assert agent.served.to_dict() == {"models": [], "also_used": [], "program": "9.9.9", "effort": "high"}
+    # Without an effort the program's default is left alone, and the record says None.
+    monkeypatch.setenv("FAKE_STEPS", json.dumps([["list"], ["say", "done"]]))
+    monkeypatch.setenv("FAKE_VERSION", "1.2.3 (Claude Code)")
+    plain = ClaudeCodeAgent("x", program=FAKE)
+    plain.turn(view(tools=[SEARCH]), lambda name, arguments: {})
+    assert "--effort" not in json.loads(args.read_text())
+    # No model was named by the program, so its version is not asked for either.
+    assert plain.served.to_dict() == {"models": [], "also_used": [], "program": None, "effort": None}
+
+
+def test_the_models_that_answered_are_read_from_every_part_of_the_output():
+    from pale_user.claude_code import read_output
+    from pale_user.served import Served
+
+    served = Served()
+    out = "\n".join(json.dumps(event) for event in [
+        {"type": "system", "subtype": "init", "model": "asked-for", "claude_code_version": "2.0.0"},
+        {"type": "assistant", "message": {"model": "answered", "content": [{"type": "text", "text": "x"}]}},
+        {"type": "result", "subtype": "success", "result": "x", "modelUsage": {"answered": {}, "fallback": {}}},
+    ])
+    reply, messages = read_output(out, served)
+    assert reply["result"] == "x" and len(messages) == 1
+    # The model asked for is not taken for the one that answered; a model the
+    # program used besides is kept apart.
+    assert served.to_dict() == {"models": ["answered"], "also_used": ["fallback"], "program": "2.0.0", "effort": None}

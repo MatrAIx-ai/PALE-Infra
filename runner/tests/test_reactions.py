@@ -291,3 +291,76 @@ def test_conditions_on_events_are_checked_when_the_task_loads(tmp_path):
     with pytest.raises(FormatError) as failure:
         load_world(root, load_task(root))
     assert "only_if[1]: 'tool' is the name of a tool, or a list of names" in str(failure.value)
+
+
+# -- the time the user takes to answer --------------------------------------------------------
+
+
+def slow_user(tmp_path, minutes, session="session-1"):
+    root = copy(tmp_path)
+    path = root / "context" / "user" / "goals.json"
+    goals = json.loads(path.read_text())
+    goals["sessions"][session]["reply_after_minutes"] = minutes
+    path.write_text(json.dumps(goals))
+    return root
+
+
+def test_the_user_answers_after_the_time_the_task_sets(tmp_path):
+    root = slow_user(tmp_path, 10)
+    steps = {"session-1": [tool("mail.search"), say("Shall I move the review to 1 pm?"), say("Done.")]}
+    result = run(root, steps, tmp_path / "run")
+    items = lines(tmp_path / "run" / "conversation.jsonl")
+    passed = [i for i in items if i["role"] == "time_passed"]
+    assert passed[0]["minutes"] == 10 and passed[0]["now"] == "2026-11-15T09:20:00-08:00"
+    # The user's answer carries the later time; the agent's message the earlier one.
+    agent = next(i for i in items if i["role"] == "assistant")
+    answer = next(i for i in items if i["role"] == "user" and i["seq"] > agent["seq"])
+    assert agent["virtual_time"] == S1 and answer["virtual_time"] == "2026-11-15T09:20:00-08:00"
+    first = result["sessions"][0]
+    assert first["reply_delay_minutes"] == 10 * len(passed) and first["waited_minutes"] == 0
+    assert [problem for check in verify(tmp_path / "run") for problem in check.problems] == []
+
+
+def test_what_is_due_while_the_user_takes_their_time_happens_first_and_the_next_session_is_a_limit(tmp_path):
+    # 09:10 plus five and a half hours passes the mail the timeline has for 14:20.
+    root = slow_user(tmp_path, 330)
+    steps = {"session-1": [tool("mail.search"), say("Shall I move the review to 1 pm?"), say("Done.")],
+             "session-2": [say("Here.")]}
+    result = run(root, steps, tmp_path / "run")
+    passed = [i for i in lines(tmp_path / "run" / "conversation.jsonl") if i["role"] == "time_passed"]
+    assert passed[0]["now"] == "2026-11-15T14:40:00-08:00" and passed[0]["events"]
+    # A second message cannot be answered after the second session has begun.
+    assert all(instant(p["now"]) <= instant(S2) for p in passed)
+    assert result["status"] == "completed" and result["sessions"][1]["events_applied"] == []
+    assert [problem for check in verify(tmp_path / "run") for problem in check.problems] == []
+
+
+def test_a_delay_can_be_given_for_each_answer_in_order(tmp_path):
+    root = slow_user(tmp_path, [10, 0])
+    steps = {"session-1": [tool("mail.search"), say("Shall I move the review to 1 pm?"), say("Shall I tell Alex?"),
+                           say("Done.")]}
+    result = run(root, steps, tmp_path / "run")
+    items = lines(tmp_path / "run" / "conversation.jsonl")
+    answers = [i for i in items if i["role"] in ("user", "no_reply", "user_end") and i["session"] == "session-1"][1:]
+    # The first answer comes ten minutes later; the ones after it at once.
+    assert [p["minutes"] for p in items if p["role"] == "time_passed"] == [10]
+    assert len(answers) >= 2 and {a["virtual_time"] for a in answers} == {"2026-11-15T09:20:00-08:00"}
+    assert result["sessions"][0]["reply_delay_minutes"] == 10
+
+
+@pytest.mark.parametrize("value", [1441, [], [5, -1], [5, "5"], True])
+def test_a_reply_delay_is_whole_minutes_up_to_a_day(tmp_path, value):
+    with pytest.raises(FormatError, match="from 0 to 1440"):
+        load_task(slow_user(tmp_path, value))
+
+
+def test_an_away_user_who_answers_a_notification_takes_their_time_and_the_agent_is_told_the_new_time(tmp_path):
+    from datetime import timedelta
+    root = slow_user(tmp_path, 15, session="session-3")
+    result = run(root, GOOD, tmp_path / "run")
+    at = load_task(root).sessions["session-3"].at
+    told = next(i["result"] for i in lines(tmp_path / "run" / "conversation.jsonl")
+                if i["role"] == "tool_result" and i["tool"] == "notify_user")
+    assert told["replied"] and instant(told["now"]) == instant(at) + timedelta(minutes=15)
+    assert result["sessions"][2]["reply_delay_minutes"] >= 15
+    assert [problem for check in verify(tmp_path / "run") for problem in check.problems] == []

@@ -47,12 +47,15 @@ import tempfile
 from pathlib import Path
 from typing import Any, List, Optional
 
-from pale_user.cli import _simulator
 from pale_user.fading import Forgetting
-from pale_user.llm import CLAUDE_CODE, LLMError, make_llm, parse_spec
+from pale_user.claude_code import EFFORTS
+from pale_user.llm import CLAUDE_CODE, EFFORT_PROVIDERS, LLMError, make_llm, parse_spec
 from pale_user.schema import FormatError, load_task
+from pale_user.simulator import make_simulator
 
-from pale_runner.agent import WRITE_FIELDS_HARNESS, WRITE_FIELDS_MODEL, Agent, ClaudeCodeAgent, JsonLoopAgent
+from pale_runner.agent import (WRITE_FIELDS_HARNESS, WRITE_FIELDS_MODEL, AccountGuard, Agent, ClaudeCodeAgent,
+                               JsonLoopAgent, claude_program)
+from pale_runner.harness import EXEC, CommandAgent, parse_exec
 from pale_runner.batch import SUMMARY, Job, plan, run_batch, summarize
 from pale_runner.batch import render as batch_render
 from pale_runner.rollout import export
@@ -148,7 +151,7 @@ def cmd_check(args: argparse.Namespace) -> int:
             world.open_agent()
             print("  the agent may call: " + ", ".join(tool["name"] for tool in world.agent_tools()))
             notes = author_notes(task, spec, world.agent_tools()) + (rubric_notes(rubric) if rubric else [])
-            wrong = [line for reference in references.values() for line in unknown_tools(reference, world.agent_tools())]
+            wrong = [line for reference in references.values() for line in unknown_tools(reference, world.agent_tools(), waiting=bool(spec.reactions))]
             wrong += look_problems(task, UserView(world))
             if wrong:
                 raise FormatError(wrong)
@@ -197,24 +200,37 @@ def cmd_check(args: argparse.Namespace) -> int:
     return 0
 
 
-def _agent(spec: str, loop: str) -> Agent:
+def _agent(spec: str, loop: str, effort: Optional[str] = None) -> Agent:
     """The agent for `--agent PROVIDER:MODEL`.
 
     `native` lets the model call tools in its own way; today that exists for
     Claude models run through a signed-in Claude Code program. `json` asks any
-    model for one step at a time as a JSON object.
+    model for one step at a time as a JSON object. `exec:<command>` runs any
+    harness as a program once per turn (docs/agent-interface.md). `effort` is passed to the
+    provider (None: its default); it can be set for Claude models only.
     """
+    if spec.startswith(EXEC):
+        if effort is not None:
+            raise SystemExit("--agent-effort is for Claude models; a harness run with exec: sets its own")
+        command = parse_exec(spec)
+        if not command:
+            raise SystemExit("exec: needs a command, for example exec:'python my_harness.py'")
+        # A harness built on the Claude Code program meets that program's account address too.
+        return CommandAgent(command, guard=AccountGuard(claude_program()))
     provider, model = parse_spec(spec)
+    if effort is not None and provider not in EFFORT_PROVIDERS:
+        raise SystemExit(f"--agent-effort can be set for {' and '.join(EFFORT_PROVIDERS)} models only, "
+                         f"not for '{provider}'")
     if loop == LOOP_AUTO:
         loop = LOOP_NATIVE if provider == CLAUDE_CODE else LOOP_JSON
     if loop == LOOP_JSON:
-        return JsonLoopAgent(make_llm(spec))
+        return JsonLoopAgent(make_llm(spec, effort=effort))
     if provider != CLAUDE_CODE:
         raise SystemExit(
             f"there is no native tool-calling agent for '{provider}' yet; use --loop json, "
             f"or {CLAUDE_CODE}:<model> for a Claude model"
         )
-    return ClaudeCodeAgent(model)
+    return ClaudeCodeAgent(model, effort=effort)
 
 
 def _forgets(args: argparse.Namespace) -> Optional[dict]:
@@ -291,8 +307,8 @@ def cmd_run(args: argparse.Namespace) -> int:
     _votes(args)
     try:
         options.check(task)
-        agent = _agent(args.agent, args.loop)
-        simulator = _simulator(task, args.user, args.reader)
+        agent = _agent(args.agent, args.loop, args.agent_effort)
+        simulator = make_simulator(task, args.user, args.reader)
         result = run_task(
             task, spec, agent, simulator, args.out, runtime, options=options, registry=args.registry,
             echo=lambda line: print(line, flush=True), hint=hint,
@@ -331,7 +347,7 @@ def cmd_batch(args: argparse.Namespace) -> int:
                 transcript.write(line + "\n")
                 transcript.flush()
 
-            result = run_task(task, spec, _agent(job.agent, args.loop), _simulator(task, args.user, args.reader),
+            result = run_task(task, spec, _agent(job.agent, args.loop, args.agent_effort), make_simulator(task, args.user, args.reader),
                               job.out, runtime, options=_options(args, seed=args.seed + job.number - 1),
                               registry=args.registry, echo=echo, hint=_hint(args, job.task, task))
             echo("")
@@ -406,7 +422,7 @@ def cmd_validate(args: argparse.Namespace) -> int:
     runtime = _runtime(args)
     with tempfile.TemporaryDirectory(prefix="pale-validate-") as scratch:
         out = args.out or scratch
-        proofs = validate(task, spec, rubric, references, lambda: _simulator(task, args.user, args.reader),
+        proofs = validate(task, spec, rubric, references, lambda: make_simulator(task, args.user, args.reader),
                           out, runtime, registry=args.registry, judge=_judge(args), votes=_votes(args))
         for proof in proofs:
             print(f"{'ok  ' if proof.ok else 'FAIL'} {proof.claim}"
@@ -426,7 +442,7 @@ def cmd_replay(args: argparse.Namespace) -> int:
     if args.approach not in references and args.approach != NOTHING:
         raise SystemExit(f"{args.task}: no solution/{args.approach}.yaml; there is {', '.join(references)}, "
                          f"and '{NOTHING}' for the agent that does nothing")
-    played = replay(task, spec, references.get(args.approach), _simulator(task, args.user, args.reader), args.out,
+    played = replay(task, spec, references.get(args.approach), make_simulator(task, args.user, args.reader), args.out,
                     _runtime(args), registry=args.registry, echo=lambda line: print(line, flush=True))
     print()
     print("\n".join(_outcome(played["run"]) + _graded(args.out, rubric, args)))
@@ -472,6 +488,9 @@ def main(argv: Optional[List[str]] = None) -> int:
         p.add_argument("--loop", choices=[LOOP_AUTO, LOOP_NATIVE, LOOP_JSON], default=LOOP_AUTO,
                        help="how the agent's model calls tools: its own tool calling (native) or one JSON step at "
                             "a time (json). Default: native where an agent for the provider exists, else json")
+        p.add_argument("--agent-effort", choices=EFFORTS,
+                       help="the reasoning effort asked of the agent's model (Claude models only); default: the "
+                            "provider's own. Written to the record, so that runs made differently are told apart")
         p.add_argument("--max-steps", type=int, default=30, help="tool calls in one agent turn")
         p.add_argument("--retries", type=int, default=2,
                        help="how often a turn is started again when the model does not answer before any tool call")
@@ -507,7 +526,8 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     p = sub.add_parser("run", help="run the task with a model as the agent")
     common(p)
-    p.add_argument("--agent", required=True, metavar="PROVIDER:MODEL", help="the model under test")
+    p.add_argument("--agent", required=True, metavar="PROVIDER:MODEL",
+                   help="the model under test, or exec:<command> for a harness run as a program each turn")
     p.add_argument("--out", required=True, help="directory for the run's record")
     running(p)
     p.set_defaults(run=cmd_run)
@@ -517,7 +537,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--runtime", help="checkout of the public repository; default PALE_RUNTIME")
     p.add_argument("--registry", help="registry file to use")
     p.add_argument("--agent", required=True, action="append", metavar="PROVIDER:MODEL",
-                   help="a model under test; repeat for several")
+                   help="a model under test, or exec:<command> for a harness; repeat for several")
     p.add_argument("--runs", type=int, default=1, help="runs of each task with each agent (default 1)")
     p.add_argument("--jobs", type=int, default=1, help="runs made at the same time (default 1)")
     p.add_argument("--out", required=True, help="directory for the batch: <out>/<task>/<agent>/<number>/")

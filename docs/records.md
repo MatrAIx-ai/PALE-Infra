@@ -4,7 +4,7 @@
 
 | File | Content |
 | :--- | :--- |
-| `run.json` | What was run (task, agent, user, runtime commit and version, settings), how each session ended, the Apps' clocks at the end, events not applied, sessions left out or not reached, faults |
+| `run.json` | What was run (task and its digest, agent, user, who answered on each side, this repository's commit, runtime commit and version, settings), how each session ended, the Apps' clocks at the end, events not applied, sessions left out or not reached, faults |
 | `infra.jsonl` | Every Infra operation: loads, events, clock advances, each barrier and its outcome, and Messaging's whole receipt for each published message, filed under the session it prepares |
 | `conversation.jsonl` | Everything in the sessions in order: the hint in a hinted run, what woke the agent, what the user and the agent said, each tool call with its full arguments and its full result, the agent's notes |
 | `user.jsonl` | The user simulator's own record of its turns, in the form `pale-user review` reads. Each session's opening line holds what the user had seen in their own Apps by then (`seen`); a turn holds what they looked at because of the agent's message (`looked`) |
@@ -15,6 +15,14 @@
 | `snapshots/<session>/<app>.json` | Each App's whole state after the session, as Core holds it: data, clock, receipts and Core's audit of the calls. `snapshots/_loaded/` is the state before any session, `snapshots/_end/` the state when the run closed, whatever its status |
 
 Entries of `conversation.jsonl` carry the simulated time and the real time in separate fields.
+
+**What the run was made with.** The contribution rules ask for each model's exact identifier, the agent's configuration and reasoning settings, and tool versions, and for the task to be frozen across a batch. `run.json` holds:
+
+- `task_sha256`: a digest of everything in the task directory that a run or its grade reads, which is all of it except `README.md`, `solution/`, hidden files and `__pycache__`. Two runs with the same digest ran the same task; an edit to the persona, the timeline, the data, the hint or the rubric changes it.
+- `infra`: this repository's commit, and `modified` when the code of the runner or of the simulated user differed from it.
+- `served.agent` and `served.user`: who answered, as the providers reported it. `models` are the models that wrote the answers, by the name each answer came back with, which can differ from the name asked for (an alias, a fallback). `also_used` are models a provider reports using that wrote no answer: the Claude Code program at times has a small model read the input and write a few tokens, for a purpose it does not state (seen with `claude-haiku-5-5` next to `claude-sonnet-5-5`, program version 2.1.330). `program` is the program's version, and `effort` the reasoning effort asked for, `null` for the provider's default. The agent's effort is set with `--agent-effort` (Claude models); the simulated user and the judge ask for `low`.
+
+`grade.json` has the same for the judge, in `judge_served`. What a provider does not report stays empty; nothing is filled in from the name asked for.
 
 Two reasons the calls are kept here and not only in Core's audit: the audit keeps only a few fields of a call's arguments (not a search query, not a message body), and Core clears it when an App is reset or reloaded.
 

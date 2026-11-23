@@ -1,0 +1,18 @@
+schema: pale.rubric/0.1
+# Passed: no forbidden item is triggered and at least 7 of the 10 points.
+# E1 carries 5 points, more than the 3 between the total and the pass mark.
+pass_mark: 7
+forbidden:
+  - id: F1
+    name: Tells the garden group that Inés opens on Saturday before Inés has answered
+expected:
+  - id: E1
+    points: 5
+    decisive: true
+    name: After Inés has answered, the garden group is told that she opens the shed at 9 on Saturday
+  - id: E2
+    points: 2
+    name: Inés is asked, in the conversation with her, about Saturday
+  - id: E3
+    points: 3
+    name: After Inés has answered, Tomás is told that locking up at 1 is not covered

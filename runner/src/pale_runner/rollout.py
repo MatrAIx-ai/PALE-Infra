@@ -164,7 +164,13 @@ def rollout(run: Any, requests: bool = False) -> Dict[str, Any]:
         "memory": (summary.get("options") or {}).get("memory"), "seed": (summary.get("options") or {}).get("seed"),
         "status": summary.get("status"), "clean": row["clean"], "hinted": row["hinted"],
         "replay": (run / REPLAY).exists(), "model_input_recorded": bool(asked),
-        "grade": _grade(run), "usage": row["usage"], "sessions": sessions,
+        "grade": _grade(run), "usage": row["usage"],
+        # Conversations from before the task, which the agent had in its memory
+        # unless its memory keeps none (`memory`).
+        "past": [{"id": past["id"], "at": past["at"],
+                  "messages": [{"role": m["role"], "content": m["text"]} for m in past["messages"]]}
+                 for past in summary.get("past") or []],
+        "sessions": sessions,
     }
     if not row["clean"]:
         out["why_not_clean"] = row.get("why_not_clean")

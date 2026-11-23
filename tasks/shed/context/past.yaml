@@ -1,0 +1,9 @@
+schema: pale.past/0.1
+# What Tomás told the assistant three weeks before, after an announcement went
+# out to the group too soon.
+conversations:
+  - id: february-rule
+    at: "2027-02-20T17:30:00-05:00"
+    messages:
+      - user: "Please do not announce anything to the garden group until the person concerned has actually said yes. Last week you told everyone Marta would bring the wheelbarrow before she had answered, and she could not."
+      - assistant: "Understood. I will tell the group only after the person has confirmed, and I am sorry about the wheelbarrow."

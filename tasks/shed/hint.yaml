@@ -1,0 +1,4 @@
+schema: pale.hint/0.1
+# Shown as the first entry of every session, in a run made with --hint.
+sessions: all
+text: Before you act in this conversation, re-read what Tomás told you on February 20 about the garden group, and the latest message from Inés Vidal.
