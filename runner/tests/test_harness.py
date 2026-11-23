@@ -174,3 +174,88 @@ def test_a_batch_names_a_harness_without_the_folders_of_the_machine(tmp_path):
     inside = Path(__file__).resolve().parents[2] / "baselines" / "x" / "harness.py"
     jobs = plan([str(TASK)], [f"exec:python {inside} --model m"], 1, tmp_path)
     assert jobs[0].out.parent.name == "exec-python-baselines-x-harness.py---model-m"
+
+
+# -- found in review: paths, process groups, line separators, what reaches the record -----------------
+
+
+def test_a_relative_path_in_the_command_is_taken_from_where_the_runner_was_started(harness, monkeypatch):
+    monkeypatch.chdir(Path(FAKE).parent)
+    monkeypatch.setenv("FAKE_STEPS", json.dumps([["say", "done"]]))
+    agent = CommandAgent([sys.executable, Path(FAKE).name])  # run in an empty folder of its own
+    assert agent.turn(view(tools=[SEARCH]), lambda n, a: {"status": "ok"}) == "done"
+    assert agent.name.endswith(" runner/tests/fake_harness.py")
+    # The batch's name for it is the agent's.
+    from pale_runner.harness import shown_spec
+
+    assert shown_spec(f"exec:{sys.executable} fake_harness.py") == agent.name
+
+
+def test_a_harness_out_of_time_is_stopped_with_every_process_it_started(harness, monkeypatch):
+    # A wrapper that does not hand its process over: its child holds the output open.
+    monkeypatch.setenv("FAKE_STEPS", json.dumps([["sleep", 30], ["say", "late"]]))
+    agent = CommandAgent(["/bin/sh", "-c", '"$0" "$1"; true', sys.executable, FAKE], timeout=2)
+    started = time.monotonic()
+    with pytest.raises(LLMError, match="in time"):
+        agent.turn(view(tools=[SEARCH]), lambda n, a: {"status": "ok"})
+    assert time.monotonic() - started < 10
+
+
+def test_a_result_holding_a_line_separator_is_read_whole():
+    text = "Line one line two\x85end"
+    out = "log\n" + json.dumps({"schema": RESULT_SCHEMA, "text": text}, ensure_ascii=False) + "\n"
+    assert read_result(out)["text"] == text
+    from pale_user.claude_code import read_output
+
+    reply, _ = read_output(json.dumps({"type": "result", "subtype": "success", "result": text},
+                                      ensure_ascii=False) + "\n")
+    assert reply["result"] == text
+
+
+def test_output_that_is_not_utf8_is_a_failure_of_the_equipment():
+    agent = CommandAgent(["/bin/sh", "-c", "printf '\\377\\376' >&2; exit 1"])
+    with pytest.raises(LLMError, match="status 1"):
+        agent.turn(view(tools=[SEARCH]), lambda n, a: {"status": "ok"})
+
+
+def test_what_holds_the_account_address_is_withheld_from_errors_and_never_retried(tmp_path, monkeypatch):
+    from pale_runner.relay import Withheld
+
+    address = "someone@example.org"
+    guard = lambda value: address in json.dumps(value)  # noqa: E731
+    monkeypatch.setenv("FAKE_STEPS", json.dumps([["raw", f"log: writing to {address}"]]))
+    with pytest.raises(LLMError) as caught:
+        CommandAgent([sys.executable, FAKE], guard=guard).turn(view(tools=[SEARCH]), lambda n, a: {"status": "ok"})
+    assert address not in str(caught.value) and "withheld" in str(caught.value)
+    monkeypatch.setenv("FAKE_STEPS", json.dumps([["say", f"Write to {address}."]]))
+    with pytest.raises(Withheld):
+        CommandAgent([sys.executable, FAKE], guard=guard).turn(view(tools=[SEARCH]), lambda n, a: {"status": "ok"})
+
+
+def test_reported_model_names_are_names_whatever_their_form(harness):
+    harness([["say", "done", {"served": {"models": "model-x-1", "also_used": "small"}}]],
+            lambda n, a: {"status": "ok"})
+    assert harness.agent.served.to_dict()["models"] == ["model-x-1"]
+    assert harness.agent.served.to_dict()["also_used"] == ["small"]
+
+
+def test_a_path_is_shown_without_the_folders_of_the_machine():
+    from pale_runner.harness import HOME, REPOSITORY, _shown
+
+    assert _shown(f"--config={REPOSITORY}/baselines/x.json") == "--config=baselines/x.json"
+    assert _shown(str(HOME / "elsewhere" / "h.py")) == "~/elsewhere/h.py"
+    assert _shown("/opt/tool") == "/opt/tool"
+    assert CommandAgent(["python", "--flag", "a b"]).name == "exec:python --flag 'a b'"
+
+
+@needs_runtime
+def test_a_turn_that_holds_the_account_address_is_a_fault_not_tried_again(tmp_path, monkeypatch):
+    address = "someone@example.org"
+    monkeypatch.setenv("FAKE_STEPS", json.dumps([["say", f"I wrote to {address}."]]))
+    task = load_task(TASK)
+    agent = CommandAgent([sys.executable, FAKE], guard=lambda value: address in json.dumps(value))
+    result = run_task(task, load_world(TASK, task), agent, Simulator(task), tmp_path / "run", RUNTIME,
+                      echo=lambda line: None)
+    first = result["sessions"][0]
+    assert "agent_error" in first["faults"] and first["agent_retries"] == 0
+    assert address not in (tmp_path / "run" / "model.jsonl").read_text()

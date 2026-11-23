@@ -16,7 +16,7 @@ The runner gives the agent one turn at a time: at the start of a session, after 
 For each turn the runner:
 
 1. writes an MCP configuration file and puts its path in the environment variable `PALE_MCP_CONFIG`;
-2. starts the command given after `exec:` (split as a shell splits it), in an empty directory of its own;
+2. starts the command given after `exec:` (split as a shell splits it), in an empty directory of its own and in a process group of its own; a relative path to a file in the command is taken from the directory `pale-run` was started in;
 3. writes the turn, one JSON object, to the program's standard input and closes it;
 4. serves the program's tool calls, one at a time, through that MCP server;
 5. reads the turn result from the last line of the program's standard output that is one.
@@ -58,7 +58,7 @@ The real date and the record's own bookkeeping are left out of `items`.
 
 ## The result: `pale.turn-result/0.1`
 
-The last line of standard output that parses as JSON with this schema. Earlier lines, and anything on standard error, are ignored (standard error is quoted when the turn fails).
+The last line of standard output that parses as JSON with this schema; lines end at a newline (`\n`) only. Output is read as UTF-8. Earlier lines, and anything on standard error, are ignored (standard error is quoted when the turn fails).
 
 ```json
 {"schema": "pale.turn-result/0.1",
@@ -72,28 +72,30 @@ The last line of standard output that parses as JSON with this schema. Earlier l
 | :--- | :--- | :--- |
 | `text` | yes | The text that ends the turn. Empty is allowed and recorded as an empty message |
 | `usage` | no | What the turn used, as the harness can tell: `input_tokens`, `output_tokens`, `cache_read_input_tokens`, `cache_creation_input_tokens`, `model_requests`, `cost_usd`. Other keys are left out. A budget on one of these (`--budget`) can hold only an agent that reports it |
-| `served` | no | Who answered, as the model's provider reported it: `models` (the names the answers came back with), `also_used`, `program` (the harness's and its model program's versions), `effort`. Written to `run.json`; `qualify` treats runs with different values as made differently. Report what the provider says, not the name asked for |
+| `served` | no | Who answered, as the model's provider reported it: `models` (a list of the names the answers came back with, or one name), `also_used`, `program` (the harness's and its model program's versions), `effort`. Written to `run.json`; `qualify` treats runs with different values as made differently. Report what the provider says, not the name asked for |
 | `messages` | no | What the model was sent and wrote in the turn, for `model.jsonl` |
 
 ## Failures
 
 A program that cannot be started, exits with a status other than 0, writes no result, or does not finish within the turn's time (900 s) has failed as equipment. A turn that failed before any tool call is started again (`--retries`); after a tool call it is recorded as a fault, and a run with faults is not evidence about the agent. A tool call the App refuses is not a failure: it is the agent's, and its result says why.
 
-The runner may end a turn itself, for example when the agent goes past the limit of tool calls in a turn (`--max-steps`); the program is then stopped. Further calls in a turn that is over return `turn_over`.
+The runner may end a turn itself, for example when the agent goes past the limit of tool calls in a turn (`--max-steps`); the program is then stopped. Further calls in a turn that is over return `turn_over`. A program that is stopped, or runs out of time, is stopped with every process of its group (a wrapper's children, the MCP server).
 
-The Claude Code program puts the address of the account signed in on the machine into its model's context. A call or a result of a harness that holds that address is stopped before it reaches an App, and the turn is a fault; the address is written nowhere. This applies to every harness when a Claude Code program is on the machine (`PALE_USER_CLAUDE_BIN` or `claude` on the path), since a harness built on that program meets the same address.
+The Claude Code program puts the address of the account signed in on the machine into its model's context. A call or a result of a harness that holds that address is stopped before it reaches an App, and the turn is a fault, never started again (a retry would leave out of the record that it happened); the address is written nowhere, and output of the program quoted in an error is withheld when it holds it. This applies to every harness when a Claude Code program is on the machine (`PALE_USER_CLAUDE_BIN` or `claude` on the path), since a harness built on that program meets the same address.
 
 ## In the record
 
-`run.json` names the agent as `exec:` and the command, with paths inside this repository written from its root. `served.agent` is what the harness reported. `model.jsonl` holds, for each turn, the reference prompt the harness was given, the result text and the harness's `messages`.
+`run.json` names the agent as `exec:` and the command, quoted as a shell would quote it, with paths inside this repository written from its root and other paths in the home folder from `~` (an option's value `--name=/path` too). `served.agent` is what the harness reported. `model.jsonl` holds, for each turn, the reference prompt the harness was given, the result text and the harness's `messages`.
 
 ## Baselines
 
 | Harness | Where | Needs |
 | :--- | :--- | :--- |
 | The runner's Claude Code agent | `--agent claude-code:<model>` | A signed-in Claude Code program |
-| The runner's JSON-step agent | `--agent <provider>:<model> --loop json` | A key for the provider |
+| The runner's JSON-step agent | `--agent <provider>:<model> --loop json`; an open model served by vLLM, Ollama or the like as `openai-compatible:<model>` | A key for the provider, or `PALE_USER_BASE_URL` for the server |
 | Claude Agent SDK | [`baselines/claude-agent-sdk/`](../baselines/claude-agent-sdk/) | Its own environment (`requirements.txt`) and a signed-in Claude Code program |
+
+Memory baselines (full context, FIFO, RAG, Mem0, A-Mem, LightMem) change only what the agent is shown of earlier conversations, with any of these harnesses: `--memory`, in [memory.md](memory.md).
 
 The Claude Agent SDK runs the Claude Code program underneath (SDK 0.2.187 bundles program version 2.1.330), so it differs from the runner's Claude Code agent in the loop that drives the program, not in the program. It is here first as a check of this interface with a real model and as a pattern for other harnesses; it is not a second, independent kind of harness.
 

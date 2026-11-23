@@ -71,17 +71,19 @@ Two exceptions can come out of `call`, and an agent lets both pass: `TurnStopped
 
 ## The agent's memory
 
-The agent under test is a model with a memory. The model keeps nothing by itself: in every turn it is shown what its memory gives it. The memory is a part that can be replaced (`memory.py`). The runner hands it the whole record of each session when the session ends, as the agent saw it, and asks it before every turn what to show. Which memory a run used is in `run.json`, and what it gave in each turn is in `turns.jsonl`.
+The agent under test is a model with a memory. The model keeps nothing by itself: in every turn it is shown what its memory gives it. The memory is a part that can be replaced (`runner/src/pale_runner/memory/`). The runner hands it the whole record of each session when the session ends, as the agent saw it, and asks it before every turn what to show. Which memory a run used is in `run.json`, and what it gave in each turn is in `turns.jsonl`.
 
 | Memory | What the model is shown of earlier sessions |
 | :--- | :--- |
 | `full` (default) | Everything: what was said, each tool call and its result, the agent's notes. It assumes the least: the agent remembers what happened |
 | `transcripts` | What the agent and the user said to each other |
 | `none` | Nothing. What was done before is found only in the Apps |
+| `fifo`, `rag` | The most recent units, or the units most like the conversation in progress |
+| `mem0`, `a-mem`, `lightmem` | Notes that a memory system from the literature wrote with a model, retrieved |
 
 `full` has a size limit (400,000 characters of recorded items). Past it, tool results are replaced by a one-line marker, the oldest first; what was said and which tools were called is always kept. `turns.jsonl` says how many results were left out in each turn, so the record shows when the memory was not whole. Neither sample task comes near the limit.
 
-A memory system from elsewhere, one that writes, links and retrieves its own notes, implements the same two methods, `remember(session)` and `recall(now)`, and is given to `run_task`. None is connected: no task here is long enough to show a difference from `full`.
+The last five, their options, the models and embedders they use, and what was adapted from each system's paper and code are in [memory.md](memory.md). Another memory implements the same two methods, `remember(session)` and `recall(now)`.
 
 The user simulator's memory is a separate matter and is not a setting: the simulated person always remembers what they said and agreed to.
 
@@ -89,7 +91,7 @@ The user simulator's memory is a separate matter and is not a setting: the simul
 
 | Setting | Default | The other choice | What is open |
 | :--- | :--- | :--- | :--- |
-| `--memory` | `full`: in a later session the agent is shown everything of the earlier ones as it saw them: what was said, every tool call with its result, its own notes; and from the first session on, the conversations the task gives from before it (`context/past.yaml`) | `transcripts`: only what the agent and the user said to each other. `none`: nothing | Which memory the benchmark prescribes, and whether an entrant may bring its own. See "The agent's memory" below. |
+| `--memory` | `full`: in a later session the agent is shown everything of the earlier ones as it saw them: what was said, every tool call with its result, its own notes; and from the first session on, the conversations the task gives from before it (`context/past.yaml`) | `transcripts`: only what the agent and the user said to each other. `none`: nothing. `fifo`, `rag`, `mem0`, `a-mem`, `lightmem`: see [memory.md](memory.md) | Which memory the benchmark prescribes, and whether an entrant may bring its own. See "The agent's memory" below. |
 | `--user-forgets [CLEAR,FAINT]` | off: the simulated user remembers every earlier session whole | given: its memory of them fades with simulated time, clear for CLEAR days, then blurred, faint after FAINT (2 and 30 without numbers) | Whether the user should forget at all, and after how long. The research supports that wording goes before meaning and that recall of a conversation drops over a month; it gives no interval for this. |
 | `--write-fields` | `model`: the agent supplies `request_id` and `expected_version` on a change, as the Apps' tools declare them | `harness`: the runner supplies them, with the App's current version, and the agent is not shown the two fields | Whether handling versions is part of what is tested. With `harness` a change can never be refused as stale. |
 | `--hide-result-field NAME` | nothing hidden: the agent sees a tool's result as the App returned it | the named top-level fields are left out of what the agent is shown; the record keeps every result whole and marks what was held back (`hidden_from_agent`) | Whether the agent should see fields that describe the test equipment. Today that is Mail's `simulated_delivery: true` on `mail.send`, which models read and repeat to the user ("the send was simulated"). `status`, `message` and `version` cannot be hidden. |

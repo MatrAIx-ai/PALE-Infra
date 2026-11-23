@@ -44,6 +44,7 @@ from pale_user.claude_code import served_with_version
 from pale_user.llm import LLM, LLMError, ReplyFormatError, extract_json, schema_problems
 from pale_user.served import Served
 
+from pale_runner import relay
 from pale_runner.relay import SERVER, mcp_name, run_with_tools
 
 NOTIFY_TOOL = "notify_user"
@@ -401,11 +402,12 @@ class ClaudeCodeAgent(Agent):
         try:
             reply, messages = claude_code.read_output(ended.out, self.served)
         except ValueError:
-            detail = (ended.err or ended.out).strip().replace("\n", " ")[:300]
-            raise LLMError(f"the 'claude' program returned no result: {detail}") from None
+            raise LLMError("the 'claude' program returned no result: "
+                           + relay.detail(ended, self._leaked, last=False)) from None
         if not isinstance(reply, dict) or reply.get("is_error") or reply.get("subtype", "success") != "success":
-            shown = (reply.get("result") or reply.get("subtype")) if isinstance(reply, dict) else reply
-            raise LLMError(f"the 'claude' program did not complete the turn: {str(shown)[:300]}")
+            shown = str((reply.get("result") or reply.get("subtype")) if isinstance(reply, dict) else reply)[:300]
+            raise LLMError(f"the 'claude' program did not complete the turn: "
+                           f"{relay.WITHHELD if self._leaked(shown) else shown}")
         if not ended.asked_for_tools:
             # The model answered without ever having the tools. That is this
             # equipment failing, not the model declining to act.
@@ -413,7 +415,7 @@ class ClaudeCodeAgent(Agent):
         self.usage = _usage(reply)
         text = reply.get("result")
         if self._leaked(text):
-            raise LLMError(_LEAK)
+            raise relay.Withheld(_LEAK)
         return (text.strip() if isinstance(text, str) else ""), messages
 
 

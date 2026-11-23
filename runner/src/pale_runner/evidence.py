@@ -42,8 +42,8 @@ class Evidence:
         self.dir = Path(out_dir)
         self.dir.mkdir(parents=True, exist_ok=True)
         # Also what was made from an earlier record here: its grade, its replay's findings.
-        for name in ("infra.jsonl", "conversation.jsonl", "user.jsonl", "turns.jsonl", "model.jsonl", "run.json",
-                     "grade.json", "replay.json"):
+        for name in ("infra.jsonl", "conversation.jsonl", "user.jsonl", "turns.jsonl", "model.jsonl", "memory.jsonl",
+                     "run.json", "grade.json", "replay.json"):
             path = self.dir / name
             if path.exists():
                 path.unlink()
@@ -92,6 +92,11 @@ class Evidence:
             record["tools"] = tools
         self._append("model.jsonl", record)
 
+    def memory(self, record: Dict[str, Any]) -> None:
+        """What the agent's memory stored, changed or gave back, when it says (memory/)."""
+        self._append("memory.jsonl", {"session": self.session, "virtual_time": self.virtual,
+                                      "wall_time": wall_now(), **record})
+
     def snapshot(self, session: str, app: str, snapshot: Dict[str, Any]) -> None:
         folder = self.dir / "snapshots" / session
         folder.mkdir(parents=True, exist_ok=True)
@@ -102,6 +107,7 @@ class Evidence:
         # that lost its end can be told from a whole one.
         summary["record"] = {name: self._written.get(name, 0)
                              for name in ("infra.jsonl", "conversation.jsonl", "turns.jsonl")}
-        if self._written.get("model.jsonl"):
-            summary["record"]["model.jsonl"] = self._written["model.jsonl"]
+        for name in ("model.jsonl", "memory.jsonl"):
+            if self._written.get(name):
+                summary["record"][name] = self._written[name]
         (self.dir / "run.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

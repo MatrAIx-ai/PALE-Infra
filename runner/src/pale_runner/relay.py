@@ -15,7 +15,10 @@ answers the bridge, runs the program, and closes:
 - when the runner ends the turn or fails while serving a call, the program is
   stopped at once and what was raised is raised again here;
 - the program runs in an empty directory of its own, and finds the
-  configuration's path in the environment variable PALE_MCP_CONFIG.
+  configuration's path in the environment variable PALE_MCP_CONFIG;
+- the program runs in a process group of its own: when it runs out of time
+  or the runner stops it, every process it started (a wrapper's children,
+  its MCP server) is stopped with it.
 
 Tool names. MCP clients commonly allow only letters, digits, `_` and `-`, and
 the Apps' tools have dots (`mail.draft.create`). Each tool is served under a
@@ -26,6 +29,7 @@ from __future__ import annotations
 
 import json
 import os
+import signal
 import socketserver
 import subprocess
 import sys
@@ -40,6 +44,48 @@ from pale_user.llm import LLMError
 SERVER = "pale"  # the MCP server's name in the configuration; a client names the tools mcp__pale__<tool>
 CONFIG_ENV = "PALE_MCP_CONFIG"  # the program finds the configuration's path here
 TURN_OVER = {"status": "turn_over", "message": "This turn has ended."}
+SETTLE = 10.0  # seconds to collect the output of a program that was stopped
+WITHHELD = "(withheld: it holds what no record may keep)"
+
+
+class Withheld(LLMError):
+    """A turn stopped because something in it may be in no record (the
+    address of the account that runs a Claude Code program). The turn is a
+    fault and is not started again: a retry would leave out of the record that
+    it happened."""
+
+
+def detail(outcome: "Outcome", guard: Callable[[Any], bool], last: bool = True) -> str:
+    """What the program wrote, for an error message: 300 characters of its
+    error output (or of its output), withheld when the guard objects."""
+    text = (outcome.err or outcome.out).strip().replace("\n", " ")
+    text = text[-300:] if last else text[:300]
+    return WITHHELD if guard(text) else text
+
+
+def _stop(process: "subprocess.Popen[str]") -> None:
+    """Stop the program and every process of its group."""
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except OSError:  # the group has ended already
+        pass
+    try:
+        process.kill()
+    except OSError:
+        pass
+
+
+def _collect(process: "subprocess.Popen[str]") -> tuple:
+    """The output of a stopped program. A process that left its group can
+    still hold the pipes open; it is not waited for."""
+    try:
+        return process.communicate(timeout=SETTLE)
+    except subprocess.TimeoutExpired:
+        for pipe in (process.stdout, process.stderr):
+            if pipe is not None:
+                pipe.close()
+        process.wait()
+        return "", ""
 
 
 def mcp_name(tool: str) -> str:
@@ -82,7 +128,7 @@ def run_with_tools(
     the MCP configuration file `config`, and `stdin` as its input.
 
     `guard` looks at a call's arguments before the call reaches an App; text
-    it returns stops the turn as a fault (an LLMError). `env` is added to the
+    it returns stops the turn as a fault (`Withheld`). `env` is added to the
     program's environment. Raises LLMError when the program cannot be started
     or two tools would share a name; raises again whatever the runner raised
     while serving a call."""
@@ -114,7 +160,7 @@ def run_with_tools(
                         try:
                             refused = guard(request.get("arguments")) if guard else None
                             if refused:
-                                raise LLMError(refused)  # before the call reaches an App
+                                raise Withheld(refused)  # before the call reaches an App
                             # A name that is not one of the tools is passed on as the program gave it.
                             tool = names.get(request.get("name"), str(request.get("name")))
                             reply = {"result": call(tool, request.get("arguments"))}
@@ -123,7 +169,7 @@ def run_with_tools(
                             state["failure"] = exc
                             reply = {"result": TURN_OVER}
                             if state["process"] is not None:
-                                state["process"].kill()
+                                _stop(state["process"])
             self.wfile.write((json.dumps(reply, ensure_ascii=False) + "\n").encode("utf-8"))
 
     # A Unix socket's path is limited to about a hundred characters, so the
@@ -144,8 +190,10 @@ def run_with_tools(
         with _Server(socket_path, Handler) as server:
             threading.Thread(target=server.serve_forever, daemon=True).start()
             try:
+                # Output that is not UTF-8 is read with replacement characters, not as a crash.
                 process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                           stderr=subprocess.PIPE, text=True, cwd=str(empty),
+                                           stderr=subprocess.PIPE, encoding="utf-8", errors="replace",
+                                           cwd=str(empty), start_new_session=True,
                                            env={**os.environ, **(env or {}), CONFIG_ENV: str(config)})
             except OSError as exc:
                 server.shutdown()
@@ -154,9 +202,11 @@ def run_with_tools(
             try:
                 out, err = process.communicate(stdin, timeout=timeout)
             except subprocess.TimeoutExpired:
+                # The program, or a process of its group holding its output open, is still there,
+                # unreaped, so its group cannot have been taken by another process.
                 timed_out = True
-                process.kill()
-                out, err = process.communicate()
+                _stop(process)
+                out, err = _collect(process)
             finally:
                 server.shutdown()
                 with gate:  # waits for a call that is still running
