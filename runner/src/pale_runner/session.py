@@ -45,9 +45,10 @@ from pale_runner.agent import (
 from pale_runner.evidence import Evidence, wall_now
 from pale_runner.hint import ROLE as HINT_ROLE
 from pale_runner.hint import Hint
-from pale_runner.memory import FULL, NONE, TRANSCRIPTS, Memory, make_memory
+from pale_runner.memory import FULL, KINDS, NONE, TRANSCRIPTS, Memory, MemorySpec, make_memory
 from pale_runner.report import LOADED
 from pale_runner.reactions import Reactor
+from pale_runner.relay import Withheld
 from pale_runner.timeline import Scheduler, UserView, WorldEvent, WorldSpec
 from pale_runner.verify import END
 from pale_runner.world import (OK_STATUSES, TRANSPORT_ERROR, World, WorldError, infra_revision, instant,
@@ -85,9 +86,14 @@ NOTIFY_DEFINITION = {
 @dataclass
 class RunOptions:
     # The agent's memory between sessions: everything of the earlier sessions
-    # as it saw them ("full"), only what was said ("transcripts"), or nothing
-    # ("none"). See memory.py; another memory can be given to `run_task`.
+    # as it saw them ("full"), only what was said ("transcripts"), nothing
+    # ("none"), or one that selects or writes notes (memory/__init__.py), with
+    # its options, the model it writes with and the embedder it retrieves
+    # with. Another memory can be given to `run_task`.
     memory: str = MEMORY_FULL
+    memory_options: Dict[str, str] = field(default_factory=dict)
+    memory_model: Optional[str] = None
+    embedder: Optional[str] = None
     # Who supplies `request_id` and `expected_version` on a change: the model,
     # as the Apps' tools are declared ("model"), or the harness ("harness").
     write_fields: str = WRITE_FIELDS_MODEL
@@ -112,9 +118,11 @@ class RunOptions:
     # with simulated time (pale_user.fading).
     user_forgets: Optional[Dict[str, float]] = None
 
+    def memory_spec(self) -> MemorySpec:
+        return MemorySpec(self.memory, dict(self.memory_options), self.memory_model, self.embedder)
+
     def check(self, task: UserTask) -> None:
-        if self.memory not in (MEMORY_FULL, MEMORY_TRANSCRIPTS, MEMORY_NONE):
-            raise ValueError(f"unknown memory setting: {self.memory!r}")
+        self.memory_spec().check()
         if self.write_fields not in (WRITE_FIELDS_MODEL, WRITE_FIELDS_HARNESS):
             raise ValueError(f"unknown write_fields setting: {self.write_fields!r}")
         unknown = [name for name in self.sessions or [] if name not in task.sessions]
@@ -295,7 +303,8 @@ class _Session:
         self.view.user_left = bool(self.user_gone)
         self.view.tools = self._tools()
         # Asked before every turn: a memory may choose by what is being talked about.
-        self.view.earlier = self.memory.recall({"session": self.session, "at": self.info.at, "items": self.items})
+        self.view.earlier = self.memory.recall({"session": self.session, "at": self.info.at, "items": self.items,
+                                                "owner": self.task.persona.name})
 
     # -- the user's side -------------------------------------------------------
 
@@ -559,7 +568,9 @@ class _Session:
             try:
                 text = (self.agent.turn(self.view, self.call) or "").strip()
             except LLMError as exc:
-                again = self.calls_this_turn == 0 and not self.over and tries <= self.options.agent_retries
+                # A turn withheld from the record is a fault, never retried (relay.Withheld).
+                again = (self.calls_this_turn == 0 and not self.over and tries <= self.options.agent_retries
+                         and not isinstance(exc, Withheld))
                 self._turn_record(started, tries, error=f"{exc.__class__.__name__}: {exc}", retried=again)
                 if not again:
                     raise
@@ -665,6 +676,13 @@ class _Session:
         return self.summary
 
 
+def _memory_setup(memory: Memory, options: RunOptions) -> Dict[str, Any]:
+    """The agent's memory as the record names it: what it is, how it was set
+    up, and, when it was built from the options, what they gave it."""
+    given = options.memory_spec().to_dict() if options.memory == memory.name else {}
+    return {**given, "name": memory.name, "settings": memory.settings()}
+
+
 def _user_served(simulator: Simulator) -> Dict[str, Any]:
     """What the models of the simulated user (the player, the reader of what
     the agent asks, the renderer) were reported to be, together."""
@@ -693,9 +711,12 @@ def _prepare(task: UserTask, spec: WorldSpec, world: World, evidence: Evidence, 
         evidence.snapshot(LOADED, app, world.snapshot(app))
     for past in task.past:
         said = [{"role": role, "text": text} for role, text in past.messages]
-        memory.remember({"session": past.id, "at": past.at, "items": said,
+        # What a memory writes of it is recorded under its name and time (memory.jsonl).
+        evidence.session, evidence.virtual = past.id, past.at
+        memory.remember({"session": past.id, "at": past.at, "items": said, "owner": task.persona.name,
                          "messages": [{"role": "user" if m["role"] == "user" else "agent", "text": m["text"]}
                                       for m in said]})
+    evidence.session = evidence.virtual = None
 
 
 def _run_session(run: "_Session", summaries: List["SessionSummary"]) -> None:
@@ -723,7 +744,8 @@ def _run_session(run: "_Session", summaries: List["SessionSummary"]) -> None:
     except Exception:
         run.summary.ended_by = "runner_error"
         raise
-    run.memory.remember({"session": run.session, "at": info.at, "items": run.items, "messages": run.messages})
+    run.memory.remember({"session": run.session, "at": info.at, "items": run.items, "messages": run.messages,
+                         "owner": run.task.persona.name})
     for app in run.world.apps:
         evidence.snapshot(run.session, app, run.world.snapshot(app))
     if any(fault.startswith("app_connection") for fault in run.summary.faults):
@@ -793,7 +815,8 @@ def run_task(
         simulator.forgetting = Forgetting(**options.user_forgets)
     state = SimState(seed=options.seed)
     summaries: List[SessionSummary] = []
-    memory = memory or make_memory(options.memory)
+    memory = memory or make_memory(options.memory_spec())
+    memory.journal = evidence.memory
     budget = Budget(options.budget)
     status, problem = "completed", ""
     chosen = [name for name in task.sessions if options.sessions is None or name in options.sessions]
@@ -820,6 +843,7 @@ def run_task(
             kept_state.cleanup()
     ran = {s.session for s in summaries if s.ended_by}
     faults = [f"{s.session}:{fault}" for s in summaries for fault in s.faults]
+    faults += [f"memory:{fault}" for fault in memory.faults()]
     if status == "failed":
         faults.append("runner_error")
     result = {
@@ -832,12 +856,14 @@ def run_task(
         "agent": agent.name,
         "user": simulator.player.name if simulator.player else "rules",
         # Who answered, as the providers reported it, and the effort asked for.
-        "served": {"agent": agent.served.to_dict(), "user": _user_served(simulator)},
+        "served": {"agent": agent.served.to_dict(), "user": _user_served(simulator),
+                   **({"memory": memory.served()} if memory.served() else {})},
         "infra": infra_revision(),
         "runtime": runtime_revision(runtime_root),
         "registry": world.registry_name(),
         "apps": list(spec.apps),
-        "options": {"memory": memory.name, "write_fields": options.write_fields,
+        "options": {"memory": memory.name, "memory_setup": _memory_setup(memory, options),
+                    "write_fields": options.write_fields,
                     "max_steps": options.max_steps, "extra_turns": options.extra_turns, "seed": options.seed,
                     "agent_retries": options.agent_retries,
                     "hidden_result_fields": list(options.hidden_result_fields), "budget": dict(options.budget),

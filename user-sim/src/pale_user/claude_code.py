@@ -47,7 +47,7 @@ def read_output(out: str, served: Optional[Served] = None) -> Tuple[Any, List[Di
     served = served if served is not None else Served()
     reply: Any = None
     messages: List[Dict[str, Any]] = []
-    for line in out.splitlines():
+    for line in out.split("\n"):  # not splitlines: JSON may hold U+2028 unescaped
         try:
             event = json.loads(line)
         except ValueError:

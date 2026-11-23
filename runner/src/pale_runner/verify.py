@@ -106,8 +106,15 @@ def _agent_side(app: str, pairs: List[Tuple[Dict[str, Any], Dict[str, Any]]], au
     seen = [row for row in audit if row.get("actor") == "agent"]
     position = 0
     matched = 0
+    repeated = 0
     for call, result in recorded:
         status = result["result"].get("status")
+        if result["result"].get("duplicate") is True:
+            # A change sent again with a request_id Core has a receipt for: Core
+            # answers with the first result, marked `duplicate`, and neither makes
+            # the change again nor writes an audit entry (runtime/core/runtime.cjs).
+            repeated += 1
+            continue
         row = seen[position] if position < len(seen) else None
         if status == TRANSPORT_ERROR and (row is None or row.get("tool") != call.get("tool")):
             continue  # the App did not answer, and it did not log the call either
@@ -134,7 +141,8 @@ def _agent_side(app: str, pairs: List[Tuple[Dict[str, Any], Dict[str, Any]]], au
     for row in seen[position:]:
         check.problems.append(f"audit {row.get('seq')}: {row.get('tool')} reached the App on the agent's "
                               "connection and is not in the record")
-    check.detail = f"{matched} calls"
+    check.detail = f"{matched} calls" + (f"; {repeated} sent again with a used request_id, answered from "
+                                         "Core's receipt and not audited, as Core does" if repeated else "")
     return check
 
 

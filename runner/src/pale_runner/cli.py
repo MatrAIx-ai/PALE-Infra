@@ -69,6 +69,7 @@ from pale_runner.qualify import render as qualify_render
 from pale_runner.reference import NOTHING, REFERENCE, load_references, replay, unknown_tools, validate
 from pale_runner.report import render
 from pale_runner.verify import render as verify_render
+from pale_runner.memory import KINDS as MEMORY_KINDS
 from pale_runner.session import MEMORY_FULL, MEMORY_NONE, MEMORY_TRANSCRIPTS, RunOptions, run_task
 from pale_runner.timeline import Scheduler, UserView, load_world, look_problems
 from pale_runner.world import World, WorldError, default_runtime, runtime_revision
@@ -247,9 +248,20 @@ def _forgets(args: argparse.Namespace) -> Optional[dict]:
     return {"clear_days": clear, "faint_days": faint}
 
 
+def _pairs(given: Optional[List[str]], flag: str) -> dict:
+    out = {}
+    for pair in given or ():
+        key, sep, value = pair.partition("=")
+        if not sep or not key.strip():
+            raise SystemExit(f"{flag} takes KEY=VALUE, got {pair!r}")
+        out[key.strip()] = value.strip()
+    return out
+
+
 def _options(args: argparse.Namespace, seed: Optional[int] = None) -> RunOptions:
     return RunOptions(
-        memory=args.memory, write_fields=args.write_fields, max_steps=args.max_steps,
+        memory=args.memory, memory_options=_pairs(args.memory_option, "--memory-option"),
+        memory_model=args.memory_model, embedder=args.embedder, write_fields=args.write_fields, max_steps=args.max_steps,
         seed=args.seed if seed is None else seed, agent_retries=args.retries,
         hidden_result_fields=tuple(args.hide_result_field or ()),
         sessions=[s.strip() for s in args.sessions.split(",")] if args.sessions else None,
@@ -477,9 +489,18 @@ def main(argv: Optional[List[str]] = None) -> int:
                        help="the model that plays the user; without it the user is the rules-only version")
         p.add_argument("--reader", metavar="cues|PROVIDER:MODEL",
                        help="who reads what the agent asks the user; default: the user's model")
-        p.add_argument("--memory", choices=[MEMORY_FULL, MEMORY_TRANSCRIPTS, MEMORY_NONE], default=MEMORY_FULL,
+        p.add_argument("--memory-option", action="append", metavar="KEY=VALUE",
+                       help="a setting of the memory, e.g. k=20 or retriever=bm25; may be repeated")
+        p.add_argument("--memory-model", metavar="PROVIDER:MODEL",
+                       help="the model a memory that writes notes writes them with (a-mem, mem0, lightmem)")
+        p.add_argument("--embedder", metavar="PROVIDER:MODEL",
+                       help="the embedder a memory that retrieves retrieves with: voyage:<model>, openai:<model> or "
+                            "openai-compatible:<model>; keys from the environment")
+        p.add_argument("--memory", choices=list(MEMORY_KINDS), default=MEMORY_FULL,
                        help="the agent's memory between sessions: everything of the earlier sessions as it saw "
-                            "them (full, the default), only what was said (transcripts), or nothing (none)")
+                            "them (full, the default), only what was said (transcripts), nothing (none), the most "
+                            "recent units (fifo), the most similar units (rag), or a memory system that writes "
+                            "notes with a model (a-mem, mem0, lightmem). See docs/memory.md")
         p.add_argument("--write-fields", choices=[WRITE_FIELDS_MODEL, WRITE_FIELDS_HARNESS], default=WRITE_FIELDS_MODEL,
                        help="who supplies request_id and expected_version on a change (default: the model)")
         p.add_argument("--hide-result-field", action="append", metavar="NAME",

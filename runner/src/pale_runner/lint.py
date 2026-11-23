@@ -17,6 +17,10 @@ from typing import Any, Dict, List
 from pale_user.schema import UserTask
 
 from pale_runner.timeline import WorldSpec
+from pale_runner.world import instant
+
+# proposals/templates/task-proposal.md of the public repository, section 6 (2026-11-21).
+EXTERNAL_PLATFORMS_FROM = "2026-01-01T00:00:00+00:00"
 
 PROFILE = "scenario"  # the profile the agent's tools come from
 
@@ -68,4 +72,11 @@ def author_notes(task: UserTask, spec: WorldSpec, tools: List[Dict[str, Any]]) -
             f"{'it' if len(uncovered) == 1 else 'them'}. Asked for permission, the user gives the default "
             f"answer: {task.approval_default.decision} (\"{task.approval_default.say}\")."
         )
+    # 3. The task template's lower bound on simulated time for tasks with external platforms.
+    first = min((info.at for info in task.sessions.values()), key=instant, default=None)
+    if first is not None and instant(first) < instant(EXTERNAL_PLATFORMS_FROM):
+        notes.append(f"the first session is at {first}. The task proposal template asks tasks that involve "
+                     "interaction with external platforms to start their first session on or after 2026-01-01, "
+                     "and to date the user's records of such interactions on or after 2025-01-01 (text-only "
+                     "history has no lower bound). If this task involves such platforms, move it later")
     return notes

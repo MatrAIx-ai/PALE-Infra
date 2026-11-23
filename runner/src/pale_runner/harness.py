@@ -24,11 +24,13 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
 from pale_user.llm import LLMError
 
+from pale_runner import relay
 from pale_runner.agent import _INTRO, USAGE_KEYS, Agent, Call, View, conversation, mechanics, presence
 from pale_runner.relay import SERVER, mcp_name, run_with_tools
 
@@ -83,8 +85,9 @@ def turn_request(view: View, result_chars: int = 6000) -> Dict[str, Any]:
 
 
 def read_result(out: str) -> Dict[str, Any]:
-    """The last line of the output that is a turn result. Raises ValueError when there is none."""
-    for line in reversed(out.splitlines()):
+    """The last line of the output that is a turn result. Raises ValueError when there is none.
+    Lines end at a newline only: JSON may hold other line separators (U+2028) unescaped."""
+    for line in reversed(out.split("\n")):
         try:
             value = json.loads(line)
         except ValueError:
@@ -106,11 +109,12 @@ class CommandAgent(Agent):
         and the turn is stopped as a fault."""
         if not command:
             raise ValueError("exec: needs a command")
-        self.command = list(command)
+        # The program runs in an empty directory: a file named by a relative
+        # path is named from where the runner was started.
+        self.command = [_absolute(part) for part in command]
         self.guard = guard or (lambda value: False)
-        # As the record names it: a path inside this repository is written from
-        # its root, so that a record does not carry the folders of the machine.
-        self.name = EXEC + " ".join(_shown(part) for part in self.command)
+        # As the record names it, without the folders of the machine (_shown).
+        self.name = EXEC + shlex.join(_shown(part) for part in self.command)
         self.timeout = timeout
         self.result_chars = result_chars
 
@@ -131,8 +135,8 @@ class CommandAgent(Agent):
     def _run(self, view: View, call: Call, request: Dict[str, Any]) -> tuple:
         ended = run_with_tools(lambda config: self.command, json.dumps(request, ensure_ascii=False), view.tools,
                                call, self.timeout, guard=lambda arguments: LEAK if self.guard(arguments) else None,
-                               name=f"'{self.command[0]}'")
-        detail = (ended.err or ended.out).strip().replace("\n", " ")[-300:]
+                               name=f"'{_shown(self.command[0])}'")
+        detail = relay.detail(ended, self.guard)
         if ended.timed_out:
             raise LLMError("the harness did not finish the turn in time")
         if ended.returncode:
@@ -143,14 +147,14 @@ class CommandAgent(Agent):
             raise LLMError(f"the harness returned no result ({exc}): {detail}") from None
         self.usage = _reported_usage(result.get("usage"))
         served = result.get("served") if isinstance(result.get("served"), dict) else {}
-        for model in served.get("models") or ():
+        for model in _names(served.get("models")):
             self.served.saw(model=model)
-        self.served.used(served.get("also_used") or ())
+        self.served.used(_names(served.get("also_used")))
         self.served.saw(program=served.get("program"))
         if isinstance(served.get("effort"), str):
             self.served.effort = served["effort"]
         if self.guard(result["text"]):
-            raise LLMError(LEAK)
+            raise relay.Withheld(LEAK)
         messages = result.get("messages") if isinstance(result.get("messages"), list) else []
         return result["text"].strip(), messages
 
@@ -164,29 +168,51 @@ def _reported_usage(value: Any) -> Optional[Dict[str, Any]]:
     return out or None
 
 
+def _names(value: Any) -> List[str]:
+    """Model names a harness reported: a list of them, or one name."""
+    if isinstance(value, str):
+        return [value]
+    return [name for name in value if isinstance(name, str)] if isinstance(value, list) else []
+
+
+def _absolute(part: str) -> str:
+    """A relative path to an existing file, made absolute from the current
+    directory; anything else as it is (a program found on PATH, a flag)."""
+    return os.path.abspath(part) if not os.path.isabs(part) and os.path.isfile(part) else part
+
+
+HOME = Path(os.path.realpath(os.path.expanduser("~")))
+
+
 def _shown(part: str) -> str:
-    """An absolute path inside the repository as written from its root, links
-    not followed (a virtual environment's python is a link to elsewhere)."""
+    """A path as a record shows it: inside the repository, from its root;
+    elsewhere in the home folder, from `~`; so that a record does not carry
+    the folders of the machine or the name of its user. The folder a path is
+    in is resolved, its last part is not (a virtual environment's python is a
+    link to elsewhere). An option's value (`--config=/path`) is shown alike."""
+    if part.startswith("-") and "=" in part:
+        flag, _, value = part.partition("=")
+        return f"{flag}={_shown(value)}"
     if not os.path.isabs(part):
         return part
-    try:
-        return str(Path(os.path.normpath(part)).relative_to(REPOSITORY))
-    except ValueError:
-        return part
+    path = os.path.normpath(part)
+    path = Path(os.path.realpath(os.path.dirname(path))) / os.path.basename(path)
+    for root, prefix in ((REPOSITORY, ""), (HOME, "~/")):
+        try:
+            return prefix + str(path.relative_to(root))
+        except ValueError:
+            continue
+    return part
 
 
 def shown_spec(spec: str) -> str:
     """An agent's spec as records and directory names show it: for `exec:`,
-    with paths inside this repository written from its root."""
+    the command as the agent names it (CommandAgent.name)."""
     if not spec.startswith(EXEC):
         return spec
-    import shlex
-
-    return EXEC + " ".join(_shown(part) for part in shlex.split(spec[len(EXEC):]))
+    return EXEC + shlex.join(_shown(_absolute(part)) for part in parse_exec(spec))
 
 
 def parse_exec(spec: str) -> List[str]:
     """The command of `exec:<command>`, split as a shell would split it."""
-    import shlex
-
     return shlex.split(spec[len(EXEC):])

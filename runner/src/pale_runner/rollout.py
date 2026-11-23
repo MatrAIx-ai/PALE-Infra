@@ -32,7 +32,10 @@ The messages differ from the model's real input in three ways, all of which
 removed from a call, since the model did not write them. A result is given
 whole, where the model was shown a long one cut. And the agent's memory of
 earlier sessions is not repeated in a later session's messages: the sessions
-are given in order and `memory` says what the agent was shown of them.
+are given in order and `memory` says what the agent was shown of them: all
+of them (`full`), what was said (`transcripts`) or nothing (`none`). A memory
+that selects or writes notes (`memory_setup`) shows something different in
+every turn; what it showed is in `requests`, and in the run's `memory.jsonl`.
 """
 
 from __future__ import annotations
@@ -161,7 +164,8 @@ def rollout(run: Any, requests: bool = False) -> Dict[str, Any]:
         "schema": SCHEMA, "run": str(run), "task": Path(str(summary.get("task"))).name,
         "agent": summary.get("agent"), "user": summary.get("user"),
         "runtime": (summary.get("runtime") or {}).get("commit"), "apps": summary.get("apps", []),
-        "memory": (summary.get("options") or {}).get("memory"), "seed": (summary.get("options") or {}).get("seed"),
+        "memory": (summary.get("options") or {}).get("memory"),
+        "memory_setup": (summary.get("options") or {}).get("memory_setup"), "seed": (summary.get("options") or {}).get("seed"),
         "status": summary.get("status"), "clean": row["clean"], "hinted": row["hinted"],
         "replay": (run / REPLAY).exists(), "model_input_recorded": bool(asked),
         "grade": _grade(run), "usage": row["usage"],

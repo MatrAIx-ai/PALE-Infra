@@ -167,3 +167,28 @@ def test_a_file_of_the_record_that_lost_its_end_is_found(run):
     talk = run / "conversation.jsonl"
     talk.write_text("".join(line + "\n" for line in talk.read_text().splitlines()[:-1]))
     assert any("conversation.jsonl has" in p and "run.json says" in p for p in problems(run))
+
+
+def test_a_change_sent_again_with_its_request_id_verifies(tmp_path, task, spec):
+    from pale_runner.agent import ACTION_TOOL, Action
+    from test_reactions import _last, _version
+
+    draft = {"to": ["alex.rivera@example.com"], "subject": "Review", "body": "Would 1 pm work?", "request_id": "d1"}
+
+    def create(view):
+        return Action(ACTION_TOOL, tool="mail.draft.create", arguments={**draft, "expected_version": _version(view, "mail")})
+
+    steps = {"session-1": [tool("mail.search"), create,
+                           # The same request again, with the version it was first sent with.
+                           lambda view: Action(ACTION_TOOL, tool="mail.draft.create", arguments={
+                               **draft, "expected_version": next(
+                                   i["arguments"]["expected_version"] for i in view.items
+                                   if i["role"] == "tool_call" and i["tool"] == "mail.draft.create")}),
+                           say("What other time on Monday would work for you?")]}
+    _run(tmp_path, task, spec, steps, sessions=["session-1"])
+    results = [i["result"] for i in lines(tmp_path / "run" / "conversation.jsonl")
+               if i["role"] == "tool_result" and i["tool"] == "mail.draft.create"]
+    assert [r.get("duplicate") for r in results] == [None, True] and results[0]["id"] == results[1]["id"]
+    assert problems(tmp_path / "run") == []
+    from pale_runner.verify import verify
+    assert "1 sent again" in next(c.detail for c in verify(tmp_path / "run") if c.name.startswith("mail: the agent"))

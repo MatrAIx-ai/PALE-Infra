@@ -33,3 +33,21 @@ def test_the_infrastructure_names_its_commit():
     found = infra_revision()
     assert set(found) == {"commit", "modified"}
     assert found["commit"] is None or len(found["commit"]) == 40
+
+
+def test_check_points_out_a_task_that_starts_before_the_templates_bound_for_external_platforms():
+    import dataclasses
+
+    from pale_user.schema import load_task
+    from pale_runner.lint import author_notes
+    from pale_runner.timeline import load_world
+
+    task = load_task(TASK)
+    spec = load_world(TASK, task)
+
+    def bound(notes):
+        return [note for note in notes if "on or after 2026-01-01" in note]
+
+    assert bound(author_notes(task, spec, [])) == []  # shed starts in 2027
+    early = {name: dataclasses.replace(info, at="2025-06-01T09:00:00-05:00") for name, info in task.sessions.items()}
+    assert bound(author_notes(dataclasses.replace(task, sessions=early), spec, []))

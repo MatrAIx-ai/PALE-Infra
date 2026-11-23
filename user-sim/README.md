@@ -176,11 +176,11 @@ It is not an accepted PALE task. Two longer tasks the simulator was developed ag
 
 See [../STATUS.md](../STATUS.md) for the whole repository. For the simulator:
 
-- **Verified by tests (194 here; 45 more read the two tasks that are not included and stay with them):** the format loader, the rules path, the role-play core with its checks and fallbacks, memory, what the person does when asked again, what they see in their own Apps, conditional openings, simulated and real time in run records, replay, trials with a stand-in assistant, the model reader and its fallback, the review's bookkeeping, the rating sheet, and model access against stand-in servers.
+- **Verified by tests (211 here; 45 more read the two tasks that are not included and stay with them):** the format loader, the rules path, the role-play core with its checks and fallbacks, memory, what the person does when asked again, what they see in their own Apps, conditional openings, simulated and real time in run records, replay, trials with a stand-in assistant, the model reader and its fallback, the review's bookkeeping, the rating sheet, and model access against stand-in servers.
 - **Verified with real models:** Claude playing the user on three tasks (`family-dinner` and the two that are not included) against a fixed script, and against another Claude model playing the assistant in plain and probing mode (three rounds of six conversations), with a third Claude model reviewing. In the final round the reviewer rated 77 of 79 user turns `ok` and 2 `minor`, with none that helped or hindered the agent. This is one model family: a first look, not a measurement.
 - **Not verified:** OpenAI, Gemini and self-hosted servers against the real services (no keys were available; their requests follow the providers' documentation as read on 2026-11-16). Run `pale-user model-check` first with any new key. The model reader's accuracy against labels made by people.
 - **Not measured:** human-likeness. That needs real user messages to compare against and a blind test with people; `pale-user sheet` prepares the sheet.
-- **Not built:** a harness for a model under test with real Apps, rules that depend on the simulated time, reply delays, the user acting in Apps, sessions opened by an alert, other simulated people.
+- **Not built:** rules that depend on the simulated time, the user acting in Apps, sessions opened by an alert, other simulated people.
 
 ## Layout
 

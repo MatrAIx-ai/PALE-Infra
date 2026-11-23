@@ -7,7 +7,7 @@ The work is in three stages: the simulated user first, then the timeline, then t
 | Path | What it is |
 | :--- | :--- |
 | [STATUS.md](STATUS.md) | What exists, how it was checked, and what is waiting for a decision by the project. Start here. |
-| [docs/](docs/) | How a task is written and how it is run. [task-format.md](docs/task-format.md) shows a task's directory and says which document describes each part. |
+| [docs/](docs/) | How a task is written and how it is run; the agent's memory ([memory.md](docs/memory.md)) and how a harness plugs in ([agent-interface.md](docs/agent-interface.md)). [task-format.md](docs/task-format.md) shows a task's directory and says which document describes each part. |
 | [tasks/](tasks/) | Sample tasks. `reschedule` (Mail, Calendar), `dinner` (Messages, Notes, Tasks, Contacts) and `shed` (Messages; a reply that comes while the agent waits, and a conversation from before the task) run end to end, each with a rubric, a hint, a reference solution, one other accepted approach and one control. `family-dinner` has the user's side only. |
 | [user-sim/](user-sim/) | The simulated user: a model plays a person from the task author's scenario, code checks every message, and a second model reviews the run. |
 | [runner/](runner/) | The runner: loads a task into the Apps of the project's public runtime, keeps their clocks on the task's timeline, connects the agent under test with the Apps and the simulated user, and records the run. It also grades a run against the task's rubric, replays reference solutions, keeps a run within a budget, compares batches of runs with the project's thresholds for a task's difficulty, and writes runs out as rollouts. |
@@ -53,6 +53,7 @@ user-sim/pale-user chat tasks/family-dinner -s session-1 --model
 **Personal agent** (what is evaluated: a model and its harness)
 - [x] A reference harness: native tool calling for Claude models, a step-by-step loop for any model
 - [x] Memory between sessions, and a budget for a run
+- [x] Memory baselines: full context, transcripts, none, FIFO, RAG (embeddings or BM25), Mem0, A-Mem, LightMem without its sensory module
 - [x] Any harness plugged in as a program: tools through MCP, one JSON turn in and out (`--agent exec:`)
 - [x] A first harness baseline through that interface: the Claude Agent SDK
 - [ ] Runs with GPT and Gemini models (waits on keys)
