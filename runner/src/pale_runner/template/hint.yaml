@@ -1,0 +1,5 @@
+schema: pale.hint/0.1
+# Shown as the first entry of every session, in a run made with --hint. A hint
+# points to what the agent should look at; it does not say what to do.
+sessions: all
+text: Jordan has not said yet how late they will be.

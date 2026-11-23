@@ -21,6 +21,10 @@ pale-run = "pale_runner.cli:main"
 [tool.setuptools.packages.find]
 where = ["src"]
 
+# The template of `pale-run new`: a task's directory, copied as files.
+[tool.setuptools.package-data]
+pale_runner = ["template/**/*"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src", "../user-sim/src"]

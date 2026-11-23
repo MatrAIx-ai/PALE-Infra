@@ -7,12 +7,13 @@ The work is in three stages: the simulated user first, then the timeline, then t
 | Path | What it is |
 | :--- | :--- |
 | [STATUS.md](STATUS.md) | What exists, how it was checked, and what is waiting for a decision by the project. Start here. |
-| [docs/](docs/) | How a task is written and how it is run; the agent's memory ([memory.md](docs/memory.md)) and how a harness plugs in ([agent-interface.md](docs/agent-interface.md)). [task-format.md](docs/task-format.md) shows a task's directory and says which document describes each part. |
+| [docs/](docs/) | How a task is written and how it is run; the agent's memory ([memory.md](docs/memory.md)) and how a harness plugs in ([agent-interface.md](docs/agent-interface.md)). [first-task.md](docs/first-task.md) walks through writing a task, from `pale-run new` to a run with models; [task-format.md](docs/task-format.md) shows a task's directory and says which document describes each part. |
 | [tasks/](tasks/) | Sample tasks. `reschedule` (Mail, Calendar), `dinner` (Messages, Notes, Tasks, Contacts) and `shed` (Messages; a reply that comes while the agent waits, and a conversation from before the task) run end to end, each with a rubric, a hint, a reference solution, one other accepted approach and one control. `family-dinner` has the user's side only. |
 | [user-sim/](user-sim/) | The simulated user: a model plays a person from the task author's scenario, code checks every message, and a second model reviews the run. |
 | [runner/](runner/) | The runner: loads a task into the Apps of the project's public runtime, keeps their clocks on the task's timeline, connects the agent under test with the Apps and the simulated user, and records the run. It also grades a run against the task's rubric, replays reference solutions, keeps a run within a budget, compares batches of runs with the project's thresholds for a task's difficulty, and writes runs out as rollouts. |
 | [baselines/](baselines/) | Agent harnesses run as the agent under test through `--agent exec:`, each with its own environment. The interface any harness uses is [docs/agent-interface.md](docs/agent-interface.md). |
 | [runner/examples/runs/reschedule/](runner/examples/runs/reschedule/) | The record of one run with models in every role. |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | How to contribute a task, a harness or a change to the infrastructure. |
 | [setup.sh](setup.sh) | Prepares a checkout: the Python environment, the public runtime at the pinned commit, a check of the sample tasks. |
 | [tools/check_refs.py](tools/check_refs.py) | Checks that every link, path and section the documents point to is there. Run on every push. |
 
@@ -29,6 +30,8 @@ user-sim/pale-user check tasks/family-dinner       # a task's user files are val
 user-sim/pale-user selftest tasks/family-dinner -v # and pass the author's own cases
 runner/pale-run check tasks/dinner                 # a task loads into the real Apps
 runner/pale-run validate tasks/dinner              # its rubric and its solutions agree
+
+runner/pale-run new tasks/<name>                   # a new task from the template (docs/first-task.md)
 ```
 
 To have a model play the user, choose one and give its key in the environment (see [user-sim/README.md](user-sim/README.md)):

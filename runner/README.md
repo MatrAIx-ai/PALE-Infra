@@ -6,7 +6,7 @@ It also holds what the task proposal template leaves to the infrastructure: the 
 
 It is built on two things that already exist: the project's public runtime (Core, which runs the Apps) and the user simulator in `../user-sim`.
 
-Status: a first version. It runs the sample tasks `reschedule` and `dinner` in `../tasks/` end to end. How a task is written and how a run goes are in `../docs/` (see "Documents" below); what it does not do yet is listed at the end.
+Status: a first version. It runs the sample tasks `reschedule`, `dinner` and `shed` in `../tasks/` end to end. How a task is written and how a run goes are in `../docs/` (see "Documents" below); what it does not do yet is listed at the end.
 
 ## What it needs
 
@@ -27,6 +27,10 @@ Tasks with more than one session need public runtime 1.6.0 or later, because tha
 ## Commands
 
 ```sh
+# Make a new task from the template: a whole task that runs as it stands, to
+# be rewritten one part at a time (../docs/first-task.md).
+./pale-run new ../tasks/<name>
+
 # Check a task without any model: load its data into the Apps and walk its
 # timeline. Shows the events each session would find and the Apps' clocks.
 ./pale-run check ../tasks/reschedule
@@ -82,12 +86,13 @@ Models are named as in `../user-sim/README.md`, and keys come from the environme
 
 Tests: `../.venv/bin/python -m pytest -q`. They run against the real runtime with a scripted agent and the rules-only user. They are skipped, not passed, when Node or the runtime is missing; with `PALE_REQUIRE_RUNTIME=1`, as in CI, that is an error instead.
 
-Sample tasks: `../tasks/reschedule` (Mail, Calendar) and `../tasks/dinner` (Messages, Notes, Tasks, Contacts). Each has a rubric, a hint, a reference solution, one other accepted approach and one control. Neither is an accepted PALE task: their rubrics are there to exercise the grading, not to be hard.
+Sample tasks: `../tasks/reschedule` (Mail, Calendar), `../tasks/dinner` (Messages, Notes, Tasks, Contacts) and `../tasks/shed` (Messages; another person's answer, `wait`, and a conversation from before the task). Each has a rubric, a hint, a reference solution, one other accepted approach and one control. None is an accepted PALE task: their rubrics are there to exercise the grading, not to be hard.
 
 ## Documents
 
 | Document | What it covers |
 | :--- | :--- |
+| [../docs/first-task.md](../docs/first-task.md) | Writing a task step by step, from `pale-run new` to a run with models, and what a task can and cannot have today |
 | [../docs/task-format.md](../docs/task-format.md) | What is in a task's directory, and which document describes each part |
 | [../docs/task-world.md](../docs/task-world.md) | App data, the timeline, events that depend on what the agent did, reactions |
 | [../docs/task-user.md](../docs/task-user.md) | The user's side: persona, goals, what the user knows, allows and sees |
@@ -97,7 +102,7 @@ Sample tasks: `../tasks/reschedule` (Mail, Calendar) and `../tasks/dinner` (Mess
 
 ## Not done in this version
 
-- **Time inside a session.** Time moves inside a session only when the agent calls `wait`, which a task has when its timeline has reactions. Otherwise a session takes place at one instant. Reply delays of the user, and events that arrive while the agent is in the middle of a turn without waiting, are not modelled.
+- **Time inside a session.** Time moves inside a session only when the agent calls `wait`, which a task has when its timeline has reactions, and when the user takes time to answer (`reply_after_minutes`). Otherwise a session takes place at one instant. Events that arrive while the agent is in the middle of a turn, without waiting, are not modelled.
 - **Reminders and alerts.** The Apps have none; the public repository leaves them to the host. A session opened by an event or a schedule is written in the timeline by the task's author. Nothing here looks into App data for something that is due.
 - **Delivery of what the agent sends.** A mail or chat message the agent sends is recorded in the sending App and goes no further. Messaging can carry it to another account, but two things are missing. The run has one instance of each App, the user's, so there is no second mailbox to deliver into. And the Apps give the host no common way to get the outgoing message: Messages has a tool for it (`messages.outbound`), Mail has only a module of its own (`src/publisher.cjs`).
 - **Other people.** Others act through scripted events, scripted messages through Messaging, and reactions to the agent's calls (one answer to one call, written by the author). Nobody plays them: there is no conversation of several turns with another person and no person played by a model.
