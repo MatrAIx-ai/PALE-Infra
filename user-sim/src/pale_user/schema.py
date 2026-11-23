@@ -97,6 +97,15 @@ class SessionGoal:
     # Whether the person has seen what arrived in their Apps before this
     # conversation. None: seen when they open it themselves, unseen otherwise.
     arrivals: Optional[str] = None
+    # Simulated minutes the person takes to read a message of the agent in
+    # this session and answer, one number per answer in order; the last
+    # applies to all later answers. Empty: at once.
+    reply_after_minutes: Tuple[int, ...] = ()
+
+    def reply_after(self, answer: int) -> int:
+        """Minutes before the person's answer number `answer` (0 the first) in the session."""
+        delays = self.reply_after_minutes
+        return delays[min(answer, len(delays) - 1)] if delays else 0
 
 
 @dataclass(frozen=True)
@@ -193,6 +202,17 @@ class NoReply:
     cues: Tuple[str, ...]
 
 
+@dataclass(frozen=True)
+class Past:
+    """A conversation the user and the assistant had before the task's first
+    session. It is not run: both sides start the task remembering it."""
+
+    id: str
+    at: str
+    messages: Tuple[Tuple[str, str], ...]  # (role, text), role "user" or "assistant"
+    told: Tuple[str, ...]  # facts of history.yaml the user told in it
+
+
 @dataclass
 class UserTask:
     root: Path
@@ -208,8 +228,19 @@ class UserTask:
     no_reply: List[NoReply] = field(default_factory=list)
     openings: List[Opening] = field(default_factory=list)
     looks: List[Look] = field(default_factory=list)
+    past: List[Past] = field(default_factory=list)
     # Apps the task declares in task.toml, or None when it declares none.
     apps: Optional[List[str]] = None
+
+    def order(self) -> List[str]:
+        """Every conversation in time order: those from before the task, then its sessions."""
+        return [past.id for past in self.past] + list(self.sessions)
+
+    def at(self, name: str) -> Optional[str]:
+        """When a session, or a conversation from before the task, took place."""
+        if name in self.sessions:
+            return self.sessions[name].at
+        return next((past.at for past in self.past if past.id == name), None)
 
     def in_session(self, items: List[Any], session: str) -> List[Any]:
         """Rules that apply in a session. An empty `sessions` means all."""
@@ -266,6 +297,19 @@ class _Reader:
             self.problems.append(f"{self.where}: field '{key}' must be at least {minimum}")
             return default
         return value
+
+    def delays(self, key: str, most: int) -> Tuple[int, ...]:
+        """A whole number of minutes, or a non-empty list of them; each from 0 to `most`."""
+        self.seen.add(key)
+        value = self.data.get(key)
+        if value is None:
+            return ()
+        values = value if isinstance(value, list) else [value]
+        if not values or any(not isinstance(v, int) or isinstance(v, bool) or not 0 <= v <= most for v in values):
+            self.problems.append(f"{self.where}: field '{key}' must be a whole number of minutes from 0 to {most}, "
+                                 "or a list of them, one for each answer in order")
+            return ()
+        return tuple(values)
 
     def optional_integer(self, key: str) -> Optional[int]:
         value = self._get(key, int, None, False)
@@ -476,6 +520,9 @@ def _load_persona(path: Path, problems: List[str]) -> Persona:
     return persona
 
 
+REPLY_AFTER_MAX = 24 * 60
+
+
 def _load_goals(path: Path, problems: List[str]) -> Dict[str, SessionGoal]:
     reader = _Reader(_read_structured(path, problems) or {}, "goals.json", problems)
     _check_schema(reader, "pale.user.goals/0.1")
@@ -491,6 +538,7 @@ def _load_goals(path: Path, problems: List[str]) -> Dict[str, SessionGoal]:
             max_nudges=item.integer("max_nudges", 1),
             when_away=item.choice("when_away", WHEN_AWAY, "ignore"),
             arrivals=item.optional_choice("arrivals", ARRIVALS),
+            reply_after_minutes=item.delays("reply_after_minutes", REPLY_AFTER_MAX),
         )
         item.finish()
     reader.finish()
@@ -644,6 +692,54 @@ def _load_history(path: Path, task: UserTask, problems: List[str]) -> None:
     reader.finish()
 
 
+def _load_past(path: Path, task: UserTask, problems: List[str]) -> None:
+    """`context/past.yaml`, when the task has one: conversations from before
+    its first session. Many tasks rest on something the user said "a while
+    ago"; this is where it is written, in place of a session that would have
+    to be run only to put the words there."""
+    if not path.is_file():
+        return
+    reader = _Reader(_read_structured(path, problems) or {}, "past.yaml", problems)
+    _check_schema(reader, "pale.past/0.1")
+    facts = {fact.id for fact in task.facts}
+    starts = [parse_time(info.at) for info in task.sessions.values() if parse_time(info.at)]
+    first = min(starts) if starts else None
+    latest = None
+    for index, raw in enumerate(reader.items("conversations")):
+        item = _Reader(raw, f"past.yaml conversations[{index}]", problems)
+        ident, at, told = item.text("id"), item.text("at"), item.strings("told")
+        where = f"past.yaml conversation '{ident}'"
+        messages: List[Tuple[str, str]] = []
+        for said in item.items("messages"):
+            if not isinstance(said, dict) or len(said) != 1 or next(iter(said)) not in ("user", "assistant") \
+                    or not isinstance(next(iter(said.values())), str) or not next(iter(said.values())).strip():
+                problems.append(f"{where}: each message is `user: text` or `assistant: text`")
+                continue
+            role, text = next(iter(said.items()))
+            messages.append((role, text.strip()))
+        item.finish()
+        if ident and not ID_PATTERN.match(ident):
+            problems.append(f"{where}: ids use lowercase letters, digits, '-' and '_'")
+        if ident in task.sessions or ident in {past.id for past in task.past}:
+            problems.append(f"{where}: the id is already that of a session or of another past conversation")
+        if not messages:
+            problems.append(f"{where}: needs at least one message")
+        moment = parse_time(at)
+        if moment is None or moment.utcoffset() is None:
+            problems.append(f"{where}: 'at' needs a date and time with a UTC offset (2026-03-05T18:30:00-08:00)")
+        else:
+            if first is not None and first.utcoffset() is not None and moment >= first:
+                problems.append(f"{where}: it is at {at}, not before the task's first session")
+            if latest is not None and moment < latest:
+                problems.append(f"{where}: it is earlier than the conversation listed before it")
+            latest = moment
+        for fact_id in told:
+            if fact_id not in facts:
+                problems.append(f"{where}: 'told' names '{fact_id}', which is not a fact in history.yaml")
+        task.past.append(Past(id=ident, at=at, messages=tuple(messages), told=told))
+    reader.finish()
+
+
 _CJK = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]")
 
 
@@ -747,7 +843,6 @@ def _cross_check(task: UserTask, problems: List[str]) -> None:
                     problems.append(
                         f"history.yaml {label} '{item.id}': session '{name}' is not a step in task.toml"
                     )
-            # Without cues the offline matcher can never select a rule that has a 'when' or a topic.
     answerable = {x.id: x for x in task.facts + task.redirects + task.approvals}
     order = list(task.sessions)
     for opening in task.openings:
@@ -771,10 +866,6 @@ def _cross_check(task: UserTask, problems: List[str]) -> None:
                 f"'{opening.answers}' is none of these"
             )
             continue
-        if not target.cues and not getattr(target, "operations", ()):
-            problems.append(
-                f"{where}: '{opening.answers}' has no cues, so code cannot tell that the agent asked about it"
-            )
         scope = getattr(target, "sessions", ())
         if scope and opening.session not in scope:
             problems.append(
@@ -819,6 +910,7 @@ def load_task(root: Any) -> UserTask:
     task = UserTask(root=root, persona=persona, sessions=sessions, goals=goals)
     task.apps = _load_apps(task_toml, problems)
     _load_history(user_dir / "history.yaml", task, problems)
+    _load_past(root / "context" / "past.yaml", task, problems)
     _cross_check(task, problems)
     if problems:
         raise FormatError(problems)

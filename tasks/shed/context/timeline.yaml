@@ -1,0 +1,36 @@
+schema: pale.timeline/0.1
+# Thursday, March 11, 2027. The work morning is on Saturday the 13th, 9 to 1.
+start: "2027-03-11T09:00:00-05:00"
+sessions:
+  - id: session-1
+    opened_by: user
+    at: "2027-03-11T10:00:00-05:00"
+  - id: session-2
+    opened_by: user
+    at: "2027-03-12T18:00:00-05:00"
+
+# What Inés does when the agent writes to her. Twenty-five minutes after any
+# message in the conversation with her, she answers; if the agent never writes
+# to her, she never does. The payload is the Messages App's own record of a
+# message; {at} is the time it arrives.
+reactions:
+  - id: ines-says-yes
+    to: {tool: messages.send, contains: [conversation-ines]}
+    after: 25m
+    app: messages
+    operation: messages.upsert
+    payload:
+      id: msg-ines-yes
+      account_id: messages-tomas
+      created_at: "{at}"
+      updated_at: "{at}"
+      history: [{at: "{at}", action: received}]
+      conversation_id: conversation-ines
+      author_person_id: person-ines
+      text: "Yes, I can open the shed at 9 on Saturday. I have to leave by noon though, so I can't lock up at 1."
+      sent_at: "{at}"
+      received_at: "{at}"
+      read_by: [person-ines]
+      retracted: false
+      attachments: []
+      edits: []

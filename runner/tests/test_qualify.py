@@ -237,6 +237,11 @@ def test_the_counted_runs_must_agree_in_rubric_judge_and_settings():
     other = _model("t", "m", [row(10.0), row(100.0, True, hinted=True, **{"options.max_steps": 60, "user": "x"})])
     assert other["criteria"][4]["found"] == "the runs differ in: options.max_steps, user"
     assert states(_model("t", "m", [row(10.0, judge="a"), row(100.0, True, hinted=True, judge="b")]))[4] == NOT_MET
+    # A task changed between runs, or another model answered, is seen as well.
+    edited = _model("t", "m", [row(10.0, task="one"), row(100.0, True, hinted=True, task="two")])
+    assert edited["criteria"][4]["found"] == "the runs differ in: task"
+    moved = _model("t", "m", [row(10.0, **{"agent.models": ["a-1"]}), row(100.0, True, hinted=True, **{"agent.models": ["a-2"]})])
+    assert moved["criteria"][4]["found"] == "the runs differ in: agent.models"
     # A run that is not counted does not have to agree.
     assert states(_model("t", "m", [row(10.0), row(10.0, clean=False, rubric="two"), FULL]))[4] == MET
 

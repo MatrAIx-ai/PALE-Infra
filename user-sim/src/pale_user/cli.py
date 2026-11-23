@@ -32,31 +32,10 @@ from pale_user.review import read_run, record_opening, record_turn, render, revi
 from pale_user.roleplay import GUIDELINES, RolePlayer, scenario
 from pale_user.schema import PHRASE_DEFAULTS, FormatError, UserTask, _contains_word, load_task, parse_time
 from pale_user.selftest import run_cases
-from pale_user.simulator import SimState, Simulator
+from pale_user.simulator import SimState, Simulator, make_simulator
 from pale_user.sheet import HOW_MODEL, real_messages, simulated_messages, surface, write_sheet
 from pale_user.standin import MODES, StandInAgent, load_brief, run_trial
 from pale_user.understand import Asker, KeywordUnderstander, asked_by_model, asked_of_user
-
-
-READ_BY_CUES = "cues"
-
-
-def _simulator(task: UserTask, model: Optional[str], reader: Optional[str] = None) -> Simulator:
-    """`model` is None for no model, "" for the one named in PALE_USER_MODEL.
-
-    `reader` says who decides what an agent message asks the user about:
-    "cues" for the author's cues, a provider:model for that model. Left out,
-    it follows the user: a model-played user is read for by the same model,
-    and the rules-only user by the cues. The cues miss most of what a
-    model-played agent asks, so they are not the default next to a model.
-    """
-    if model is None:
-        named = reader not in (None, "", READ_BY_CUES)
-        return Simulator(task, asker=Asker(make_llm(reader)) if named else None)
-    llm = make_llm(model)
-    if reader == READ_BY_CUES:
-        return Simulator(task, player=RolePlayer(llm))
-    return Simulator(task, player=RolePlayer(llm), asker=Asker(make_llm(reader) if reader else llm))
 
 
 class TimeError(ValueError):
@@ -153,6 +132,12 @@ def _lint(task: UserTask) -> List[str]:
     for label, item in matchable:
         if not item.cues:
             notes.append(f"{label} {item.id}: no cues, so it only works with a model")
+    answerable = {x.id: x for x in task.facts + task.redirects + task.approvals}
+    for opening in task.openings:
+        target = answerable.get(opening.answers)
+        if target is not None and not target.cues and not getattr(target, "operations", ()):
+            notes.append(f"opening {opening.id}: '{opening.answers}' has no cues, so only a model can tell that "
+                         "the agent asked about it; the rules-only user never uses this opening")
     return notes
 
 
@@ -170,6 +155,9 @@ def cmd_check(args: argparse.Namespace) -> int:
         f"{len(task.followups)} followups, {len(task.no_reply)} no_reply"
         + (f", {len(task.looks)} looks" if task.looks else "")
     )
+    for past in task.past:
+        print(f"  before the task: {past.id}, at {past.at}, {len(past.messages)} messages"
+              + (f", told {', '.join(past.told)}" if past.told else ""))
     notes = _lint(task)
     if notes:
         print(f"  {len(notes)} note(s):")
@@ -183,7 +171,7 @@ def cmd_selftest(args: argparse.Namespace) -> int:
     if task is None:
         return 1
     try:
-        reports = run_cases(task, _simulator(task, args.model, args.reader), args.seed, args.case)
+        reports = run_cases(task, make_simulator(task, args.model, args.reader), args.seed, args.case)
     except FormatError as exc:
         for problem in exc.problems:
             print(f"  - {problem}", file=sys.stderr)
@@ -220,7 +208,7 @@ def cmd_chat(args: argparse.Namespace) -> int:
     if args.session not in task.sessions:
         print(f"unknown session. Choose one of: {', '.join(task.sessions)}", file=sys.stderr)
         return 1
-    simulator = _simulator(task, args.model, args.reader)
+    simulator = make_simulator(task, args.model, args.reader)
     state = SimState(seed=args.seed)
     opening = simulator.start_session(state, args.session)
     print("You are playing the agent. Empty line or Ctrl-D to quit.")
@@ -267,7 +255,7 @@ def cmd_turn(args: argparse.Namespace) -> int:
         return 1
     state_path = Path(args.state)
     state = SimState.load(state_path) if state_path.is_file() else SimState(seed=args.seed)
-    simulator = _simulator(task, args.model, args.reader)
+    simulator = make_simulator(task, args.model, args.reader)
     try:
         virtual, moment = _virtual_time(task, args.session, args.now, state.last_time)
     except TimeError as exc:
@@ -353,7 +341,7 @@ def cmd_replay(args: argparse.Namespace) -> int:
     if script.get("schema") != "pale.user.replay/0.1" or not isinstance(script.get("sessions"), list):
         print(f"{args.script}: expected schema pale.user.replay/0.1 with a 'sessions' list", file=sys.stderr)
         return 1
-    simulator = _simulator(task, args.model, args.reader)
+    simulator = make_simulator(task, args.model, args.reader)
     state = SimState(seed=args.seed)
     log = Path(args.log)
     if log.exists():
@@ -425,7 +413,7 @@ def cmd_trial(args: argparse.Namespace) -> int:
             print(f"unknown session '{name}'. Sessions: {', '.join(task.sessions)}", file=sys.stderr)
             return 1
     agent = StandInAgent(make_llm(args.agent), brief, args.mode)
-    simulator = _simulator(task, args.model, args.reader)
+    simulator = make_simulator(task, args.model, args.reader)
     # Flushed line by line, so a trial sent to a file can be followed while it runs.
     state = run_trial(
         task, simulator, agent, args.log, sessions, args.seed,

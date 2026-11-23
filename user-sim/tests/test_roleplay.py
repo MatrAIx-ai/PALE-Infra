@@ -276,7 +276,7 @@ def test_away_user_ignores_or_replies_as_the_task_says(task, editable):
 
 def test_command_line_uses_the_role_play_core(task, tmp_path, monkeypatch, capsys):
     llm = ScriptedLLM([draft("6 of us", used=["party-size"])])
-    monkeypatch.setattr(cli, "make_llm", lambda spec: llm)
+    monkeypatch.setattr("pale_user.simulator.make_llm", lambda spec: llm)
     state = tmp_path / "run.json"
     assert cli.main(["turn", str(SAMPLE), "-s", "session-1", "--state", str(state), "--start", "--model", "x:y"]) == 0
     capsys.readouterr()

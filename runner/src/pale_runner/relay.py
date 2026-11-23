@@ -1,0 +1,167 @@
+"""The task's tools, served to a program in another process for one turn.
+
+An agent that runs as its own program (the Claude Code program, or any
+harness named with `--agent exec:...`) reaches the task's tools through an
+MCP server it starts itself: `bridge.py`, named in an MCP configuration file
+written for the turn. The bridge holds no tools. It asks the runner over a
+local socket, so every call still goes through the runner's call function,
+which records it and passes it to the App.
+
+For the length of one turn `run_with_tools` writes that configuration,
+answers the bridge, runs the program, and closes:
+
+- one call is served at a time, and none is served, or still running, once
+  the turn is over;
+- when the runner ends the turn or fails while serving a call, the program is
+  stopped at once and what was raised is raised again here;
+- the program runs in an empty directory of its own, and finds the
+  configuration's path in the environment variable PALE_MCP_CONFIG.
+
+Tool names. MCP clients commonly allow only letters, digits, `_` and `-`, and
+the Apps' tools have dots (`mail.draft.create`). Each tool is served under a
+name without dots and mapped back.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import socketserver
+import subprocess
+import sys
+import tempfile
+import threading
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence
+
+from pale_user.llm import LLMError
+
+SERVER = "pale"  # the MCP server's name in the configuration; a client names the tools mcp__pale__<tool>
+CONFIG_ENV = "PALE_MCP_CONFIG"  # the program finds the configuration's path here
+TURN_OVER = {"status": "turn_over", "message": "This turn has ended."}
+
+
+def mcp_name(tool: str) -> str:
+    """A tool's name in a form MCP clients accept (no dots)."""
+    return tool.replace(".", "__")
+
+
+def served_tools(tools: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """The tools as the bridge lists them: name without dots, description, input schema."""
+    return [{"name": mcp_name(tool["name"]), "description": tool.get("description", ""),
+             "inputSchema": tool.get("inputSchema") or {"type": "object", "properties": {}}} for tool in tools]
+
+
+@dataclass
+class Outcome:
+    """How the program ended."""
+
+    out: str
+    err: str
+    returncode: Optional[int]
+    timed_out: bool
+    asked_for_tools: bool  # the program's MCP client listed the tools
+
+
+class _Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
+    daemon_threads = True
+
+
+def run_with_tools(
+    build: Callable[[Path], List[str]],
+    stdin: str,
+    tools: Sequence[Dict[str, Any]],
+    call: Callable[[str, Dict[str, Any]], Dict[str, Any]],
+    timeout: float,
+    guard: Optional[Callable[[Any], Optional[str]]] = None,
+    env: Optional[Mapping[str, str]] = None,
+    name: str = "the agent's program",
+) -> Outcome:
+    """Run the program `build(config)` returns, with the tools served through
+    the MCP configuration file `config`, and `stdin` as its input.
+
+    `guard` looks at a call's arguments before the call reaches an App; text
+    it returns stops the turn as a fault (an LLMError). `env` is added to the
+    program's environment. Raises LLMError when the program cannot be started
+    or two tools would share a name; raises again whatever the runner raised
+    while serving a call."""
+    names: Dict[str, str] = {}
+    for tool in tools:
+        if names.setdefault(mcp_name(tool["name"]), tool["name"]) != tool["name"]:
+            raise LLMError(f"two tools have the name '{mcp_name(tool['name'])}' once their dots are replaced")
+    listed = served_tools(tools)
+    # Calls arrive on the server's threads while this thread waits for the
+    # program. `gate` lets one call run at a time and is taken to close the
+    # turn, so that no call is still running, or can start, once this returns.
+    gate = threading.Lock()
+    state: Dict[str, Any] = {"closed": False, "failure": None, "asked_for_tools": False, "process": None}
+
+    class Handler(socketserver.StreamRequestHandler):
+        def handle(self) -> None:
+            try:
+                request = json.loads(self.rfile.readline().decode("utf-8"))
+            except ValueError:
+                return
+            if request.get("op") == "list":
+                state["asked_for_tools"] = True
+                reply: Dict[str, Any] = {"tools": listed}
+            else:
+                with gate:
+                    if state["closed"] or state["failure"] is not None:
+                        reply = {"result": TURN_OVER}
+                    else:
+                        try:
+                            refused = guard(request.get("arguments")) if guard else None
+                            if refused:
+                                raise LLMError(refused)  # before the call reaches an App
+                            # A name that is not one of the tools is passed on as the program gave it.
+                            tool = names.get(request.get("name"), str(request.get("name")))
+                            reply = {"result": call(tool, request.get("arguments"))}
+                        except BaseException as exc:  # noqa: BLE001
+                            # The runner ended the turn or failed: the program is stopped at once.
+                            state["failure"] = exc
+                            reply = {"result": TURN_OVER}
+                            if state["process"] is not None:
+                                state["process"].kill()
+            self.wfile.write((json.dumps(reply, ensure_ascii=False) + "\n").encode("utf-8"))
+
+    # A Unix socket's path is limited to about a hundred characters, so the
+    # folder is made where paths are short.
+    short = "/tmp" if os.path.isdir("/tmp") else None
+    timed_out = False
+    with tempfile.TemporaryDirectory(prefix="pale-agent-", dir=short) as folder:
+        socket_path = str(Path(folder) / "s")
+        config = Path(folder) / "mcp.json"
+        source = str(Path(__file__).resolve().parent.parent)
+        config.write_text(json.dumps({"mcpServers": {SERVER: {
+            "command": sys.executable, "args": ["-m", "pale_runner.bridge", socket_path],
+            "env": {"PYTHONPATH": source},
+        }}}), encoding="utf-8")
+        empty = Path(folder) / "cwd"
+        empty.mkdir()
+        command = build(config)
+        with _Server(socket_path, Handler) as server:
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            try:
+                process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                           stderr=subprocess.PIPE, text=True, cwd=str(empty),
+                                           env={**os.environ, **(env or {}), CONFIG_ENV: str(config)})
+            except OSError as exc:
+                server.shutdown()
+                raise LLMError(f"cannot run {name}: {exc.__class__.__name__}") from exc
+            state["process"] = process
+            try:
+                out, err = process.communicate(stdin, timeout=timeout)
+            except subprocess.TimeoutExpired:
+                timed_out = True
+                process.kill()
+                out, err = process.communicate()
+            finally:
+                server.shutdown()
+                with gate:  # waits for a call that is still running
+                    state["closed"] = True
+    if state["failure"] is not None:
+        raise state["failure"]
+    return Outcome(out=out, err=err, returncode=process.returncode, timed_out=timed_out,
+                   asked_for_tools=state["asked_for_tools"])

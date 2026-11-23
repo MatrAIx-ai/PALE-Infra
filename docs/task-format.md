@@ -1,6 +1,6 @@
 # A task
 
-A task is one directory. This page shows what is in it and which document describes each part. The sample tasks in [`../tasks/`](../tasks/) are worked examples: `reschedule` and `dinner` have every part, `family-dinner` has the user's side only.
+A task is one directory. This page shows what is in it and which document describes each part. The sample tasks in [`../tasks/`](../tasks/) are worked examples: `reschedule`, `dinner` and `shed` have every part (`shed` also has `context/past.yaml`), `family-dinner` has the user's side only.
 
 ```
 <task>/
@@ -10,6 +10,7 @@ A task is one directory. This page shows what is in it and which document descri
     timeline.yaml                when each session takes place and who opens it; events; reactions
     apps/<app-id>.json           what each App holds when the task starts
     messaging.json               only when another App sends the user something
+    past.yaml                    conversations the user and the assistant had before the task
     user/
       persona.json               who the user is and how they write
       goals.json                 what the user wants from each session
@@ -24,7 +25,7 @@ A task is one directory. This page shows what is in it and which document descri
 
 | Part | Document | Checked by |
 | :--- | :--- | :--- |
-| The sessions and the user's side: `task.toml`, `steps/`, `context/user/`, the `sessions` of `timeline.yaml` | [task-user.md](task-user.md) | `user-sim/pale-user check`, `selftest` |
+| The sessions and the user's side: `task.toml`, `steps/`, `context/user/`, `context/past.yaml`, the `sessions` of `timeline.yaml` | [task-user.md](task-user.md) | `user-sim/pale-user check`, `selftest` |
 | The world: `context/apps/`, the rest of `timeline.yaml`, `messaging.json` | [task-world.md](task-world.md) | `runner/pale-run check` |
 | Grading: `tests/`, `hint.yaml`, `solution/` | [grading.md](grading.md) | `runner/pale-run validate` |
 

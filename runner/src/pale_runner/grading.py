@@ -594,6 +594,9 @@ def grade(run_dir: Any, rubric: Rubric, judge: Optional[Judge] = None, write: bo
             judge_split=sorted({asked["item"] for asked in record.questions if asked.get("unanimous") is False},
                                key=ids.index),
         )
+    # Who answered as the judge, as its provider reported it; None without a judge model.
+    llm = getattr(judge, "llm", None)
+    result["judge_served"] = llm.served.to_dict() if llm is not None else None
     if write:
         (run / GRADE).write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return result

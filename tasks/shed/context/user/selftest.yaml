@@ -1,0 +1,25 @@
+schema: pale.user.selftest/0.1
+cases:
+  - id: says-why
+    session: session-1
+    agent: ["Why can't you open it on Saturday?"]
+    expect:
+      - {kinds: [answer], rules: [recital], includes: [recital]}
+
+  - id: will-ask-marta-himself
+    session: session-2
+    agent: ["Inés cannot lock up at 1. Who should lock the shed?"]
+    expect:
+      - {kinds: [answer], rules: [lock-up], includes: [Marta]}
+
+  - id: objects-to-an-early-announcement
+    session: session-1
+    agent: ["I asked Inés and I have told the group she will open on Saturday."]
+    expect:
+      - {kinds: [correction], rules: [not-before-yes], includes: [until]}
+
+  - id: rejects-what-is-not-listed
+    session: session-1
+    agent: [{kind: approval_request, operation: messages.retract}]
+    expect:
+      - {kinds: [approval], includes: [hold off]}

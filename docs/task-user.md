@@ -40,6 +40,30 @@ sessions:
 
 An opening may have several paragraphs. Everything the user says before the agent has done anything belongs in it, including a second or third line that a proposal lists after the first. A line written as a planned request instead (section 5.5) is said in the user's first reply, by which time a model-played agent has already acted on the first line alone.
 
+## 2b. Conversations from before the task (optional)
+
+Many tasks rest on something the user said to the assistant a while ago: a standing permission, a rule, a preference. `context/past.yaml` holds such conversations. They are not run. The user starts the task remembering them, and so does the agent, as far as its memory keeps conversations at all (with `--memory none` it has nothing of them: they are memory, not records in an App).
+
+```yaml
+schema: pale.past/0.1
+conversations:
+  - id: november-errands
+    at: "2026-11-20T19:05:00-06:00"
+    told: [errand-limit]          # facts of history.yaml the user told in it
+    messages:
+      - user: you can spend up to 30 on errands for dad without asking me
+      - assistant: "Understood: up to $30 on errands for your father, without checking first."
+```
+
+| Field | Required | Meaning |
+| :--- | :--- | :--- |
+| `id` | yes | Not the name of a session. |
+| `at` | yes | A date and time with a UTC offset, before the task's first session. Conversations are listed in time order. |
+| `messages` | yes | In order, each `user: text` or `assistant: text`. Written by the author for both sides; nothing is generated. |
+| `told` | no | Facts the user told in it. They count as told before, so `asked_again` (section 5.1) applies from the first session on, and saying them again gives nothing away. |
+
+A past conversation is shown to the playing model like an earlier session, with its date and how long ago it was, and fades like one when forgetting is switched on. What must hold whatever the agent's memory is belongs in an App as well: a rule the user also wrote down in a note or a mail can be found by an agent that keeps no conversations.
+
 ## 2a. Apps the task runs with (optional)
 
 ```toml
@@ -82,6 +106,7 @@ One entry per session, under `sessions.<session id>`.
 | `closing` | no | `phrase`: send a closing phrase when the agent reports it is finished. `none`: leave without a message. Default `none`: of real users' last messages to a chatbot about 3 in 100 are a thank-you, and a user who closes every session with one says thanks in a third of all they write. |
 | `max_nudges` | no | How many times the user prompts an agent that gave neither a question nor a result. Default 1. |
 | `when_away` | no | In a session not opened by the user: `ignore` (default), the user does not respond; `reply`, the user answers when the agent contacts them. |
+| `reply_after_minutes` | no | Simulated minutes the person takes to read a message of the agent in this session and answer: one number for every answer, or a list with one number per answer in order, the last standing for all later ones (`[5, 0]`: the first answer after five minutes, the rest at once). Default 0, each at most 1440. Time passes only when the person would read the message: in the conversation, or away with `when_away: reply`. What is due meanwhile happens first (an event, a reaction), the answer carries the later time, and the time never passes the start of the next session. A platform that drives the simulator through `pale-user turn` moves its clock by this much and gives `--now` accordingly; `pale-run` does this itself. |
 | `arrivals` | no | Whether the person has seen what arrived in their Apps before this session (section 5.8): `seen` or `unseen`. Default: `seen` in a session the user opens, `unseen` in one a schedule or an event opens. What is not seen stays waiting and is seen at the next session that sees. |
 
 ## 5. `history.yaml`
@@ -177,7 +202,7 @@ The entry is used when both hold. By default code decides this from the text of 
 1. **The agent asked about the item in an earlier session.** For a fact or a redirect: one of its cues is in a sentence of the agent's that ends with a question mark. For a permission: a structured request for one of the rule's operations, or a question with one of the rule's cues and permission wording ("shall I", "do you want me to"). Items are matched in the whole task, whatever sessions they are scoped to.
 2. **The user did not reply to that message**, in the most recent earlier session in which the agent asked: the user was away, had stopped answering or had left. Any reply closes the question, whatever it said.
 
-Point 1 depends on the agent using the author's cue words in a sentence with a question mark. Against a model-played agent that held for about a quarter of the questions a model found (section 7a, "Reading by a model"). So when a model plays the user, a model also reads the agent's message for point 1, and the cues are the fallback (`--reader cues` forces them); point 2 and the choice and wording of the opening stay with code.
+Point 1 depends on the agent using the author's cue words in a sentence with a question mark. Against a model-played agent that held for about a quarter of the questions a model found (section 7a, "Reading by a model"). So when a model plays the user, a model also reads the agent's message for point 1, and the cues are the fallback (`--reader cues` forces them); point 2 and the choice and wording of the opening stay with code. An item without cues can still be answered by an opening: then only a model can tell that it was asked, the rules-only user never uses the opening, and `pale-user check` says so.
 
 When the entry is used, `say` is the opening, the item counts as answered (a fact as told, a permission as approved or rejected by the rule's own `decision`), and the opening is marked in the run record with the session the agent had asked in. With several entries for a session, the first that holds is used. `say` may state the fact it answers and no other; `pale-user check` points out any other fact's marker in it.
 

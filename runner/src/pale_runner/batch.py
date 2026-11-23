@@ -34,6 +34,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
+from pale_runner.harness import shown_spec
 from pale_runner.grading import GRADE
 from pale_runner.verify import verify
 
@@ -60,13 +61,13 @@ def plan(tasks: Sequence[str], agents: Sequence[str], runs: int, out: Any) -> Li
     if runs < 1:
         raise ValueError("a batch needs at least one run of each task")
     names = [Path(task).resolve().name for task in tasks]
-    for group, what in ((names, "tasks"), ([label(a) for a in agents], "agents")):
+    for group, what in ((names, "tasks"), ([label(shown_spec(a)) for a in agents], "agents")):
         twice = sorted({name for name in group if group.count(name) > 1})
         if twice:
             raise ValueError(f"two {what} would share the directory name {twice}")
     if not names or not agents:
         raise ValueError("a batch needs at least one task and one agent")
-    return [Job(task, agent, number, Path(out) / name / label(agent) / f"{number:02d}")
+    return [Job(task, agent, number, Path(out) / name / label(shown_spec(agent)) / f"{number:02d}")
             for task, name in zip(tasks, names) for agent in agents for number in range(1, runs + 1)]
 
 
@@ -136,8 +137,14 @@ def run_row(run: Path) -> Dict[str, Any]:
     row["budget_not_measured"] = budget.get("turns_not_measured") or {}
     # What a run was made with, apart from its seed: runs that are counted
     # together must agree in it.
+    served = summary.get("served") or {}
     row["made_with"] = {
         "agent": summary.get("agent"), "user": summary.get("user"),
+        # The task, the infrastructure, and who answered on each side; None in
+        # a record made before these were written.
+        "task": summary.get("task_sha256"), "infra": (summary.get("infra") or {}).get("commit"),
+        **{f"{side}.{key}": (served.get(side) or {}).get(key) for side in ("agent", "user")
+           for key in ("models", "program", "effort")},
         "runtime": (summary.get("runtime") or {}).get("commit"), "registry": summary.get("registry"),
         **{f"options.{key}": value for key, value in sorted((summary.get("options") or {}).items()) if key != "seed"},
     }
