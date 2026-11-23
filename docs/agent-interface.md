@@ -94,9 +94,12 @@ The Claude Code program puts the address of the account signed in on the machine
 | The runner's Claude Code agent | `--agent claude-code:<model>` | A signed-in Claude Code program |
 | The runner's JSON-step agent | `--agent <provider>:<model> --loop json`; an open model served by vLLM, Ollama or the like as `openai-compatible:<model>` | A key for the provider, or `PALE_USER_BASE_URL` for the server |
 | Claude Agent SDK | [`baselines/claude-agent-sdk/`](../baselines/claude-agent-sdk/) | Its own environment (`requirements.txt`) and a signed-in Claude Code program |
+| OpenAI tool calling | [`baselines/openai-tools/`](../baselines/openai-tools/) | `OPENAI_API_KEY` (and `OPENAI_BASE_URL` for another server that speaks the API); the standard library only |
 
 Memory baselines (full context, FIFO, RAG, Mem0, A-Mem, LightMem) change only what the agent is shown of earlier conversations, with any of these harnesses: `--memory`, in [memory.md](memory.md).
 
 The Claude Agent SDK runs the Claude Code program underneath (SDK 0.2.187 bundles program version 2.1.330), so it differs from the runner's Claude Code agent in the loop that drives the program, not in the program. It is here first as a check of this interface with a real model and as a pattern for other harnesses; it is not a second, independent kind of harness.
+
+The OpenAI tool-calling baseline is the first harness here that runs no Claude Code program: it speaks MCP and the Chat Completions API itself, with the standard library only. Beside the runner's JSON loop it lets a model of that API be run with its own tool calling. The two give the model the same prompt; they also differ in a few settings, listed in [baselines/README.md](../baselines/README.md), which a comparison between them has to keep in view.
 
 A minimal client of the exchange, with the standard library only, is the stand-in used in the tests: [`runner/tests/fake_harness.py`](../runner/tests/fake_harness.py).
