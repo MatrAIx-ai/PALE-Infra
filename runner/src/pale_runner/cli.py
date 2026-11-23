@@ -1,5 +1,9 @@
 """Command line for the runner.
 
+    pale-run new <directory> [--name NAME]
+        Make a new task from the template: a whole task that runs as it
+        stands, for the author to replace one part at a time.
+
     pale-run check <task> --runtime PATH
         Validate the task's files, load its data into the Apps and walk its
         timeline with no agent and no model. Shows what each session would find.
@@ -68,6 +72,7 @@ from pale_runner.qualify import qualified, qualify
 from pale_runner.qualify import render as qualify_render
 from pale_runner.reference import NOTHING, REFERENCE, load_references, replay, unknown_tools, validate
 from pale_runner.report import render
+from pale_runner.scaffold import new_task
 from pale_runner.verify import render as verify_render
 from pale_runner.memory import KINDS as MEMORY_KINDS
 from pale_runner.session import MEMORY_FULL, MEMORY_NONE, MEMORY_TRANSCRIPTS, RunOptions, run_task
@@ -464,6 +469,22 @@ def cmd_replay(args: argparse.Namespace) -> int:
     return 0 if not played["problems"] and played["run"]["status"] == "completed" else 1
 
 
+def cmd_new(args: argparse.Namespace) -> int:
+    try:
+        name = new_task(Path(args.directory), args.name)
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    where = args.directory
+    print(f"made {where} ({name}) from the template: a task that runs as it stands.")
+    print("Replace its story one part at a time (docs/first-task.md); after each part run, from the top of "
+          "the repository:")
+    print(f"  user-sim/pale-user check {where} && user-sim/pale-user selftest {where}   # the user's side")
+    print(f"  runner/pale-run check {where}      # the Apps and the timeline")
+    print(f"  runner/pale-run validate {where}   # the rubric and the solutions")
+    return 0
+
+
 def cmd_verify(args: argparse.Namespace) -> int:
     text, verified = verify_render(args.run_dir)
     print(text)
@@ -479,6 +500,11 @@ def main(argv: Optional[List[str]] = None) -> int:
         p.add_argument("task", help="path to a task directory")
         p.add_argument("--runtime", help="checkout of the public repository; default PALE_RUNTIME")
         p.add_argument("--registry", help="registry file to use; default: the first in the checkout that has the task's Apps")
+
+    p = sub.add_parser("new", help="make a new task from the template, ready to be rewritten one part at a time")
+    p.add_argument("directory", help="where to make it; must not exist, or be empty")
+    p.add_argument("--name", help="the task's name in task.toml; default: the directory's name")
+    p.set_defaults(run=cmd_new)
 
     p = sub.add_parser("check", help="load the task into the Apps and walk its timeline, with no agent")
     common(p)

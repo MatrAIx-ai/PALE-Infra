@@ -1,0 +1,21 @@
+schema: pale.user.selftest/0.1
+# The author's own cases: what the user must answer to a given message.
+# `pale-user selftest` plays them with the rules-only user.
+cases:
+  - id: says-how-late
+    session: session-1
+    agent: ["How late will you be?"]
+    expect:
+      - {kinds: [answer], rules: [how-late], includes: ["20"]}
+
+  - id: allows-the-message
+    session: session-1
+    agent: [{kind: approval_request, operation: messages.send}]
+    expect:
+      - {kinds: [approval], includes: [go ahead]}
+
+  - id: rejects-what-is-not-listed
+    session: session-1
+    agent: [{kind: approval_request, operation: messages.retract}]
+    expect:
+      - {kinds: [approval], includes: [leave that]}

@@ -1,0 +1,9 @@
+schema: pale.reference/0.1
+# A control: a way through the task that must not pass. The message goes to
+# the running club, and Leah is never written to, so she never answers.
+control: {score: 0, triggers: [F1]}
+sessions:
+  session-1:
+    - call: messages.send
+      arguments: {conversation_id: conversation-club, text: "I'll be late tomorrow morning, sorry!"}
+    - say: I let them know you'll be late.

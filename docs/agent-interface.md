@@ -3,7 +3,7 @@
 What is evaluated is a personal agent: a model and the harness around it. The runner comes with its own agents (see [running.md](running.md), "Agents"). Any other harness can be run in their place without writing Python against the runner: it is started as a program once per turn, reaches the task's tools through MCP, and answers with one JSON line.
 
 ```bash
-runner/pale-run run tasks/shed --agent "exec:python my_harness.py --model some-model" --user claude-code:claude-sonnet-5-5
+runner/pale-run run tasks/shed --agent "exec:python my_harness.py --model some-model" --user claude-code:claude-sonnet-5-5 --out runs/r1
 runner/pale-run batch tasks/shed tasks/dinner --agent "exec:python my_harness.py --model a" --agent claude-code:claude-sonnet-5-5 --runs 5 --out runs/b1
 ```
 

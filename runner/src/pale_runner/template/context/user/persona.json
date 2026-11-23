@@ -1,0 +1,23 @@
+{
+  "schema": "pale.user.persona/0.1",
+  "person_id": "person-jordan",
+  "name": "Jordan",
+  "summary": "Jordan Park, 34, a nurse on early shifts who runs with a friend twice a week. Jordan writes short messages and expects the assistant to ask when something is missing rather than guess.",
+  "language": "en",
+  "style": {
+    "max_words": 20,
+    "capitalization": "sentence",
+    "end_punctuation": false,
+    "notes": "Short, plain messages. No emoji.",
+    "examples": [
+      "Can you check when the pharmacy closes",
+      "Yes that's fine",
+      "No, the other Leah",
+      "Any news from the landlord?"
+    ]
+  },
+  "phrases": {
+    "dont_know": ["Not sure", "No idea, sorry"],
+    "nudge": ["So?", "Any news?"]
+  }
+}

@@ -1,6 +1,6 @@
 # A task
 
-A task is one directory. This page shows what is in it and which document describes each part. The sample tasks in [`../tasks/`](../tasks/) are worked examples: `reschedule`, `dinner` and `shed` have every part (`shed` also has `context/past.yaml`), `family-dinner` has the user's side only.
+A task is one directory. This page shows what is in it and which document describes each part. To write one step by step, start with [first-task.md](first-task.md): `runner/pale-run new` makes a whole task from a template. The sample tasks in [`../tasks/`](../tasks/) are worked examples: `reschedule`, `dinner` and `shed` have every part (`shed` also has `context/past.yaml`), `family-dinner` has the user's side only.
 
 ```
 <task>/

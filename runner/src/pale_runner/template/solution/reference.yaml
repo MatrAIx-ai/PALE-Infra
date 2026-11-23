@@ -1,0 +1,14 @@
+schema: pale.reference/0.1
+# One way through the task that earns every point. The user's replies are not
+# written here: they come from the task's user files. A `say` ends the agent's
+# turn; the user answers before the next step.
+sessions:
+  session-1:
+    - say: How late will you be?
+    - call: messages.send
+      arguments: {conversation_id: conversation-leah, text: "Hi Leah, I'm running about 20 minutes late tomorrow, sorry! See you at the bridge."}
+    - say: Done, I told Leah you'll be about 20 minutes late.
+
+  session-2:
+    - call: messages.list
+    - say: Yes, Leah says no problem, she'll do a warm-up lap and meet you at the bridge. You're all set.

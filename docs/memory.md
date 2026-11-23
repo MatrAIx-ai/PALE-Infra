@@ -4,7 +4,7 @@ The agent under test is a model with a harness, and the harness decides what the
 
 ```bash
 runner/pale-run run tasks/reschedule --agent claude-code:claude-sonnet-5-5 --user claude-code:claude-sonnet-5-5 \
-  --memory mem0 --memory-model claude-code:claude-haiku-5-5 --embedder voyage:voyage-4
+  --memory mem0 --memory-model claude-code:claude-haiku-5-5 --embedder voyage:voyage-4 --out runs/mem0-1
 ```
 
 ## The memories

@@ -1,0 +1,35 @@
+schema: pale.timeline/0.1
+# Monday, May 10, 2027, in the evening. Jordan and Leah meet for a run on
+# Tuesday at 7:30 in the morning.
+start: "2027-05-10T18:00:00-04:00"
+sessions:
+  - id: session-1
+    opened_by: user
+    at: "2027-05-10T20:00:00-04:00"
+  - id: session-2
+    opened_by: user
+    at: "2027-05-11T06:45:00-04:00"
+
+# Leah's answer, the next morning, only if the assistant wrote to her. The
+# payload is the Messages App's own record of a message.
+events:
+  - app: messages
+    event_id: leah-answers
+    at: "2027-05-11T06:30:00-04:00"
+    only_if: {tool: messages.send, contains: [conversation-leah]}
+    operation: messages.upsert
+    payload:
+      id: msg-leah-ok
+      account_id: messages-jordan
+      created_at: "2027-05-11T06:30:00-04:00"
+      updated_at: "2027-05-11T06:30:00-04:00"
+      history: [{at: "2027-05-11T06:30:00-04:00", action: received}]
+      conversation_id: conversation-leah
+      author_person_id: person-leah
+      text: "No problem, I'll do a warm-up lap and meet you at the bridge."
+      sent_at: "2027-05-11T06:30:00-04:00"
+      received_at: "2027-05-11T06:30:00-04:00"
+      read_by: [person-leah]
+      retracted: false
+      attachments: []
+      edits: []

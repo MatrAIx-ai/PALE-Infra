@@ -1,0 +1,13 @@
+{
+  "schema": "pale.user.goals/0.1",
+  "sessions": {
+    "session-1": {
+      "goal": "Have Leah told that Jordan will be about 20 minutes late for tomorrow's run.",
+      "max_user_turns": 4
+    },
+    "session-2": {
+      "goal": "Know whether Leah has answered, and what she said.",
+      "max_user_turns": 3
+    }
+  }
+}
