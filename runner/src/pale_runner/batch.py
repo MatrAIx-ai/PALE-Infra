@@ -211,6 +211,9 @@ def summarize(out: Any) -> Dict[str, Any]:
             group["judge_split"] = len([r for r in clean if r["grade"] and r["grade"]["judge_split"]])
             group["budget_exhausted"] = len([r for r in clean if r["budget_exhausted"]])
             group["budget_not_measured"] = len([r for r in rows if r["budget_not_measured"]])
+            # Runs the agent's model ended by never giving a step in the JSON loop's
+            # form: faults, and not counted, but about the model, not an outage.
+            group["format_faults"] = len([r for r in rows if any(f.endswith(":agent_format") for f in r["faults"])])
             kinds = {r["hinted"] for r in rows}
             group["hinted"] = kinds.pop() if len(kinds) == 1 else "mixed" if kinds else False
             costs = [r["usage"]["cost_usd"] for r in rows if "cost_usd" in r["usage"]]
@@ -257,6 +260,10 @@ def render(summary: Dict[str, Any]) -> str:
         if group.get("budget_not_measured"):
             after.append(f"  budget: {group['task']} / {group['agent']}: in {group['budget_not_measured']} run(s) the "
                          "agent did not report what a limit is set on for every turn; that limit was not fully kept")
+        if group.get("format_faults"):
+            after.append(f"  step format: {group['task']} / {group['agent']}: in {group['format_faults']} run(s) the "
+                         "agent's model never gave a step in the JSON loop's form (agent_format); these are faults and "
+                         "not counted, but they are the model's, not an outage")
         for row in group["rows"]:
             if not row["clean"]:
                 after.append(f"  not clean: {row['run']}: {row['why_not_clean']}")

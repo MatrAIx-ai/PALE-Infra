@@ -29,7 +29,7 @@ from datetime import timedelta
 from dataclasses import asdict, dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
-from pale_user.llm import LLMError
+from pale_user.llm import LLMError, ReplyFormatError
 from pale_user.interfaces import (
     EVENT_MESSAGE, EVENT_NOTIFICATION, RESULT_END, RESULT_MESSAGE, AgentEvent, FixedClock,
 )
@@ -59,6 +59,8 @@ MEMORY_FULL, MEMORY_TRANSCRIPTS, MEMORY_NONE = FULL, TRANSCRIPTS, NONE
 # Calls an agent may still make after the limit of a turn, each refused, before
 # the runner ends the turn itself.
 CALLS_PAST_THE_LIMIT = 5
+# The agent's model answered, but never with a usable step (JsonLoopAgent).
+AGENT_FORMAT = "agent_format"
 
 # Offered in a task whose timeline has reactions: what another person does in
 # answer to the agent takes time, and time does not pass by itself in a session.
@@ -617,10 +619,14 @@ class _Session:
             if isinstance(exc, RunnerFailure):
                 raise exc.cause
             # Whatever went wrong on the agent's side, the run keeps what it has.
+            # A model that answered, but never with a usable step, is kept apart
+            # from one that did not answer: it is a fault all the same, but it
+            # says something about the model in this loop (docs/running.md).
+            kind = AGENT_FORMAT if isinstance(exc, ReplyFormatError) else "agent_error"
             self._item("agent_error", error=f"{exc.__class__.__name__}: {exc}")
             self.echo(f"assistant: (the agent failed: {exc})")
-            self.summary.faults.append("agent_error")
-            self.over = self.over or "agent_error"
+            self.summary.faults.append(kind)
+            self.over = self.over or kind
             return
         if self.over:
             # The equipment failed during the turn.

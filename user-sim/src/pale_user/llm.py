@@ -191,7 +191,8 @@ def schema_problems(value: Any, schema: Mapping[str, Any], path: str = "$") -> L
         if not any(_TYPES.get(name, lambda v: True)(value) for name in names):
             return [f"{path}: expected {' or '.join(names)}"]
     if "enum" in schema and value not in schema["enum"]:
-        problems.append(f"{path}: {value!r} is not one of the allowed values")
+        allowed = ", ".join(json.dumps(option, ensure_ascii=False) for option in schema["enum"])
+        problems.append(f"{path}: {value!r} is not one of the allowed values ({allowed})")
     if isinstance(value, dict):
         properties = schema.get("properties", {})
         for key in schema.get("required", []):

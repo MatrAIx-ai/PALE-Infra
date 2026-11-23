@@ -461,6 +461,19 @@ def _steps_in(text: str) -> int:
     return count
 
 
+def _tool_as_action(data: Any, view: View) -> str:
+    """Where a tool's name goes, said outright when the model put it in the
+    wrong part. Models were seen to write a tool's name as the action, and to
+    do it again when told only that the action was not allowed."""
+    if not isinstance(data, dict) or data.get("action") in (ACTION_TOOL, ACTION_MESSAGE):
+        return ""
+    names = {tool["name"] for tool in view.tools}
+    # Only names are looked up: a part that is an object or a list is not one.
+    if not any(isinstance(data.get(part), str) and data[part] in names for part in ("action", "tool")):
+        return ""
+    return f' To call a tool, write "action": "{ACTION_TOOL}" and put the tool\'s name in "tool".'
+
+
 class JsonLoopAgent(Agent):
     def __init__(self, llm: LLM, result_chars: int = 6000, format_tries: int = 3) -> None:
         self.llm = llm
@@ -501,6 +514,7 @@ class JsonLoopAgent(Agent):
                                error=f"{exc.__class__.__name__}: {exc}")
                 raise
             self.exchanged(system=system, input=prompt + note, tools=view.tools, output=text)
+            data = None
             try:
                 data = extract_json(text)
                 problems = schema_problems(data, _SCHEMA)
@@ -511,8 +525,8 @@ class JsonLoopAgent(Agent):
                 problems = ["the reply holds more than one step; give exactly one"]
             if not problems:
                 break
-            note = ("\n\nYour previous reply could not be used (" + "; ".join(problems[:3])
-                    + "). Reply with the JSON object described above and nothing else.")
+            note = ("\n\nYour previous reply could not be used (" + "; ".join(problems[:3]) + ")."
+                    + _tool_as_action(data, view) + " Reply with the JSON object described above and nothing else.")
         else:
             raise ReplyFormatError("the agent's model did not give a usable step: " + "; ".join(problems[:3]))
         if data["action"] == ACTION_MESSAGE:
