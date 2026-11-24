@@ -83,6 +83,25 @@ def test_a_reply_that_cannot_be_used_is_asked_for_again_with_the_reason():
     assert "could not be used" in llm.calls[2]["user"]
 
 
+def test_a_tool_name_given_as_the_action_is_answered_with_where_the_name_goes():
+    # As gpt-4.1 wrote it, three times in a row, when told only that the action was not allowed.
+    wrong = json.dumps({"action": "calendar.update", "tool": "calendar.update", "arguments_json": "{}", "message": ""})
+    llm = Replies(wrong, step(action=ACTION_TOOL, tool="calendar.update", arguments_json="{}"))
+    action = JsonLoopAgent(llm).step(view())
+    assert (action.kind, action.tool) == (ACTION_TOOL, "calendar.update")
+    again = llm.calls[1]["user"]
+    assert "(\"tool\", \"message\")" in again
+    assert 'To call a tool, write "action": "tool" and put the tool\'s name in "tool".' in again
+    # Other mistakes are not given that line.
+    other = Replies(step(action="wait"), step(message="ok"))
+    JsonLoopAgent(other).step(view())
+    assert "To call a tool" not in other.calls[1]["user"]
+    # An object or a list where a name belongs is asked for again like any other mistake.
+    odd = Replies(step(action={"tool": "calendar.update"}), step(action="x", tool=["calendar.update"]),
+                  step(message="ok"))
+    assert JsonLoopAgent(odd).step(view()).text == "ok" and len(odd.calls) == 3
+
+
 def test_a_model_that_never_gives_a_step_is_an_error_not_a_guess():
     llm = Replies("no", "no", "no")
     with pytest.raises(ReplyFormatError):

@@ -306,6 +306,9 @@ def _outcome(result: dict) -> List[str]:
                    f"{budget['turns_not_measured']}")
     if result["faults"]:
         out.append(f"faults (the run is not evidence about the agent): {result['faults']}")
+        if any(fault.endswith(":agent_format") for fault in result["faults"]):
+            out.append("agent_format: the agent's model answered, but never with a step in the JSON loop's form; "
+                       "this is the model's, not an outage (docs/running.md)")
     return out
 
 

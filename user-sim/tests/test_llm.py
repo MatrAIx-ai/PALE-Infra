@@ -140,6 +140,12 @@ def test_reply_is_checked_against_the_schema():
     assert L.schema_problems(["a", "c"], listed)
 
 
+def test_a_value_outside_an_enum_is_told_with_the_values_that_are_allowed():
+    # The reason goes back to the model on its next try; naming the values lets it correct itself.
+    assert L.schema_problems("mail.search", {"type": "string", "enum": ["tool", "message"]}) == [
+        "$: 'mail.search' is not one of the allowed values (\"tool\", \"message\")"]
+
+
 def test_own_schemas_pass_strict_providers():
     assert L.strict_problems(_schema(["a"], ["b"], ["c"])) == []
     assert L.strict_problems(L._CHECK_SCHEMA) == []

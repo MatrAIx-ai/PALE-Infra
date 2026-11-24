@@ -57,6 +57,26 @@ def test_a_batch_lays_out_runs_and_counts_only_clean_ones(tmp_path):
     assert json.loads((tmp_path / "batch" / "batch.json").read_text())["groups"][0]["clean"] == 2
 
 
+def test_runs_the_model_ended_by_never_giving_a_step_are_counted_apart(tmp_path):
+    from pale_user.llm import ReplyFormatError
+
+    def unusable(view):
+        raise ReplyFormatError("the agent's model did not give a usable step: $.action: 'mail.search'")
+
+    def outage(view):
+        raise RuntimeError("model unavailable")
+
+    jobs = plan([str(TASK)], ["agent:x"], 3, tmp_path / "batch")
+    run_batch(jobs, starter(lambda job: {"session-1": [[unusable, outage][job.number - 1]]} if job.number < 3
+                            else dict(ASK), sessions=["session-1"], agent_retries=0), echo=lambda line: None)
+    group = summarize(tmp_path / "batch")["groups"][0]
+    # Both are faults and neither run is counted; only the first is the model's own.
+    assert (group["runs"], group["clean"], group["format_faults"]) == (3, 1, 1)
+    assert "agent_format" in group["rows"][0]["why_not_clean"] and "agent_error" in group["rows"][1]["why_not_clean"]
+    text = render(summarize(tmp_path / "batch"))
+    assert "step format: reschedule / agent-x: in 1 run(s)" in text
+
+
 def test_a_run_with_faults_or_a_damaged_record_is_not_counted_as_clean(tmp_path):
     def broken(view):
         raise RuntimeError("model unavailable")

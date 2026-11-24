@@ -59,7 +59,9 @@ user-sim/pale-user chat tasks/family-dinner -s session-1 --model
 - [x] Memory baselines: full context, transcripts, none, FIFO, RAG (embeddings or BM25), Mem0, A-Mem, LightMem without its sensory module
 - [x] Any harness plugged in as a program: tools through MCP, one JSON turn in and out (`--agent exec:`)
 - [x] A first harness baseline through that interface: the Claude Agent SDK
-- [ ] Runs with GPT and Gemini models (waits on keys)
+- [x] A second, with no Claude Code program: the OpenAI API's own tool calling (first version)
+- [x] Runs with GPT models (first runs, single runs per task)
+- [ ] Runs with Gemini models (waits on a key)
 - [ ] Advanced harness methods plugged in for comparison
 
 **Simulated user**

@@ -885,6 +885,21 @@ def test_the_tries_are_limited_and_then_the_fault_stands(tmp_path, task, spec):
     assert [t["attempt"] for t in lines(tmp_path / "run" / "turns.jsonl")] == [1, 2]
 
 
+def test_a_model_that_never_gives_a_usable_step_is_a_fault_of_its_own_kind(tmp_path, task, spec):
+    from test_agent import Replies
+
+    from pale_runner.agent import JsonLoopAgent
+
+    # The tool's name as the action, in every try: three tries of a step, in each of two tries of the turn.
+    wrong = json.dumps({"action": "mail.search", "tool": "mail.search", "arguments_json": "{}", "message": ""})
+    agent = JsonLoopAgent(Replies(*[wrong] * 6))
+    result = _flaky(tmp_path, task, spec, agent, agent_retries=1)
+    assert result["faults"] == ["session-1:agent_format"] and result["sessions"][0]["ended_by"] == "agent_format"
+    assert result["sessions"][0]["agent_retries"] == 1 and not agent.llm.replies
+    failed = [i for i in lines(tmp_path / "run" / "conversation.jsonl") if i["role"] == "agent_error"]
+    assert len(failed) == 1 and failed[0]["error"].startswith("ReplyFormatError: ")
+
+
 def test_a_turn_that_made_a_call_is_never_started_again(tmp_path, task, spec):
     result = _flaky(tmp_path, task, spec, Flaky(1, ASK, after_call=True))
     assert result["faults"] == ["session-1:agent_error"] and result["sessions"][0]["agent_retries"] == 0
