@@ -72,6 +72,34 @@ def test_a_turn_reaches_the_tools_through_mcp_and_ends_with_the_result_text(harn
                                       "effort": "high"}
 
 
+def test_a_harness_in_a_container_of_its_own_names_its_bridge_and_the_turns_folder(harness, monkeypatch):
+    # As in a container: the bridge started as a plain script by the command
+    # given, the turn's folder made where it is mounted.
+    import shutil
+    import tempfile
+    bridge = Path(__file__).resolve().parents[1] / "src" / "pale_runner" / "bridge.py"
+    mounted = tempfile.mkdtemp(prefix="pale-turns-", dir="/tmp")  # short: a socket's path is limited
+    try:
+        monkeypatch.setenv("PALE_BRIDGE_COMMAND", f"{sys.executable} {bridge}")
+        monkeypatch.setenv("PALE_TURN_DIR", mounted)
+        monkeypatch.setenv("PYTHONPATH", "")  # the bridge needs nothing of this checkout
+        found = Path(mounted) / "server.json"
+        monkeypatch.setenv("FAKE_SERVER", str(found))
+        made = []
+        text = harness([["list"], ["call", "mail__search", {}], ["say", "Done."]],
+                       lambda name, arguments: made.append(name) or {"status": "ok"})
+        assert text == "Done." and made == ["mail.search"]
+        seen = json.loads(found.read_text())
+        assert seen["config"].startswith(mounted + "/pale-agent-")
+        assert seen["server"] == {"command": sys.executable, "args": [str(bridge), seen["config"][:-len("mcp.json")] + "s"]}
+        assert not Path(seen["config"]).exists()  # the turn's folder is gone once the turn is over
+        monkeypatch.setenv("PALE_TURN_DIR", "/nonexistent/folder")
+        with pytest.raises(RunnerFailure, match="PALE_TURN_DIR"):  # the runner's setup, not the agent
+            harness([["say", "x"]], lambda name, arguments: {})
+    finally:
+        shutil.rmtree(mounted, ignore_errors=True)
+
+
 def test_the_turn_holds_what_the_agent_may_know_and_nothing_of_the_record(harness):
     items = [{"role": "user", "text": "hi", "seq": 4, "session": "session-1", "wall_time": "2026-11-22T10:00:00Z",
               "virtual_time": "2026-11-15T09:10:00-08:00"}]

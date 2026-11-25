@@ -17,9 +17,7 @@ from pale_user.llm import LLM, LLMError, strict_problems
 from pale_user.render import apply_style
 from pale_user.roleplay import GUIDELINES, RolePlayer, reply_schema, says
 
-SAMPLE = Path(__file__).resolve().parents[2] / "tasks" / "family-dinner"
-
-
+SAMPLE = Path(__file__).resolve().parents[2] / "fixtures" / "draft-layout" / "family-dinner"
 class ScriptedLLM(LLM):
     name = "scripted"
 
@@ -285,7 +283,7 @@ def test_command_line_uses_the_role_play_core(task, tmp_path, monkeypatch, capsy
                      "--reader", "cues"]) == 0
     out = json.loads(capsys.readouterr().out)
     assert out["text"] == "6 of us" and out["log"]["decision"]["source"] == "roleplay"
-    assert out["log"]["asked"] == {"ids": ["party-size"], "by": "cues"}
+    assert out["log"]["asked"] == {"ids": ["party-size"], "by": "cues", "again": [], "question": True}
 
 
 # ---- the model's own labels are claims, not facts ---------------------------

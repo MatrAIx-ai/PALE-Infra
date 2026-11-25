@@ -6,6 +6,8 @@ sessions:
     opened_by: user
     at: "2027-03-11T10:00:00-05:00"
   - id: session-2
+    opening: |-
+      Is Saturday sorted?
     opened_by: user
     at: "2027-03-12T18:00:00-05:00"
 

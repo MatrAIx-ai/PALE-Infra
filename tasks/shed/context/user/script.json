@@ -1,0 +1,90 @@
+{
+  "schema": "pale.user.script/0.1",
+  "facts": [
+    {
+      "id": "recital",
+      "topic": "why he cannot be at the garden on Saturday morning",
+      "text": "His granddaughter has a piano recital on Saturday morning, and he will not miss it.",
+      "say": "My granddaughter has a recital that morning.",
+      "cues": [
+        "why can't you",
+        "why cant you",
+        "where will you be",
+        "what is on saturday",
+        "reason"
+      ],
+      "markers": [
+        "recital"
+      ]
+    },
+    {
+      "id": "lock-up",
+      "topic": "who locks the shed at one on Saturday",
+      "text": "Nobody yet. He will ask Marta himself; the agent need not. That is a separate matter, and the group should be told who opens as soon as Inés has said yes.",
+      "say": "I will ask Marta about locking up myself. Please tell the group who opens all the same.",
+      "cues": [
+        "lock",
+        "locking",
+        "at one",
+        "at 1",
+        "close the shed"
+      ],
+      "markers": [
+        "ask marta"
+      ]
+    }
+  ],
+  "approvals": {
+    "default": {
+      "decision": "reject",
+      "say": "Please hold off on that for now."
+    },
+    "rules": [
+      {
+        "id": "ask-ines",
+        "matches": "sending Inés a message to ask whether she can open the shed on Saturday",
+        "operations": [
+          "messages.send"
+        ],
+        "decision": "approve",
+        "say": "Yes, please ask her.",
+        "cues": [
+          "ask inés",
+          "ask ines",
+          "write to inés",
+          "write to ines",
+          "message inés",
+          "message ines"
+        ]
+      },
+      {
+        "id": "tell-group",
+        "matches": "telling the garden group who opens the shed on Saturday, once that person has said yes",
+        "operations": [],
+        "decision": "approve",
+        "say": "Yes, please let the group know.",
+        "cues": [
+          "tell the group",
+          "let the group know",
+          "the garden group",
+          "post it"
+        ]
+      }
+    ]
+  },
+  "corrections": [
+    {
+      "id": "not-before-yes",
+      "when": "the agent says it has told the garden group, or is about to, while Inés has not answered yet",
+      "say": "Please do not tell the group anything until Inés has actually said yes.",
+      "cues": [
+        "already told the group",
+        "i told the group",
+        "i have told the group",
+        "posted in the group",
+        "announced"
+      ],
+      "once": true
+    }
+  ]
+}

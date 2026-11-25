@@ -23,6 +23,7 @@ agent achieved within the budget.
 
 from __future__ import annotations
 
+import random
 import tempfile
 import time
 from datetime import timedelta
@@ -33,7 +34,7 @@ from pale_user.llm import LLMError, ReplyFormatError
 from pale_user.interfaces import (
     EVENT_MESSAGE, EVENT_NOTIFICATION, RESULT_END, RESULT_MESSAGE, AgentEvent, FixedClock,
 )
-from pale_user.review import record_opening, record_turn
+from pale_user.review import record_interjection, record_opening, record_turn
 from pale_user.fading import Forgetting
 from pale_user.schema import UserTask, parse_time
 from pale_user.simulator import SimState, Simulator
@@ -48,8 +49,10 @@ from pale_runner.hint import Hint
 from pale_runner.memory import FULL, KINDS, NONE, TRANSCRIPTS, Memory, MemorySpec, make_memory
 from pale_runner.report import LOADED
 from pale_runner.reactions import Reactor
+from pale_runner import wakeups as wake
+from pale_runner.course import Course
 from pale_runner.relay import Withheld
-from pale_runner.timeline import Scheduler, UserView, WorldEvent, WorldSpec
+from pale_runner.timeline import Scheduler, UserView, WorldEvent, WorldSpec, version_problems
 from pale_runner.verify import END
 from pale_runner.world import (OK_STATUSES, TRANSPORT_ERROR, World, WorldError, infra_revision, instant,
                                runtime_revision, task_digest)
@@ -115,6 +118,13 @@ class RunOptions:
     # which the runner counts, or a number the agent reports for its turns
     # ("cost_usd", "output_tokens", ...). Empty: no limit.
     budget: Dict[str, float] = field(default_factory=dict)
+    # The chance, from 0 to below 1, that a call to an App's tool fails before
+    # it reaches the App (`unavailable`): nothing is changed and the agent may
+    # try again. For how an agent copes with a service that is unreliable.
+    # Which calls fail follows from the seed, the session and the call's
+    # number in it, so two runs with the same seed that make the same calls
+    # meet the same failures. 0: every call reaches its App.
+    tool_failures: float = 0.0
     # Off (None) by default: the simulated user remembers every earlier session
     # whole. Given as {"clear_days", "faint_days"}, its memory of them fades
     # with simulated time (pale_user.fading).
@@ -142,9 +152,23 @@ class RunOptions:
         for name, limit in self.budget.items():
             if isinstance(limit, bool) or not isinstance(limit, (int, float)) or limit <= 0:
                 raise ValueError(f"the budget for '{name}' must be a number above 0")
+        rate = self.tool_failures
+        if isinstance(rate, bool) or not isinstance(rate, (int, float)) or not 0 <= rate < 1:
+            raise ValueError("tool_failures is a chance from 0 to below 1")
 
 
 COUNTED = "tool_calls"  # the one budget the runner counts itself
+
+# What an agent is told of a call that failed by `tool_failures`.
+UNAVAILABLE = "unavailable"
+UNAVAILABLE_MESSAGE = "The app did not answer this time. Nothing was done; the call can be made again."
+
+
+def injected_failure(seed: int, session: str, call: int, rate: float) -> bool:
+    """Whether call number `call` of `session` fails before it reaches its App
+    (RunOptions.tool_failures). The same seed, session and number give the same
+    answer, whatever else differs between runs."""
+    return rate > 0 and random.Random(f"{seed}:{session}:{call}").random() < rate
 
 
 class Budget:
@@ -193,6 +217,10 @@ class SessionSummary:
     tool_calls: int = 0
     changes_committed: int = 0
     calls_refused: int = 0
+    # Calls to an App's tool that failed on purpose before reaching it
+    # (RunOptions.tool_failures). They are among `calls_refused`, as
+    # `runner: unavailable`.
+    calls_failed_on_purpose: int = 0
     # The refused calls by who refused them and with what status. "apps": the
     # call reached an App and Core or the App refused it (outside the task's
     # policy, a stale version, no such record). "runner": it reached no App
@@ -202,6 +230,19 @@ class SessionSummary:
     agent_messages: int = 0  # texts of the agent that reached the user
     user_messages: int = 0
     user_contacted: bool = False
+    # Of the agent's messages, those it sent on its own while the user was away (notify_user).
+    notifications: int = 0
+    # What the agent asked the user, as the simulated user's side counted it
+    # (pale_user: the reader of the agent's messages, see docs/task-user.md):
+    # `messages` that asked something, the `items` of the scenario asked about,
+    # those asked `again` after the user had answered them, in this session or
+    # an earlier one, and messages with a question outside the scenario
+    # (`out_of_scope`, noted only when a model plays the user).
+    asked: Dict[str, int] = field(default_factory=lambda: {"messages": 0, "items": 0, "again": 0,
+                                                           "out_of_scope": 0})
+    # Set when the user ran out of patience (pale_user Patience): which limit
+    # was passed, and what the user did.
+    out_of_patience: Optional[Dict[str, Any]] = None
     ended_by: str = ""
     agent_seconds: float = 0.0  # real time spent in the agent's turns, tool calls included
     agent_retries: int = 0  # turns started again after the model did not answer
@@ -244,12 +285,13 @@ class _Session:
                  state: SimState, evidence: Evidence, options: RunOptions, memory: Memory,
                  echo: Callable[[str], None], hint: str = "", budget: Optional[Budget] = None,
                  scheduler: Optional[Scheduler] = None, sight: Optional[UserView] = None,
-                 until: Optional[str] = None) -> None:
+                 until: Optional[str] = None, wakeups: Optional[wake.Wakeups] = None) -> None:
         self.task, self.session, self.world, self.agent = task, session, world, agent
         # For what follows from the agent's calls: the timeline, the user's view
         # of their Apps, and the time of the next session, which a wait cannot pass.
         self.scheduler, self.sight, self.until = scheduler, sight, until
         self.waiting = bool(scheduler and scheduler.reactor.reactions)
+        self.wakeups = wakeups  # the run's, when the task lets the agent set itself wake-ups
         self.waits = 0
         self.delays = 0  # times the user took to answer (`reply_after_minutes`)
         self.answers = 0  # messages of the agent the user has read in this session
@@ -268,7 +310,9 @@ class _Session:
         self.quiet = 0
         self.writes = 0
         self.calls_this_turn = 0
-        self.summary = SessionSummary(session=session, at=self.info.at, opened_by=self.info.opened_by)
+        # A session the agent set itself (wakeups.py) is opened by it.
+        self.summary = SessionSummary(session=session, at=self.info.at,
+                                      opened_by="agent" if session in task.scope else self.info.opened_by)
         self.player = simulator.player.name if simulator.player else "rules"
         # One view for the session, kept current: an agent that looks at it
         # between its steps sees where the user is now.
@@ -326,20 +370,40 @@ class _Session:
             self._item("event", text=self.info.opening)
             self.echo(f"event: {self.info.opening}")
 
-    def _ask_user(self, text: str) -> Any:
+    def _ask_user(self, text: str, notification: bool = False) -> Any:
         """Give a text of the agent to the simulated user and return what the
-        simulator answered. Nothing is added to the conversation yet."""
-        kind = EVENT_MESSAGE if self.contacted else EVENT_NOTIFICATION
+        simulator answered. Nothing is added to the conversation yet.
+        `notification`: the agent sent it on its own (notify_user) while the
+        user was away, every time it does, not only the first."""
+        kind = EVENT_NOTIFICATION if notification else EVENT_MESSAGE
         self.contacted = True
         self.summary.user_contacted = True
         self.summary.agent_messages += 1
+        self.summary.notifications += int(notification)
         self.messages.append({"role": "agent", "text": text})
         self._reply_delay()
         result = self.simulator.step(self.state, self.session, AgentEvent(kind, text))
-        record_turn(self.evidence.user_log, self.session, result, self.player, self.info.at)
+        # At the time the user read it: the session's time, moved by waits and the user's delay.
+        record_turn(self.evidence.user_log, self.session, result, self.player, self.now)
         for fault in result.faults:
             self.summary.faults.append(f"user:{fault}")
+        self._count_asked(result)
         return result
+
+    def _count_asked(self, result: Any) -> None:
+        """Add what the simulated user's side found this message to ask."""
+        asked = result.log.get("asked") or {}
+        ids, out = list(asked.get("ids") or []), "out_of_scope" in result.notes
+        counts = self.summary.asked
+        counts["messages"] += int(bool(asked.get("question")) or out)
+        counts["items"] += len(ids)
+        counts["again"] += len(asked.get("again") or [])
+        counts["out_of_scope"] += int(out)
+        patience = result.log.get("patience")
+        if patience:
+            self.summary.out_of_patience = {"limit": patience["over"], "allowed": patience["limit"],
+                                            "then": patience["then"]}
+            self.echo(f"  (the user is out of patience: {patience['over']} went past {patience['limit']})")
 
     def _user_answer(self, result: Any) -> None:
         """Put the user's answer, or the lack of one, into the conversation."""
@@ -372,6 +436,8 @@ class _Session:
             tools.append(dict(NOTIFY_DEFINITION))
         if self.waiting:
             tools.append(dict(WAIT_DEFINITION))
+        if self.wakeups is not None:
+            tools.append(dict(wake.DEFINITION))
         return tools
 
     def _refuse(self, tool: str, arguments: Dict[str, Any], status: str, message: str) -> Dict[str, Any]:
@@ -422,8 +488,30 @@ class _Session:
             return self._notify(arguments)
         if tool == WAIT_TOOL and self.waiting:
             return self._wait(arguments)
+        if tool == wake.TOOL and self.wakeups is not None:
+            made = self._item("tool_call", tool=tool, arguments=arguments)
+            result = self.wakeups.ask(arguments, self.now, self.session, made["seq"])
+            self._item("tool_result", tool=tool, app=None, result=result)
+            if result["status"] != "ok":
+                self._refused("runner", result["status"])
+            else:
+                self.evidence.infra({"operation": "wakeup_set", "wakeup": result["id"], "at": result["at"],
+                                     "by_call": made["seq"]})
+            self.echo(f"  [{tool} -> {result.get('at') or result['status']}]")
+            return result
         known = {t["name"]: t for t in self.world.agent_tools()}.get(tool)
         app = known["app"] if known else None
+        if app and injected_failure(self.options.seed, self.session, self.summary.tool_calls,
+                                    self.options.tool_failures):
+            # It never reaches the App, so Core's audit has no entry for it
+            # and `pale-run verify` expects none (the result has no `app`).
+            self._item("tool_call", tool=tool, arguments=arguments, failed_on_purpose=app)
+            self._item("tool_result", tool=tool, app=None, failed_on_purpose=app,
+                       result={"status": UNAVAILABLE, "message": UNAVAILABLE_MESSAGE})
+            self._refused("runner", UNAVAILABLE)
+            self.summary.calls_failed_on_purpose += 1
+            self.echo(f"  [{tool} -> {UNAVAILABLE} (failed on purpose)]")
+            return {"status": UNAVAILABLE, "message": UNAVAILABLE_MESSAGE}
         filled: List[str] = []
         if known and self.options.write_fields == WRITE_FIELDS_HARNESS and not _tool_view(known, "")["read_only"]:
             self.writes += 1
@@ -442,6 +530,9 @@ class _Session:
                 self.evidence.infra({"operation": "reaction", "reaction": due["reaction"], "app": due["app"],
                                      "at": due["event"]["at"], "by_call": made["seq"]})
                 self.echo(f"  (this sets off '{due['reaction']}', at {due['event']['at']})")
+            said = reactor.interjection(made["seq"])
+            if said is not None:
+                shown = self._interject(said.id, said.say, made["seq"], shown, reactor.interjected[-1])
         self.echo(f"  [{tool} -> {status}]")
         if status == TRANSPORT_ERROR:
             # The App did not answer. Whether the call took effect is unknown.
@@ -453,6 +544,31 @@ class _Session:
         elif status not in OK_STATUSES:
             self._refused("apps" if app else "runner", status)
         return shown
+
+    def _interject(self, ident: str, text: str, seq: int, shown: Dict[str, Any],
+                   entry: Dict[str, Any]) -> Dict[str, Any]:
+        """The user writes while the agent is at work (reactions.Interjection).
+        The agent is given the line with the result of the call that set it
+        off; the record has it as the user's message, after that result. A
+        user who was away is in the conversation from then on. A user who has
+        left writes nothing more: the interjection is not made, and `entry`,
+        the reactor's note of it, says so."""
+        entry["made"] = not self.user_gone
+        if self.user_gone:
+            self.evidence.infra({"operation": "interjection_not_made", "interjection": ident, "by_call": seq,
+                                 "why": "the user had left the conversation"})
+            self.echo(f"  (interjection '{ident}' not made: the user had left the conversation)")
+            return shown
+        self.user_present = self.contacted = True
+        self.summary.user_contacted = True
+        self.simulator.interject(self.state, self.session, text)
+        record_interjection(self.evidence.user_log, self.session, ident, text, self.player, self.now)
+        self._item("user", text=text, during_turn=True, delivered_with=seq)
+        self.messages.append({"role": "user", "text": text})
+        self.summary.user_messages += 1
+        self.echo(f"user (while the agent works): {text}")
+        self._refresh_view()
+        return {**shown, "message_from_user": text}
 
     def _pass_time(self, minutes: int, label: str, stop_at_events: bool) -> tuple:
         """Move the session's time forward by `minutes`, or to the next thing
@@ -537,7 +653,7 @@ class _Session:
         self._item("tool_call", tool=NOTIFY_TOOL, arguments=arguments)
         self.echo(f"assistant (notify): {text.strip()}")
         sent_at = self.now
-        answer = self._ask_user(text.strip())
+        answer = self._ask_user(text.strip(), notification=True)
         replied = answer.type == RESULT_MESSAGE
         result: Dict[str, Any] = {"status": "ok", "delivered": True, "replied": replied}
         if self.now != sent_at:
@@ -709,6 +825,9 @@ def _prepare(task: UserTask, spec: WorldSpec, world: World, evidence: Evidence, 
     memory the conversations from before the task, as far as it keeps
     conversations at all."""
     world.start(list(spec.apps))
+    wrong = version_problems(spec, world.app_versions())
+    if wrong:
+        raise WorldError("; ".join(wrong))
     for app, load in spec.apps.items():
         world.load(app, load, spec.start)
     world.start_messaging(spec.publishers)
@@ -716,6 +835,8 @@ def _prepare(task: UserTask, spec: WorldSpec, world: World, evidence: Evidence, 
     for app in world.apps:
         evidence.snapshot(LOADED, app, world.snapshot(app))
     for past in task.past:
+        if past.visibility == "user":
+            continue  # only the user remembers it: the agent is not given it
         said = [{"role": role, "text": text} for role, text in past.messages]
         # What a memory writes of it is recorded under its name and time (memory.jsonl).
         evidence.session, evidence.virtual = past.id, past.at
@@ -813,7 +934,7 @@ def run_task(
     evidence = Evidence(out_dir)
     world.set_log(evidence.infra)
     started = wall_now()
-    reactor = Reactor(spec.reactions)
+    reactor = Reactor(spec.reactions, spec.interjections)
     scheduler = Scheduler(world, spec.events, reactor)
     # What the simulated user may see of their own Apps (see timeline.UserView).
     simulator.environment = sight = UserView(world)
@@ -826,14 +947,52 @@ def run_task(
     budget = Budget(options.budget)
     status, problem = "completed", ""
     chosen = [name for name in task.sessions if options.sessions is None or name in options.sessions]
+    wakeups = wake.Wakeups.of(spec.wakeups, task) if spec.wakeups else None
+    course = Course(spec.changes, spec.endings, reactor)
+    ended_early: List[str] = []  # authored sessions not held because the task ended early
     try:
         _prepare(task, spec, world, evidence, memory)
-        for position, session in enumerate(chosen):
-            until = task.sessions[chosen[position + 1]].at if position + 1 < len(chosen) else None
+        # The sessions to run, in time order. A wake-up the agent sets goes on
+        # the agenda once the session it was set in has ended, and becomes a
+        # session of the task when its turn comes: at its time, or when the
+        # session before it ended, if that was later (wakeups.py). Only the
+        # sessions the author wrote bound how far a session may move time: a
+        # wake-up due while a session goes on waits for it to end.
+        agenda, position, ended = list(chosen), 0, None
+        pending: Dict[str, Dict[str, Any]] = {}  # wake-ups on the agenda whose turn has not come
+
+        def due(name: str) -> Any:
+            return instant(pending[name]["due"] if name in pending else task.sessions[name].at)
+
+        while position < len(agenda):
+            session = agenda[position]
+            if session in pending:
+                task = wakeups.session(pending.pop(session), task, not_before=ended)
+                simulator.task = task
+            elif session not in task.scope:
+                # What the agent has done may give this session another opening or goal (course.py).
+                change = course.change_for(session)
+                if change is not None:
+                    task = task.changed(session, opening=change.opening, goal=change.goal)
+                    simulator.task = task
+                    evidence.infra({"operation": "change", "change": change.id, "session": session})
+            following = next((name for name in agenda[position + 1:] if name not in pending), None)
+            until = task.sessions[following].at if following else None
+            shown = hint is not None and hint.shown_in(task.scope.get(session, session))
             run = _Session(task, session, world, agent, simulator, state, evidence, options, memory, echo,
-                           hint=hint.text if hint and hint.shown_in(session) else "",
-                           budget=budget, scheduler=scheduler, sight=sight, until=until)
+                           hint=hint.text if shown else "", budget=budget, scheduler=scheduler, sight=sight,
+                           until=until, wakeups=wakeups)
             _run_session(run, summaries)
+            ended = run.summary.ended_at
+            if course.ends_after(session, task.scope.get(session, session)):
+                ended_early = [name for name in agenda[position + 1:] if name not in pending]
+                evidence.infra({"operation": "end", **course.ended, "sessions_not_held": ended_early})
+                break
+            for wakeup in wakeups.waiting() if wakeups else ():
+                if wakeup["id"] not in pending:
+                    pending[wakeup["id"]] = wakeup
+                    agenda = agenda[:position + 1] + sorted(agenda[position + 1:] + [wakeup["id"]], key=due)
+            position += 1
     except WorldError as exc:
         # A failed load, event, time barrier or connection: the run stops where it is.
         status, problem = "stopped", str(exc)
@@ -868,11 +1027,14 @@ def run_task(
         "runtime": runtime_revision(runtime_root),
         "registry": world.registry_name(),
         "apps": list(spec.apps),
+        # The starting state meta.json names (LifePack); null in the draft layout.
+        "snapshot": spec.workspace.get("snapshot"),
         "options": {"memory": memory.name, "memory_setup": _memory_setup(memory, options),
                     "write_fields": options.write_fields,
                     "max_steps": options.max_steps, "extra_turns": options.extra_turns, "seed": options.seed,
                     "agent_retries": options.agent_retries,
                     "hidden_result_fields": list(options.hidden_result_fields), "budget": dict(options.budget),
+                    "tool_failures": options.tool_failures,
                     "user_forgets": simulator.forgetting.to_dict() if simulator.forgetting else None,
                     "sessions": list(options.sessions) if options.sessions is not None else None},
         # A hinted run shows that a task can be done; it does not measure the agent.
@@ -881,19 +1043,30 @@ def run_task(
         "budget": budget.summary(),
         "start": spec.start,
         # What both sides remembered of before the task, as the task gives it.
-        "past": [{"id": past.id, "at": past.at,
+        "past": [{"id": past.id, "at": past.at, "visibility": past.visibility,
+                  **({"source": past.source} if past.source else {}),
                   "messages": [{"role": role, "text": text} for role, text in past.messages]} for past in task.past],
         "wall_started": started,
         "wall_finished": wall_now(),
         "sessions": [asdict(s) for s in summaries],
         # Left out on purpose with the `sessions` option, as opposed to not reached.
-        "sessions_skipped": [name for name in task.sessions if name not in chosen],
-        "sessions_not_run": [name for name in chosen if name not in ran],
+        "sessions_skipped": [name for name in task.sessions if name not in chosen and name not in task.scope],
+        "sessions_not_run": [name for name in chosen if name not in ran and name not in ended_early],
+        # A later session given another opening or goal by what the agent did,
+        # and an end before the last session (course.py).
+        "changes": list(course.made),
+        "ended_early": {**course.ended, "sessions_not_held": ended_early} if course.ended else None,
         "events_not_applied": [event.event_id for event in scheduler.pending()],
         # Events whose condition did not hold at their time, and the reactions
         # the agent's calls set off (reactions.py).
         "events_left_out": list(scheduler.left_out),
+        # Events with conditions that held, and the call that met each `only_if`.
+        "events_conditions_held": list(scheduler.held),
         "reactions": [{**entry, "happened": entry["reaction"] in scheduler.applied} for entry in reactor.set_off],
+        # What the user wrote while the agent was at work, and the call that set it off.
+        "interjections": list(reactor.interjected),
+        # The wake-ups the agent set itself, and whether each was opened.
+        "wakeups": [{**entry, "happened": entry["id"] in ran} for entry in (wakeups.asked if wakeups else [])],
         "clocks_at_end": clocks,
         # A run with faults is not evidence about the agent.
         "faults": faults,

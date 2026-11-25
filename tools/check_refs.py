@@ -21,11 +21,15 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-TOP = ("runner", "user-sim", "docs", "tasks", "tools", ".github", "setup.sh", "README.md", "STATUS.md")
-# Documents that keep paths as they once were; none here.
-LOG = set()
 OLD = ("examples/tasks", "user-sim/.venv", "user-sim/docs", "docs/format.md", "runner/setup.sh")
 SKIP_DIRS = {".git", ".upstream", ".venv", "__pycache__", ".pytest_cache", "Personal-Agents-Last-Exam", "runs", "node_modules"}
+# What a path of this repository can start with: its top-level files and folders.
+TOP = tuple(sorted(p.name for p in ROOT.iterdir()
+                   if p.name not in SKIP_DIRS and (not p.name.startswith(".") or p.name == ".github")))
+# A log keeps the paths that were true when each entry was written. It says so
+# on its first line, and its paths are not checked.
+LOG_MARK = "<!-- check_refs: a log; its paths are as they were when written -->"
+LOG = {p.name for p in ROOT.glob("*.md") if p.read_text(encoding="utf-8").startswith(LOG_MARK)}
 
 LINK = re.compile(r"(?<!\!)\[[^\]]*\]\(([^)\s]+)\)")
 TICK = re.compile(r"`([^`\n]+)`")
@@ -69,6 +73,8 @@ def in_repo(token):
     task or a run, which the documents also write in backticks)."""
     if not PATHLIKE.match(token) or "<" in token or "*" in token:
         return False
+    if any(part in (".venv", ".upstream") for part in token.split("/")):
+        return False  # made by setup.sh or a baseline's install, not in a fresh checkout
     first = [part for part in token.split("/") if part not in ("..", ".")][:1]
     return bool(first) and first[0] in TOP and (token.startswith("..") or "/" in token or first[0] in ("setup.sh",))
 

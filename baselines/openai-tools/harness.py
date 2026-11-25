@@ -41,7 +41,7 @@ RESULT_SCHEMA = "pale.turn-result/0.1"
 DEFAULT_URL = "https://api.openai.com/v1"
 EFFORTS = ("minimal", "low", "medium", "high")
 MAX_REQUESTS = 100  # model requests in one turn; the runner also limits tool calls (--max-steps)
-TRIES = 3  # tries in all of a request that failed on the way (connection, 429, 5xx)
+TRIES = 3  # tries in all of a request that failed, whatever the failure
 # Seconds for one request. The runner stops a turn after 900 s in all, so one
 # request with its tries must stay well inside that.
 TIMEOUT = 120.0
@@ -105,27 +105,44 @@ def functions(tools: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
 
 
 def post(url: str, key: str, body: Dict[str, Any]) -> Dict[str, Any]:
-    """One request to the API. A failure on the way is tried again; a refusal is not.
-    The key is removed from anything quoted, since the runner keeps the harness's
-    error output in the record."""
+    """One request to the API. Any failure is tried again, TRIES tries in all:
+    relays refuse a request now and then (even with 404) and answer the same one
+    a moment later. After the last try the error says what each try got. The key
+    is removed from anything quoted, since the runner keeps the harness's error
+    output in the record."""
     data = json.dumps(body, ensure_ascii=False).encode("utf-8")
+    failures: List[str] = []
     for attempt in range(1, TRIES + 1):
+        # A User-Agent of its own: some firewalls refuse urllib's "Python-urllib/3.x".
         request = urllib.request.Request(url, data=data, method="POST", headers={
-            "Content-Type": "application/json", "Authorization": f"Bearer {key}"})
+            "Content-Type": "application/json", "Authorization": f"Bearer {key}",
+            "User-Agent": "pale-infra"})
         try:
             with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
                 return json.loads(response.read().decode("utf-8"))
         except urllib.error.HTTPError as exc:
-            detail = exc.read().decode("utf-8", "replace")[:500].replace(key, "[key]")
-            if exc.code != 429 and exc.code < 500 or attempt == TRIES:
-                raise RuntimeError(f"the API answered {exc.code}: {detail}") from None
+            failures.append(f"{exc.code} {_said(exc.read())}".replace(key, "[key]")[:80])
         except (urllib.error.URLError, http.client.HTTPException, TimeoutError, ConnectionError, ValueError) as exc:
             # ValueError: an answer that is not JSON, or was cut off.
-            if attempt == TRIES:
-                shown = str(exc).replace(key, "[key]")
-                raise RuntimeError(f"the API gave no usable answer: {exc.__class__.__name__}: {shown}") from None
-        time.sleep(2 ** attempt)
-    raise AssertionError("not reached")
+            failures.append(f"no usable answer ({exc.__class__.__name__}: {exc})".replace(key, "[key]")[:80])
+        if attempt < TRIES:
+            time.sleep(2 ** attempt)
+    # Short enough to be kept whole: the runner keeps the last 300 characters of the error.
+    if len(set(failures)) == 1:
+        raise RuntimeError(f"the API failed {TRIES} tries, each with {failures[0]}")
+    raise RuntimeError(f"the API failed {TRIES} tries: " + "; ".join(failures))
+
+
+def _said(raw: bytes) -> str:
+    """What an error answer says: the API's `error.message` when it has one, else its text."""
+    text = raw.decode("utf-8", "replace")
+    try:
+        error = json.loads(text).get("error")
+    except (ValueError, AttributeError):
+        return text.strip()
+    if isinstance(error, dict) and isinstance(error.get("message"), str):
+        return error["message"]
+    return error if isinstance(error, str) else text.strip()
 
 
 def _arguments(raw: Any) -> Dict[str, Any]:

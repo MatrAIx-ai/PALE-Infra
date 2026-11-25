@@ -54,6 +54,7 @@ from typing import Any, List, Optional
 from pale_user.fading import Forgetting
 from pale_user.claude_code import EFFORTS
 from pale_user.llm import CLAUDE_CODE, EFFORT_PROVIDERS, LLMError, make_llm, parse_spec
+from pale_user.layout import Layout
 from pale_user.schema import FormatError, load_task
 from pale_user.simulator import make_simulator
 
@@ -64,9 +65,16 @@ from pale_runner.batch import SUMMARY, Job, plan, run_batch, summarize
 from pale_runner.batch import render as batch_render
 from pale_runner.rollout import export
 from pale_runner.rollout import render as export_render
-from pale_runner.grading import GRADE, Judge, LLMJudge, grade, load_rubric, rubric_notes
+from pale_runner.agreement import SheetError
+from pale_runner.agreement import agreement as judge_agreement
+from pale_runner.agreement import render as agreement_render
+from pale_runner.agreement import sheet as judge_sheet
+from pale_runner.diff import DiffError, compare
+from pale_runner.diff import render as diff_render
+from pale_runner.grading import GRADE, Judge, LLMJudge, Panel, evidence_problems, grade, load_rubric, reward, rubric_notes
 from pale_runner.grading import render as grade_render
 from pale_runner.hint import load_hint
+from pale_runner.lifepack import RUN_TYPES, LifePackError, add_evidence, check_package, pack, write_manifest
 from pale_runner.lint import author_notes
 from pale_runner.qualify import qualified, qualify
 from pale_runner.qualify import render as qualify_render
@@ -76,7 +84,8 @@ from pale_runner.scaffold import new_task
 from pale_runner.verify import render as verify_render
 from pale_runner.memory import KINDS as MEMORY_KINDS
 from pale_runner.session import MEMORY_FULL, MEMORY_NONE, MEMORY_TRANSCRIPTS, RunOptions, run_task
-from pale_runner.timeline import Scheduler, UserView, load_world, look_problems
+from pale_runner.reactions import tool_problems
+from pale_runner.timeline import TIMELINE, Scheduler, UserView, load_world, look_problems, version_problems
 from pale_runner.world import World, WorldError, default_runtime, runtime_revision
 
 
@@ -101,7 +110,17 @@ def _load(path: str):
 
 
 def _judge(args: argparse.Namespace) -> Optional[Judge]:
-    return LLMJudge(make_llm(args.judge)) if getattr(args, "judge", None) else None
+    """One judge, or with --judge given three or more times (an odd number), a panel."""
+    named = getattr(args, "judge", None) or []
+    named = [named] if isinstance(named, str) else named
+    if not named:
+        return None
+    if len(named) == 1:
+        return LLMJudge(make_llm(named[0]))
+    if len(named) < 3 or len(named) % 2 == 0:
+        raise SystemExit("--judge is given once, or an odd number of times from three on: a panel's answer is "
+                         "the majority of its votes")
+    return Panel([LLMJudge(make_llm(spec)) for spec in named])
 
 
 def _votes(args: argparse.Namespace) -> int:
@@ -148,6 +167,9 @@ def cmd_check(args: argparse.Namespace) -> int:
         world = World(runtime, run_id="check", state_dir=state, registry=args.registry)
         try:
             world.start(list(spec.apps))
+            wrong_version = version_problems(spec, world.app_versions())
+            if wrong_version:
+                raise FormatError(wrong_version)
             for app, load in spec.apps.items():
                 result = world.load(app, load, spec.start)
                 print(f"  loaded {app}: {result.get('loaded')} records")
@@ -157,8 +179,13 @@ def cmd_check(args: argparse.Namespace) -> int:
             world.open_agent()
             print("  the agent may call: " + ", ".join(tool["name"] for tool in world.agent_tools()))
             notes = author_notes(task, spec, world.agent_tools()) + (rubric_notes(rubric) if rubric else [])
-            wrong = [line for reference in references.values() for line in unknown_tools(reference, world.agent_tools(), waiting=bool(spec.reactions))]
+            wrong = [line for reference in references.values() for line in unknown_tools(reference, world.agent_tools(), waiting=bool(spec.reactions),
+                                                 wakeups=spec.wakeups is not None)]
             wrong += look_problems(task, UserView(world))
+            wrong += [f"{TIMELINE}: {line}" for line in tool_problems(spec.conditions(), world.agent_tools())]
+            if rubric:
+                wrong += [f"{Layout.of(args.task).name('rubric')}: {line}"
+                          for line in evidence_problems(rubric, list(spec.apps))]
             if wrong:
                 raise FormatError(wrong)
             if task.looks:
@@ -172,8 +199,14 @@ def cmd_check(args: argparse.Namespace) -> int:
             for reaction in spec.reactions:
                 print(f"  reaction {reaction.id}: {reaction.after // 60} min after {reaction.to.words()}, "
                       f"{reaction.app}, {reaction.operation}")
+            for found in spec.interjections:
+                which = "" if found.count == 1 else f" ({found.count} such calls in all)"
+                print(f"  interjection {found.id}: the user writes {found.say!r} when the agent makes "
+                      f"{found.to.words()}{which}")
             if spec.reactions:
                 print("  the agent is also given `wait`, to let time pass inside a session")
+            if spec.wakeups:
+                print(f"  the agent is also given `schedule_wakeup`, for up to {spec.wakeups.max} wake-ups")
             for name, info in task.sessions.items():
                 applied = scheduler.goto(info.at, label=name)
                 print(f"--- {name} at {info.at}, opened by {info.opened_by} ---")
@@ -270,8 +303,14 @@ def _options(args: argparse.Namespace, seed: Optional[int] = None) -> RunOptions
         seed=args.seed if seed is None else seed, agent_retries=args.retries,
         hidden_result_fields=tuple(args.hide_result_field or ()),
         sessions=[s.strip() for s in args.sessions.split(",")] if args.sessions else None,
-        budget=_budget(args), user_forgets=_forgets(args),
+        budget=_budget(args), user_forgets=_forgets(args), tool_failures=_chance(getattr(args, "tool_failures", 0.0)),
     )
+
+
+def _chance(given: float) -> float:
+    if not 0 <= given < 1:
+        raise SystemExit(f"--tool-failures is a chance from 0 to below 1, such as 0.1; got {given}")
+    return given
 
 
 def _why(session: dict) -> str:
@@ -296,6 +335,19 @@ def _outcome(result: dict) -> List[str]:
             + (f"; {session['agent_retries']} turn(s) started again" if session.get("agent_retries") else "")
             + (f"; notes {session['notes']}" if session["notes"] else "")
         )
+        asked = session.get("asked") or {}
+        if asked.get("messages") or session.get("notifications") or session.get("calls_failed_on_purpose"):
+            out.append(
+                f"    asked the user in {asked.get('messages', 0)} message(s), "
+                f"{asked.get('again', 0)} thing(s) again after an answer"
+                + (f", {asked['out_of_scope']} outside the scenario" if asked.get("out_of_scope") else "")
+                + f"; {session.get('notifications', 0)} notification(s)"
+                + (f"; {session['calls_failed_on_purpose']} call(s) failed on purpose"
+                   if session.get("calls_failed_on_purpose") else ""))
+        if session.get("out_of_patience"):
+            lost = session["out_of_patience"]
+            out.append(f"    the user ran out of patience: {lost['limit']} went past {lost['allowed']}; "
+                       f"they {'left' if lost['then'] == 'leave' else 'stopped replying'}")
     budget = result.get("budget") or {}
     if budget.get("exhausted"):
         spent = budget["exhausted"]
@@ -421,10 +473,20 @@ def cmd_grade(args: argparse.Namespace) -> int:
     task = args.task or json.loads((run / "run.json").read_text(encoding="utf-8"))["task"]
     rubric = load_rubric(task)
     if rubric is None:
-        raise SystemExit(f"{task}: the task has no tests/rubric.yaml (give the task with --task if it has moved)")
+        raise SystemExit(f"{task}: the task has no {Layout.of(task).name('rubric')} "
+                         "(give the task with --task if it has moved)")
     result = grade(run, rubric, _judge(args), votes=_votes(args))
     print(grade_render(result))
     print(f"grade: {run / GRADE}")
+    if args.reward:
+        earned = reward(result)
+        if earned is None:
+            print(f"no reward written to {args.reward}: the grade has no score to give "
+                  "(not graded, or items left open)", file=sys.stderr)
+            return 1
+        Path(args.reward).parent.mkdir(parents=True, exist_ok=True)
+        Path(args.reward).write_text(json.dumps(earned) + "\n", encoding="utf-8")
+        print(f"reward: {args.reward} {json.dumps(earned)}")
     return 0 if result["gradable"] and not result["not_graded"] else 1
 
 
@@ -433,8 +495,13 @@ def _proving(args: argparse.Namespace):
     task, spec = _load(args.task)
     rubric, references = load_rubric(args.task), load_references(args.task, task)
     if rubric is None or not references:
-        raise SystemExit(f"{args.task}: needs tests/rubric.yaml with tests/checks.py, and solution/{REFERENCE}.yaml")
+        layout = Layout.of(args.task)
+        raise SystemExit(f"{args.task}: needs {layout.name('rubric')} with {layout.name('checks')}, "
+                         f"and solution/{REFERENCE}.yaml")
     return task, spec, rubric, references
+
+
+UNDECIDED = 3  # `validate` without a judge, for a task whose items need one
 
 
 def cmd_validate(args: argparse.Namespace) -> int:
@@ -452,9 +519,20 @@ def cmd_validate(args: argparse.Namespace) -> int:
     if args.out:
         print(f"records: {args.out}/<{'|'.join(proof.name for proof in proofs)}>/")
     failed = [proof.name for proof in proofs if not proof.ok]
-    print("VALID: the rubric and the task's solutions agree." if not failed
-          else f"NOT VALID: {', '.join(failed)}.")
-    return 0 if not failed else 1
+    if not failed:
+        print("VALID: the rubric and the task's solutions agree.")
+        return 0
+    # Without a judge, items that ask it a question are left open. When that is
+    # all that stands in the way, the task is not shown invalid: it is not
+    # decided, and is validated with --judge (exit 3, which CI, having no
+    # model, reads as "skipped").
+    open_only = all(proof.ok or all(" was not graded: " in problem for problem in proof.problems) for proof in proofs)
+    if open_only and _judge(args) is None:
+        print(f"NOT DECIDED without a judge: {', '.join(failed)} have items only a judge can grade. "
+              "Validate with --judge PROVIDER:MODEL.")
+        return UNDECIDED
+    print(f"NOT VALID: {', '.join(failed)}.")
+    return 1
 
 
 def cmd_replay(args: argparse.Namespace) -> int:
@@ -470,6 +548,65 @@ def cmd_replay(args: argparse.Namespace) -> int:
         print(f"not as written: {problem}")
     print(f"record: {args.out}")
     return 0 if not played["problems"] and played["run"]["status"] == "completed" else 1
+
+
+def cmd_lifepack(args: argparse.Namespace) -> int:
+    """LifePack packages (lifepack.py)."""
+    try:
+        if args.action == "pack":
+            runtime = args.runtime or default_runtime()
+            done = pack(args.task, args.package, task_id=args.id, runtime=runtime or None)
+            for source, target in sorted(done["placed"].items()):
+                print(f"  {source} -> {target}")
+            print(f"not carried over: {'; '.join(done['lost'])}")
+            print(f"packed {done['task']} into {args.package}/{done['path']}; write the manifest with "
+                  f"`pale-run lifepack manifest {args.package}`")
+            return 0
+        if args.action == "manifest":
+            written = write_manifest(args.package, _runtime(args), package_id=args.id, package_version=args.version)
+            print(f"{args.package}/manifest.json: {len(written['tasks'])} task(s), {len(written['files'])} files, "
+                  f"dependencies {', '.join(d['id'] for d in written['dependencies'])}")
+            return 0
+        if args.action == "evidence":
+            index = add_evidence(args.package, args.id, args.runs, run_type=args.type, scored=args.scored)
+            print(f"demo/{args.id}/evidence/manifest.json: {len(index['runs'])} run(s); write the package's manifest "
+                  "again, since files were added")
+            return 0
+        report = check_package(args.package)
+        for problem in report.problems:
+            print(f"problem: {problem}")
+        for item in report.missing:
+            print(f"not there yet: {item}")
+        print(f"{len(report.problems)} problem(s), {len(report.missing)} thing(s) LifePack asks for that are not there")
+        return 1 if report.problems or (args.delivery and report.missing) else 0
+    except LifePackError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
+
+def cmd_diff(args: argparse.Namespace) -> int:
+    try:
+        result = compare(args.run_dir, args.against)
+    except DiffError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    print(json.dumps(result, ensure_ascii=False, indent=2) if args.json else diff_render(result))
+    return 0
+
+
+def cmd_judge(args: argparse.Namespace) -> int:
+    """How often the judge agrees with people (agreement.py)."""
+    try:
+        if args.action == "sheet":
+            count = judge_sheet(args.runs, args.out)
+            print(f"{args.out}: {count} question(s), with an empty 'label' (yes or no) for a person to fill in")
+            return 0
+        result = judge_agreement(args.sheet)
+    except SheetError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    print(json.dumps(result, ensure_ascii=False, indent=2) if args.json else agreement_render(result))
+    return 0
 
 
 def cmd_new(args: argparse.Namespace) -> int:
@@ -542,6 +679,10 @@ def main(argv: Optional[List[str]] = None) -> int:
                        help="the reasoning effort asked of the agent's model (Claude models only); default: the "
                             "provider's own. Written to the record, so that runs made differently are told apart")
         p.add_argument("--max-steps", type=int, default=30, help="tool calls in one agent turn")
+        p.add_argument("--tool-failures", type=float, default=0.0, metavar="CHANCE",
+                       help="the chance that a call to an App fails before it reaches the App (status "
+                            "'unavailable', nothing done), to see how the agent copes with an unreliable service. "
+                            "Which calls fail follows from --seed. Default 0: none")
         p.add_argument("--retries", type=int, default=2,
                        help="how often a turn is started again when the model does not answer before any tool call")
         p.add_argument("--sessions", help="comma-separated session ids to run, in task order")
@@ -560,9 +701,10 @@ def main(argv: Optional[List[str]] = None) -> int:
         judged(p)
 
     def judged(p: argparse.ArgumentParser) -> None:
-        p.add_argument("--judge", metavar="PROVIDER:MODEL",
+        p.add_argument("--judge", metavar="PROVIDER:MODEL", action="append",
                        help="the model that answers the questions a rubric's checks ask; without it those items "
-                            "are left ungraded")
+                            "are left ungraded. Given three or five times, a panel: the answer is the majority of "
+                            "all the judges' votes")
         p.add_argument("--judge-votes", type=int, default=1, metavar="N",
                        help="how often the judge is asked each question (odd; default 1). The answer is the "
                             "majority's, and the grade names the items the votes differed on")
@@ -573,6 +715,33 @@ def main(argv: Optional[List[str]] = None) -> int:
                             "and answers the same way every time")
         p.add_argument("--reader", metavar="cues|PROVIDER:MODEL", help="who reads what the agent asks the user")
         judged(p)
+
+    p = sub.add_parser("lifepack", help="make, index and check LifePack packages (docs/lifepack.md)")
+    actions = p.add_subparsers(dest="action", required=True)
+    q = actions.add_parser("pack", help="write a task of the draft layout into a package, as tasks/<id>/")
+    q.add_argument("task", help="the task directory, in the draft layout")
+    q.add_argument("package", help="the package's directory; made if needed")
+    q.add_argument("--id", help="the task's id in the package; default: the directory's name")
+    q.add_argument("--runtime", help="checkout of the public repository, whose registry gives the Apps' versions "
+                                     "for meta.json; default PALE_RUNTIME")
+    q = actions.add_parser("manifest", help="write the package's manifest.json: tasks, dependencies, files")
+    q.add_argument("package")
+    q.add_argument("--id", help="the package's id (needed for a new manifest)")
+    q.add_argument("--version", help="the package's version (needed for a new manifest)")
+    q.add_argument("--runtime", help="checkout of the public repository; default PALE_RUNTIME")
+    q = actions.add_parser("evidence", help="copy runs into demo/<id>/evidence/ and index them")
+    q.add_argument("package")
+    q.add_argument("id", help="the task's id")
+    q.add_argument("runs", nargs="+", help="directories of runs")
+    q.add_argument("--type", choices=RUN_TYPES,
+                   help="the runs' type; default: from each record (the replayed reference: reference; another "
+                        "replayed solution or the agent that does nothing: grader-validation; else hinted or unhinted)")
+    q.add_argument("--scored", action="store_true", help="these runs are the scored batch")
+    q = actions.add_parser("check", help="check a package: manifest, files, and each task as the runner reads it")
+    q.add_argument("package")
+    q.add_argument("--delivery", action="store_true",
+                   help="also fail for what LifePack asks for that is not there (environment, evidence, ...)")
+    p.set_defaults(run=cmd_lifepack)
 
     p = sub.add_parser("run", help="run the task with a model as the agent")
     common(p)
@@ -630,8 +799,29 @@ def main(argv: Optional[List[str]] = None) -> int:
     p = sub.add_parser("grade", help="grade a run's record against the task's rubric")
     p.add_argument("run_dir", help="the directory a run was written to")
     p.add_argument("--task", help="the task directory; default: the one named in the record's run.json")
+    p.add_argument("--reward", metavar="PATH", help="also write Harbor's reward.json here: score (0 to 1) and pass "
+                                                    "(1 or 0); nothing when the run cannot be graded")
     judged(p)
     p.set_defaults(run=cmd_grade)
+
+    p = sub.add_parser("diff", help="what a run left different from another run of the task, record by record "
+                                    "(against a replay of the reference: what the agent changed beyond it)")
+    p.add_argument("run_dir", help="the directory of a run")
+    p.add_argument("--against", required=True, metavar="RUN",
+                   help="another run of the same task, such as a replay of the reference (pale-run replay)")
+    p.add_argument("--json", action="store_true", help="print the result as JSON")
+    p.set_defaults(run=cmd_diff)
+
+    p = sub.add_parser("judge", help="how often the judge agrees with people: a blind sheet of its questions, "
+                                     "and the comparison once people have answered them")
+    actions = p.add_subparsers(dest="action", required=True)
+    q = actions.add_parser("sheet", help="write the judge's questions of graded runs to a CSV, without its answers")
+    q.add_argument("runs", nargs="+", help="directories of graded runs, or of batches")
+    q.add_argument("--out", required=True, help="the CSV to write")
+    q = actions.add_parser("agreement", help="compare a filled sheet with the judge's answers")
+    q.add_argument("sheet", help="the CSV, with 'label' filled in (yes or no)")
+    q.add_argument("--json", action="store_true")
+    p.set_defaults(run=cmd_judge)
 
     p = sub.add_parser("validate", help="show that the reference earns a full score and doing nothing earns none")
     common(p)

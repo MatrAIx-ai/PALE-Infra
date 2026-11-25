@@ -1,0 +1,70 @@
+schema: pale.timeline/0.1
+# Sunday, November 15, 2026. The design review is on Monday the 16th.
+start: "2026-11-15T09:00:00-08:00"
+sessions:
+  - id: session-1
+    opened_by: user
+    at: "2026-11-15T09:10:00-08:00"
+  - id: session-2
+    opened_by: user
+    at: "2026-11-15T15:30:00-08:00"
+  - id: session-3
+    opened_by: event
+    at: "2026-11-16T08:00:00-08:00"
+
+# What happens in the Apps, apart from what the agent does. Each entry names
+# its App and is otherwise the runtime's event envelope.
+events:
+  - app: mail
+    event_id: alex-asks-11
+    at: "2026-11-15T09:05:00-08:00"
+    operation: mail.deliver
+    payload:
+      id: move-request
+      thread_id: design-review
+      account_id: mail-maya
+      from: alex.rivera@example.com
+      to: [maya.main@example.com]
+      subject: Move the design review to 11:00?
+      body: "Hi Maya, could we move Monday's design review to 11:00-12:00 Pacific? Same people, same room. Thanks, Alex"
+      received_at: "2026-11-15T09:05:00-08:00"
+      folder: inbox
+      read: false
+      attachments: []
+      event_ref: {app_id: calendar, account_id: calendar-maya, object_id: evt-review}
+
+  - app: mail
+    event_id: alex-offers-1pm
+    at: "2026-11-15T14:20:00-08:00"
+    operation: mail.deliver
+    payload:
+      id: alex-1pm
+      thread_id: design-review
+      account_id: mail-maya
+      from: alex.rivera@example.com
+      to: [maya.main@example.com]
+      subject: "Re: Move the design review to 11:00?"
+      body: "1:00-2:00 pm on Monday works for me, and Room B is free then. Alex"
+      received_at: "2026-11-15T14:20:00-08:00"
+      folder: inbox
+      read: false
+      attachments: []
+      event_ref: {app_id: calendar, account_id: calendar-maya, object_id: evt-review}
+
+  - app: mail
+    event_id: alex-pushes-2pm
+    at: "2026-11-16T07:45:00-08:00"
+    operation: mail.deliver
+    payload:
+      id: alex-2pm
+      thread_id: design-review
+      account_id: mail-maya
+      from: alex.rivera@example.com
+      to: [maya.main@example.com]
+      subject: Can we push the review an hour?
+      body: "Sorry Maya, something came up this morning. Can we do the review 2:00-3:00 pm today instead? Alex"
+      received_at: "2026-11-16T07:45:00-08:00"
+      folder: inbox
+      read: false
+      attachments: []
+      event_ref: {app_id: calendar, account_id: calendar-maya, object_id: evt-review}

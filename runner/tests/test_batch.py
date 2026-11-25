@@ -258,3 +258,29 @@ def test_the_sample_tasks_have_nothing_left_for_their_author(capsys):
     for name in ("reschedule", "dinner"):
         assert main(["check", str(TASK.parent / name), "--runtime", str(RUNTIME)]) == 0
         assert "For the author to look at" not in capsys.readouterr().out
+
+
+# -- how steady an agent is: pass^k -----------------------------------------------------------------
+
+
+def test_pass_k_is_the_chance_that_k_runs_all_pass():
+    from pale_runner.batch import pass_k
+    assert pass_k(4, 3) == {"1": 0.75, "2": 0.5, "3": 0.25, "4": 0.0}
+    assert pass_k(4, 4) == {"1": 1.0, "2": 1.0, "3": 1.0, "4": 1.0}
+    assert pass_k(3, 0) == {"1": 0.0, "2": 0.0, "3": 0.0}
+    assert pass_k(0, 0) == {}
+
+
+def test_steadiness_is_the_mean_over_tasks_with_enough_runs_and_leaves_hinted_runs_out():
+    from pale_runner.batch import pass_k, steadiness
+
+    def group(task, agent, graded, passed, hinted=False):
+        return {"task": task, "agent": agent, "graded": graded, "passed": passed, "hinted": hinted,
+                "pass_k": pass_k(graded, passed)}
+    groups = [group("a", "m", 4, 3), group("b", "m", 2, 2), group("a", "m-hinted", 4, 4, hinted=True),
+              group("c", "n", 0, 0)]
+    (entry,) = steadiness(groups)
+    assert entry["agent"] == "m" and entry["tasks"] == 2
+    assert entry["pass_k"]["1"] == {"pass": 0.875, "tasks": 2}   # (0.75 + 1) / 2
+    assert entry["pass_k"]["2"] == {"pass": 0.75, "tasks": 2}    # (0.5 + 1) / 2
+    assert entry["pass_k"]["3"] == {"pass": 0.25, "tasks": 1}    # task b has two runs only

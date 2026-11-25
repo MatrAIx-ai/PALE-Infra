@@ -5,7 +5,7 @@ from pathlib import Path
 
 from pale_runner.world import infra_revision, task_digest
 
-TASK = Path(__file__).resolve().parents[2] / "tasks" / "shed"
+TASK = Path(__file__).resolve().parents[2] / "fixtures" / "draft-layout" / "shed"
 
 
 def test_the_digest_changes_with_what_a_run_reads_and_not_with_the_rest(tmp_path):

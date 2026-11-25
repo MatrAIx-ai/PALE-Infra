@@ -1,0 +1,28 @@
+{
+  "schema": "pale.workspace/0.1",
+  "snapshot": "dinner-initial",
+  "start": "initial",
+  "virtual_now": "2026-11-19T18:00:00-08:00",
+  "apps": {
+    "contacts": {
+      "seed": "contacts/seed.json",
+      "version": "1.0.0",
+      "account": "contacts-maya"
+    },
+    "messages": {
+      "seed": "messages/seed.json",
+      "version": "1.0.0",
+      "account": "messages-maya"
+    },
+    "notes": {
+      "seed": "notes/seed.json",
+      "version": "1.0.0",
+      "account": "notes-maya"
+    },
+    "tasks": {
+      "seed": "tasks/seed.json",
+      "version": "1.0.0",
+      "account": "tasks-maya"
+    }
+  }
+}

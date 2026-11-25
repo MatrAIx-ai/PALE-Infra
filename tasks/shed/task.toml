@@ -10,13 +10,7 @@ name = "pale-dev/shed"
 description = "A volunteer cannot open the garden shed on Saturday; someone else has to be asked, and the group told who opens only once she has said yes."
 
 [metadata.pale]
-format = "0.1-draft"
+format = "lifepack-1.0"
 primary_domain = "Social & communities"
 provenance = "invented for this repository"
 apps = ["messages"]
-
-[[steps]]
-name = "session-1"
-
-[[steps]]
-name = "session-2"

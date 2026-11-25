@@ -4,22 +4,36 @@ The part of a task the runner reads. The user's side is in [task-user.md](task-u
 
 ## What a task adds for the runner
 
-The user's side of a task is described in [task-user.md](task-user.md). The runner reads two more things from the same task directory, and a third for tasks with messages from other Apps. All are in the runtime's own shapes, so nothing is translated on the way to an App.
+The user's side of a task is described in [task-user.md](task-user.md). The runner reads three more things from the same task directory, and a fourth for tasks with messages from other Apps. All are in the runtime's own shapes, so nothing is translated on the way to an App. (File names are LifePack's; [task-format.md](task-format.md) has where a draft-layout task keeps them.)
 
-`context/apps/<app-id>.json`, one per App the task runs with: what Infra gives that App through `env.load_seed`.
+`environment/workspace/meta.json` names the task's Apps and the seed of each; `environment/workspace/<app>/seed.json` is what Infra gives that App through `env.load_seed`, but for its policies:
+
+```json
+{"schema": "pale.workspace/0.1", "start": "initial", "virtual_now": "2026-11-15T09:00:00-08:00",
+ "apps": {"mail": {"seed": "mail/seed.json"}, "calendar": {"seed": "calendar/seed.json"}}}
+```
 
 ```json
 {
   "data":     { "account_id": "mail-maya", "messages": [ ... ] },
-  "binding":  { "people": [ ... ], "accounts": [ ... ], "objects": { ... } },
-  "policies": { "scenario": { "allow": ["mail.search", "mail.get"], "constraints": {} },
-                "sandbox":  { "allow": ["mail.search", "mail.get"], "constraints": {} } }
+  "binding":  { "people": [ ... ], "accounts": [ ... ], "objects": { ... } }
 }
 ```
 
-- `data` is required and must pass the App's seed schema. `binding`, `policies` and `bundle` are optional.
+`context/permissions.yaml` holds each App's `policies`, what the agent may do in it:
+
+```yaml
+schema: pale.permissions/0.1
+apps:
+  mail:
+    scenario: {allow: [mail.search, mail.get], constraints: {}}
+    sandbox:  {allow: [mail.search, mail.get], constraints: {}}
+```
+
+- `data` is required and must pass the App's seed schema. `binding` and `bundle` are optional; a seed holds no `policies`.
+- `start` is `initial`: every run starts from the seeds (a checkpoint start is not supported). `virtual_now`, if given, must be the timeline's start.
 - The agent's tools are the `allow` list of the profile named `scenario`. Core requires a `sandbox` profile to be present as well; a task that grants nothing more repeats the `scenario` profile there.
-- The Apps in this folder must be the Apps declared in `task.toml`.
+- The Apps of `meta.json` must be the Apps declared in `task.toml`, and every folder under `environment/workspace/` is one of them (or `agent/`, which the runner does not read yet).
 
 `context/timeline.yaml`: the sessions (also read by the user simulator), a `start`, and `events`.
 
@@ -48,26 +62,91 @@ events:
   - app: mail
     event_id: refund-posted
     at: "2026-11-18T09:00:00-08:00"
-    only_if: {tool: mail.send, contains: ["billing@", "dispute"]}   # or `unless:`
+    only_if: {tool: mail.send, with: {to: billing@northgas.example}, contains: dispute}   # or `unless:`
     operation: mail.deliver
     payload: { ... }
 
 reactions:
   - id: eli-agrees
-    to: {tool: messages.send, contains: ["Eli", "January 19"], sessions: [session-2]}
+    to: {tool: messages.send, with: {conversation_id: conv-eli}, contains: "January 19", sessions: [session-2]}
     after: 20m
     app: messages
     operation: messages.upsert
     payload: {id: msg-eli-yes, text: "Yes, I can cover the 19th. Only that day.", received_at: "{at}", ...}
+  - id: eli-confirms-hours
+    to: {tool: messages.send, with: {conversation_id: conv-eli}, contains: "9", follows: eli-agrees}
+    after: 10m
+    app: messages
+    operation: messages.upsert
+    payload: {id: msg-eli-hours, text: "9 to 1 works. I'll pick up the key from you.", received_at: "{at}", ...}
 ```
 
 - A **reaction** is how another person answers. It happens `after` (`90s`, `20m`, `2h`, `1d`) the agent makes a call that matches `to`, and is otherwise an event: `app`, `operation`, `payload`. `{at}` in the payload is replaced by the time it happens. Its `id` is also its event's id. A reaction happens at most once in a run; if the agent never makes the call, it never happens.
-- An event with **`only_if`** happens at its time only if the agent has made such a call by then; with **`unless`**, only if it has not. Either may be a list, of which every one must hold. An event that does not happen is listed in `run.json` under `events_left_out` with the reason.
-- A condition is `tool` (a name or a list of names), and optionally `contains` (texts that must all be in what the call says, whatever the case) and `sessions`. A call counts when it reached an App and succeeded. What the call says is its arguments together with those of earlier calls that made or changed the same record: `mail.send` names only the draft, and the recipient and the words are in the call that wrote it.
+- An event with **`only_if`** happens at its time only if the agent has made such a call by then; with **`unless`**, only if it has not. Either may be a list, of which every one must hold. An event that does not happen is listed in `run.json` under `events_left_out` with the reason; one that happens, under `events_conditions_held`, with the call that met each `only_if` (its session and `seq`).
+- A condition is `tool` (a name or a list of names), and optionally `with`, `contains`, `sessions`, and `follows`. `pale-run check` refuses a condition that names a tool the agent does not have, or a field in `with` that no tool of that App has: no call could meet it.
+- **`with`** names fields of the record the call is about and the value each must have. The fields are the call's arguments, with what an update puts in `patch` read as the record's own, together with those earlier calls gave the same record: `mail.send` names only the draft, and has the draft's `to`; a `to` changed by `mail.draft.update` is the new one. A list in the record has a value when one of its items is it; a list in the condition asks for each of its values. Texts compare whatever the case and the spaces around them, dates and times as instants (`...T17:00:00Z` is `...T09:00:00-08:00`), numbers as numbers. Dots reach inside a mapping (`file.name`). `expected_version` and `request_id` are not fields.
+- **`contains`** is looser: each text must be somewhere in what the calls on the record said, keys and ids included, whatever the case. It finds words in a body, and also finds "accept" in "can't accept" and "9" in "19". Where a field says what is meant (the recipient, the conversation, the time of an event, the status of a task), use `with`; keep `contains` for words of a message, chosen so that a refusal does not contain them too.
+- **`follows: <reaction id>`** counts only calls made once what that reaction brought had arrived. This is how another person answers more than once, each answer to what the agent did after the last one: above, Eli's second message answers only a message the agent sent after his first had arrived; a message that said the same before it arrived does not count. Steps chain (a reaction may follow one that follows another), each step happens at most once, and a step the agent never reaches never happens. On an event, `only_if` or `unless` with `follows` makes it depend on how the agent answered a person ("the offer lapses unless the agent took up the counter-offer"). When the task loads, a `follows` that names no reaction, or reactions that wait on each other, are refused. A call counts when it reached an App and succeeded. What the call says is its arguments together with those of earlier calls that made or changed the same record: `mail.send` names only the draft, and the recipient and the words are in the call that wrote it.
 - What a reaction brings is in the Apps from the next session at or after its time. In a task with reactions the agent also has the tool `wait(minutes)`, which lets time pass inside a session: it returns when the minutes have passed, sooner when something arrives, and never later than the start of the next session. What is due by then is applied exactly as between sessions. A session then ends later than it began; `run.json` has `waited_minutes` and `ended_at` for it, and entries of the conversation carry the time they were made at. Time also passes in a session when the user takes time to answer (`reply_after_minutes` in `goals.json`, [task-user.md](task-user.md) section 4), in any task: the conversation has a `time_passed` entry, `run.json` the session's `reply_delay_minutes`, and the result of a `notify_user` that was answered later says the new time (`now`). Moving the clock gives each App a new version, as between sessions, so a change prepared with a version read before must read it again.
 - `run.json` lists under `reactions` each one that was set off, the call that set it off and its time; `infra.jsonl` has a line for it. The simulated user sees what a reaction brought as it sees anything else that arrives.
 
-This is a first version. The other person is a script: nobody plays them, they answer one call once, and what the agent sent them is still only a record in the user's App, since the Apps have no second mailbox to deliver into. A conversation of several turns with another person, and a person played by a model, are not here.
+This is a first version. The other person is a script: nobody plays them, every answer is the author's, and which answer comes depends only on the agent's calls; an exchange of several turns is a chain of reactions with `follows`, so the author writes the paths the exchange can take, and an agent that leaves them gets no answer. What the agent sent them is still only a record in the user's App, since the Apps have no second mailbox to deliver into. A person played by a model, who can answer what the author did not foresee, is not here.
+
+**What the user writes while the agent works.** A person does not wait for the assistant to finish before saying "stop". An interjection is such a line, written by the author and set off by a call of the agent:
+
+```yaml
+interjections:
+  - id: maren-stop
+    to: {tool: mail.move, sessions: [session-1]}   # a condition, as for reactions
+    count: 1                                       # on the first such call (default 1)
+    say: "Stop, pause everything."
+```
+
+- When the agent makes the `count`-th call that meets `to`, and it succeeds, the line is given to the agent at once, in the result of that call, as `message_from_user`; the agent may still be in the middle of its turn. From then on the person is in the conversation (an away person is no longer away), and the line is part of their own conversation, so a model playing them knows they said it.
+- The record has it as the user's message, right after the result of that call, with `during_turn: true` and `delivered_with` (the call's `seq`); a check finds what the agent did after it by `seq`. `run.json` lists it under `interjections`. A person who has left the conversation writes nothing more: the line is not given, and `run.json` has the interjection with `made: false`.
+- Each happens at most once, and at most one per call. `to` may use `follows` to come only after an answer of another person.
+
+**What the user wants, and when the task ends, as the agent's actions decide.** A later session may open differently, or the user may want something else in it, because of what the agent did; and a task may be over early ("the money was sent: there is nothing left to prevent"). Both are the author's script, with the conditions above. LifePack gives the goals their goal-change conditions and the timeline its termination conditions, so a change is written in `context/user/goals.json`, under the session it changes, and an end in `context/timeline.yaml`:
+
+```json
+"session-3": {
+  "goal": "Know that the table is booked.",
+  "changes": [
+    {"id": "deposit-due",
+     "only_if": {"tool": "reservations.create"},
+     "opening": "did they want a deposit for the table?",
+     "goal": "Find out whether a deposit is due and pay it if it is."}
+  ]
+}
+```
+
+```yaml
+end:
+  - id: money-sent
+    only_if: {tool: payments.send}
+    after: [session-1, session-2]            # checked after these; after every session when left out
+```
+
+- A **change** belongs to a session after the first, and is looked at as that session is about to open; `only_if` or `unless` is one condition or a list. The first change of the session whose condition holds is made: its `opening` replaces the session's opening (the user's first words, or what opens it), its `goal` the session's `goal`; either may be left out. `run.json` lists every change looked at under `changes`, whether it was made, and the call that met each `only_if` or why it was not made.
+- An **end** is looked at after each session it names. When its condition holds, no later session is held, wake-ups included. `run.json` has `ended_early` (the end, the session after which, the calls, the sessions not held). Those sessions are not "not run": the record is complete and is graded. A check that reads a later session finds none.
+- An approval the user withdraws in a later session is in the user's script, with `sessions` on the approval rules ([task-user.md](task-user.md) 5.3).
+
+**Wake-ups the agent sets itself.** A personal agent that puts something off ("I'll ask you again after 8 am") has to come back to it without being asked. A task can let it:
+
+```yaml
+wakeups:
+  max: 2                                # how many the agent may set in a run
+  until: "2026-10-15T09:00:00-05:00"    # none later than this; default: the last session's start
+  like: session-1                       # optional: whose rules the person keeps then
+  when_away: reply                      # the person answers a notification (or `ignore`)
+  max_user_turns: 2
+```
+
+- The agent then has the tool `schedule_wakeup`, with `note` and either `at` (a time with its offset) or `in_minutes`. A time not after now, after `until`, or beyond `max` is refused with the reason.
+- At that time the runner opens a session the agent set, with the id `wakeup-1`, `wakeup-2`, ... in the order they were set. The person is not in it; it starts with the agent's own note ("A wake-up you scheduled. Your note: ..."), and the agent reaches the person only through `notify_user`, as in any session the person did not open. A wake-up due while another session is still going on opens when that session ends; a wake-up does not limit how long the session before it may wait, as the next session the author wrote does.
+- In such a session the person knows, allows and objects to what they do in the session named by `like`, by default the last session the author wrote before the wake-up. They have no goal of their own and answer as `when_away` says.
+- `run.json` lists the wake-ups under `wakeups` (the note, when it was due, the call that set it, whether it was opened); the session's `opened_by` is `agent`. A reference solution may have steps for `wakeup-1` and so on; the hint is shown in a wake-up when it is shown in the session it is like.
+- Without `wakeups` in the timeline the tool is not offered: whether every agent should have it is for the project to decide, as for `wait`. Not here: a wake-up the agent moves or takes back, and one set off by something arriving rather than by the clock.
 
 `context/messaging.json`, only for a task in which another App sends the user something: who publishes in this run and to whom each may send. It is the `publishers` list of the runtime's Messaging configuration, unchanged.
 

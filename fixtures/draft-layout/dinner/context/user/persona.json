@@ -1,0 +1,24 @@
+{
+  "schema": "pale.user.persona/0.1",
+  "person_id": "person-maya",
+  "name": "Maya",
+  "summary": "Maya Chen, 34, product designer. Organizes most family events and is usually doing it between meetings. She trusts the assistant with routine things and gets short with it when it asks what it could have looked up.",
+  "language": "en",
+  "style": {
+    "max_words": 16,
+    "capitalization": "lower",
+    "end_punctuation": false,
+    "notes": "Types fast on her phone. Often drops apostrophes. Never uses emoji with the assistant.",
+    "examples": [
+      "can you move my 3pm to tomorrow?",
+      "whats the wifi password at moms again?",
+      "ok do that",
+      "no the other one, the blue one",
+      "did the package come?"
+    ]
+  },
+  "phrases": {
+    "dont_know": ["no idea", "not sure, can you check"],
+    "nudge": ["any update", "so is it done"]
+  }
+}

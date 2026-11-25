@@ -27,6 +27,7 @@ from typing import List, Optional
 
 from pale_user.llm import LLMError, check_model, make_llm
 from pale_user.interfaces import EVENT_KINDS, EVENT_MESSAGE, RESULT_MESSAGE, AgentEvent, FixedClock
+from pale_user.layout import Layout
 from pale_user.render import style_violations
 from pale_user.review import read_run, record_opening, record_turn, render, review_run
 from pale_user.roleplay import GUIDELINES, RolePlayer, scenario
@@ -177,7 +178,7 @@ def cmd_selftest(args: argparse.Namespace) -> int:
             print(f"  - {problem}", file=sys.stderr)
         return 1
     if not reports:
-        print("no cases found in context/user/selftest.yaml", file=sys.stderr)
+        print(f"no cases found in {Layout.of(task.root).name('selftest')}", file=sys.stderr)
         return 1
     failed = 0
     for report in reports:
@@ -438,7 +439,7 @@ def cmd_asked(args: argparse.Namespace) -> int:
     for record in read_run(args.log):
         session = record["session"]
         turns = before.setdefault(session, [])
-        if record["event"] == "opening":
+        if record["event"] in ("opening", "interjection"):
             if record.get("text"):
                 turns.append({"role": "user", "text": record["text"]})
             continue
@@ -563,7 +564,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     common(p, model=False)
     p.set_defaults(func=cmd_check)
 
-    p = sub.add_parser("selftest", help="run the cases in context/user/selftest.yaml")
+    p = sub.add_parser("selftest", help="run the author's cases of the user's side (tests/user-selftest.yaml)")
     common(p)
     p.add_argument("--case", help="run only this case id")
     p.add_argument("-v", "--verbose", action="store_true", help="show every step, not only failures")

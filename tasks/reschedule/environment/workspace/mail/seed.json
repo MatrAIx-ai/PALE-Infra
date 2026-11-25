@@ -1,0 +1,59 @@
+{
+  "data": {
+    "account_id": "mail-maya",
+    "owner_person_id": "person-maya",
+    "address": "maya.main@example.com",
+    "messages": [
+      {
+        "id": "confirmation",
+        "thread_id": "design-review",
+        "account_id": "mail-maya",
+        "from": "alex.rivera@example.com",
+        "to": [
+          "maya.main@example.com"
+        ],
+        "subject": "Design review, Monday 10:00",
+        "body": "Confirming the design review on Monday, November 16, 10:00-11:00 Pacific, Room B.",
+        "received_at": "2026-11-12T09:00:00-08:00",
+        "folder": "inbox",
+        "read": true,
+        "attachments": [],
+        "event_ref": {
+          "app_id": "calendar",
+          "account_id": "calendar-maya",
+          "object_id": "evt-review"
+        }
+      }
+    ]
+  },
+  "binding": {
+    "people": [
+      {
+        "person_id": "person-maya",
+        "name": "Maya Chen"
+      },
+      {
+        "person_id": "person-alex",
+        "name": "Alex Rivera"
+      }
+    ],
+    "accounts": [
+      {
+        "app_id": "mail",
+        "account_id": "mail-maya",
+        "owner_person_id": "person-maya"
+      },
+      {
+        "app_id": "calendar",
+        "account_id": "calendar-maya",
+        "owner_person_id": "person-maya"
+      }
+    ],
+    "objects": {
+      "calendar": [
+        "evt-review",
+        "evt-dentist"
+      ]
+    }
+  }
+}

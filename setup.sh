@@ -3,7 +3,8 @@
 #   1. checks Python (3.10 or later) and Node.js (18 or later);
 #   2. makes the Python environment in .venv if it is not there;
 #   3. fetches the public runtime at the commit named in
-#      runner/runtime.lock.json into .upstream/runtime;
+#      runner/runtime.lock.json into .upstream/runtime (and an older one,
+#      for one test, into .upstream/older);
 #   4. loads the sample tasks that have App data into the real Apps as a check.
 # It can be run again at any time. It changes nothing outside this repository.
 set -eu
@@ -41,23 +42,27 @@ say "python:  $venv/bin/python ($("$venv/bin/python" --version 2>&1))"
 # -- the public runtime, at the pinned commit -----------------------------------
 read_lock() { "$venv/bin/python" -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$root/runner/runtime.lock.json" "$1"; }
 repository="$(read_lock repository)"
+# checkout FOLDER COMMIT: the public repository at COMMIT in FOLDER, fetched only if it is not there.
+checkout() {
+  if [ "$(git -C "$1" rev-parse HEAD 2>/dev/null || true)" != "$2" ]; then
+    say "runtime: fetching $2"
+    mkdir -p "$1"
+    [ -d "$1/.git" ] || git -C "$1" init --quiet
+    git -C "$1" fetch --quiet --depth 1 "$repository" "$2" || fail "could not fetch $2 from $repository"
+    git -C "$1" -c advice.detachedHead=false checkout --quiet --force FETCH_HEAD
+  fi
+  [ "$(git -C "$1" rev-parse HEAD)" = "$2" ] || fail "$1 is not at $2"
+}
 commit="$(read_lock commit)"
 runtime="$root/.upstream/runtime"
-if [ "$(git -C "$runtime" rev-parse HEAD 2>/dev/null || true)" != "$commit" ]; then
-  say "runtime: fetching $commit"
-  mkdir -p "$runtime"
-  [ -d "$runtime/.git" ] || git -C "$runtime" init --quiet
-  git -C "$runtime" fetch --quiet --depth 1 "$repository" "$commit" \
-    || fail "could not fetch $commit from $repository"
-  git -C "$runtime" -c advice.detachedHead=false checkout --quiet --force FETCH_HEAD
-fi
-[ "$(git -C "$runtime" rev-parse HEAD)" = "$commit" ] || fail "$runtime is not at $commit"
+checkout "$runtime" "$commit"
 say "runtime: $runtime at $(printf '%s' "$commit" | cut -c1-7) (runtime $(read_lock runtime_version))"
+# An older runtime, for one test only (runtime.lock.json, older_note).
+checkout "$root/.upstream/older" "$(read_lock older_commit)"
+say "runtime: $root/.upstream/older at $(read_lock older_commit | cut -c1-7), for the tests"
 
 # -- a check on the real Apps -----------------------------------------------------
 for task in "$root"/tasks/*/; do
-  # A task with only the user's side has nothing to load into the Apps.
-  [ -d "$task/context/apps" ] || continue
   PALE_NODE="$node" PALE_RUNTIME="$runtime" "$root/runner/pale-run" check "$task" >/dev/null \
     || fail "the sample task $task does not load; run: runner/pale-run check $task"
   say "check:   $(basename "$task") loads and its timeline can be walked"

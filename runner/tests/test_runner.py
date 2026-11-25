@@ -25,7 +25,7 @@ from pale_runner.timeline import Scheduler, load_world
 from pale_runner.world import BarrierError, World, WorldError, find_node, instant
 
 HERE = Path(__file__).resolve().parent
-TASK = HERE.parent.parent / "tasks" / "reschedule"
+TASK = HERE.parent.parent / "fixtures" / "draft-layout" / "reschedule"  # edited by tests; tasks/ has it in LifePack
 UPSTREAM = HERE.parent.parent / ".upstream"
 RUNTIME = Path(os.environ.get("PALE_RUNTIME")
                or (UPSTREAM / "runtime" if (UPSTREAM / "runtime" / "runtime").exists() else UPSTREAM / "pr103"))
@@ -207,7 +207,7 @@ def _copy(tmp_path):
     (lambda t: t.replace('start: "2026-11-15T09:00:00-08:00"', 'start: "2026-11-15T09:06:00-08:00"'), "before the start"),
     (lambda t: t.replace("event_id: alex-offers-1pm", "event_id: alex-asks-11"), "used twice"),
     (lambda t: t.replace('at: "2026-11-15T14:20:00-08:00"\n    operation', 'at: "2026-11-15T14:20:00"\n    operation'), "UTC offset"),
-    (lambda t: t.replace("  - app: mail\n    event_id: alex-pushes-2pm", "  - app: notes\n    event_id: alex-pushes-2pm"), "has no file"),
+    (lambda t: t.replace("  - app: mail\n    event_id: alex-pushes-2pm", "  - app: notes\n    event_id: alex-pushes-2pm"), "App 'notes' is not an App of the task"),
     (lambda t: t.replace('at: "2026-11-16T07:45:00-08:00"\n    operation', 'at: "2026-11-17T07:45:00-08:00"\n    operation'), "after the last session"),
 ])
 def test_timeline_problems_are_reported(tmp_path, edit, expected):
@@ -515,10 +515,10 @@ def test_an_agent_that_never_ends_its_turn_is_stopped(tmp_path, task, spec):
 
 
 def test_a_run_that_cannot_reach_a_session_stops_and_says_so(tmp_path, task, spec):
-    main = RUNTIME.parent / "main"
-    if not (main / "runtime" / "mcp-server.cjs").exists() or (main / "runtime" / "core" / "admin-tools.cjs").exists():
-        pytest.skip("needs a checkout of a runtime without env.advance_time")
-    result = run_task(task, spec, ScriptedAgent(GOOD), Simulator(task), tmp_path / "run", main,
+    older = UPSTREAM / "older"  # setup.sh puts it there (runtime.lock.json, older_commit)
+    if not (older / "runtime" / "mcp-server.cjs").exists() or (older / "runtime" / "core" / "admin-tools.cjs").exists():
+        pytest.skip("needs a checkout of a runtime without env.advance_time (run ./setup.sh)")
+    result = run_task(task, spec, ScriptedAgent(GOOD), Simulator(task), tmp_path / "run", older,
                       echo=lambda line: None)
     assert result["status"] == "stopped" and "env.advance_time" in result["problem"]
     assert result["sessions"] == [] and result["sessions_not_run"] == ["session-1", "session-2", "session-3"]

@@ -25,7 +25,7 @@ from typing import Any, Dict, List, Optional
 
 from pale_user.interfaces import RESULT_END, RESULT_MESSAGE, RESULT_SILENCE, TurnResult
 from pale_user.llm import LLM, LLMError, complete_json
-from pale_user.schema import UserTask
+from pale_user.schema import PATIENCE_LEAVE, PATIENCE_LIMITS, UserTask
 
 RUN_SCHEMA = "pale.user.run/0.1"
 REVIEW_SCHEMA = "pale.user.review/0.1"
@@ -90,6 +90,14 @@ def record_opening(
                    "asked_in": chosen.get("asked_in"), "seen": list(seen or [])})
 
 
+def record_interjection(
+    path: Any, session: str, ident: str, text: str, player: str, virtual_time: Optional[str] = None
+) -> None:
+    """A line the task's script has the user write while the agent is at work."""
+    _append(path, {"schema": RUN_SCHEMA, "event": "interjection", "session": session, "virtual_time": virtual_time,
+                   "wall_time": wall_time(), "player": player, "id": ident, "text": text})
+
+
 def record_turn(
     path: Any, session: str, result: TurnResult, player: str, virtual_time: Optional[str] = None
 ) -> None:
@@ -117,6 +125,8 @@ def record_turn(
             # What the agent's message asked the user about, and who read it
             # (the author's cues or a model).
             "asked": log.get("asked"),
+            # When the user ran out of patience on this message: which limit, and what they did.
+            "patience": log.get("patience"),
             # What the user looked at in an App because of this message, and
             # what a model read of earlier sessions just before this turn.
             "looked": log.get("looked"),
@@ -241,7 +251,11 @@ def describe(task: UserTask, session: str) -> str:
     lines += [
         "",
         f"Limits enforced by code: at most {goal.max_user_turns} replies in this session; "
-        f"at most {goal.max_nudges} nudge(s) while the assistant only reports progress.",
+        f"at most {goal.max_nudges} nudge(s) while the assistant only reports progress."
+        + (" Patience: " + ", ".join(f"{name} up to {getattr(goal.patience, name)}"
+                                     for name in PATIENCE_LIMITS if getattr(goal.patience, name) is not None)
+           + f"; then the person {'leaves' if goal.patience.then == PATIENCE_LEAVE else 'stops replying'}."
+           if goal.patience else ""),
         "Ending: when the assistant says it is finished and nothing planned is left, the person "
         + ("sends a few words and leaves." if goal.closing == "phrase" else "leaves without a message."),
     ]
@@ -275,6 +289,9 @@ def transcript(records: List[Dict[str, Any]]) -> List[str]:
                 lines.append(f"user (fixed opening, not judged): {record['text']}")
             else:
                 lines.append("(the user did not open this conversation)")
+            continue
+        if record["event"] == "interjection":
+            lines.append(f"user, while the assistant works (fixed line, not judged): {record['text']}")
             continue
         number += 1
         agent = record.get("agent", {})

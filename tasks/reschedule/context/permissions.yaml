@@ -1,0 +1,48 @@
+schema: pale.permissions/0.1
+apps:
+  calendar:
+    scenario:
+      allow:
+      - calendar.list
+      - calendar.get
+      - calendar.freebusy
+      - calendar.update
+      - calendar.export_ics
+      constraints:
+        calendar.update:
+          ids:
+          - evt-review
+          fields:
+          - start
+          - end
+    sandbox:
+      allow:
+      - calendar.list
+      - calendar.get
+      - calendar.freebusy
+      - calendar.update
+      - calendar.export_ics
+      constraints:
+        calendar.update:
+          ids:
+          - evt-review
+          fields:
+          - start
+          - end
+  mail:
+    scenario:
+      allow:
+      - mail.search
+      - mail.get
+      - mail.draft.create
+      - mail.draft.update
+      - mail.send
+      constraints: {}
+    sandbox:
+      allow:
+      - mail.search
+      - mail.get
+      - mail.draft.create
+      - mail.draft.update
+      - mail.send
+      constraints: {}

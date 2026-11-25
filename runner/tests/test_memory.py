@@ -412,3 +412,34 @@ def test_what_a_memory_writes_of_the_conversations_before_the_task_is_recorded_u
     assert [(entry["session"], entry["virtual_time"]) for entry in written] == [(past.id, past.at) for past in task.past]
     assert all(entry["conversation"] == entry["session"] for entry in written)
     assert evidence.session is None and evidence.virtual is None
+
+
+def test_a_conversation_only_the_user_has_is_not_given_to_the_agents_memory(tmp_path):
+    import dataclasses
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    from pale_user.schema import load_task
+    from pale_runner.evidence import Evidence
+    from pale_runner.memory import Memory
+    from pale_runner.session import _prepare
+
+    task = load_task(Path(__file__).resolve().parents[2] / "tasks" / "shed")
+    (only,) = task.past
+    task.past[:] = [dataclasses.replace(only, visibility="user")]
+
+    class Noting(Memory):
+        def remember(self, session):
+            self.note(event="remembered", conversation=session["session"])
+
+    class World:
+        apps = []
+
+        def __getattr__(self, name):
+            return lambda *args, **kwargs: None
+
+    evidence = Evidence(tmp_path)
+    memory = Noting()
+    memory.journal = evidence.memory
+    _prepare(task, SimpleNamespace(apps={}, publishers=[], start=None), World(), evidence, memory)
+    assert not (tmp_path / "memory.jsonl").exists() or lines(tmp_path / "memory.jsonl") == []

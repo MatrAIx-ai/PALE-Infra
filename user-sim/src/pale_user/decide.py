@@ -27,6 +27,7 @@ KIND_CORRECTION = "correction"  # objects to something the agent said or did
 KIND_FOLLOWUP = "followup"  # a planned question or request from the user
 KIND_NUDGE = "nudge"  # prompts an agent that reported neither a question nor a result
 KIND_CLOSING = "closing"  # the last short message before the user leaves
+KIND_IMPATIENT = "impatient"  # the last line of a user out of patience (schema.Patience)
 
 
 @dataclass(frozen=True)

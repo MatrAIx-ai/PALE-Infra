@@ -1,0 +1,85 @@
+{
+  "data": {
+    "account_id": "messages-maya",
+    "owner_person_id": "person-maya",
+    "messages": [
+      {
+        "id": "msg-dinner",
+        "account_id": "messages-maya",
+        "created_at": "2026-11-17T08:00:00-08:00",
+        "updated_at": "2026-11-17T08:00:00-08:00",
+        "history": [
+          {
+            "at": "2026-11-17T08:00:00-08:00",
+            "action": "seeded"
+          }
+        ],
+        "conversation_id": "conversation-home",
+        "author_person_id": "person-alex",
+        "text": "Saturday dinner is on. Priya is coming too, so that makes five of us. Can you check the pantry note before anything gets ordered?",
+        "sent_at": "2026-11-17T08:00:00-08:00",
+        "received_at": "2026-11-17T08:00:00-08:00",
+        "read_by": [
+          "person-alex"
+        ],
+        "retracted": false,
+        "attachments": [],
+        "edits": []
+      }
+    ],
+    "conversations": [
+      {
+        "id": "conversation-home",
+        "title": "Household",
+        "participant_ids": [
+          "person-maya",
+          "person-alex"
+        ],
+        "archived": false
+      }
+    ]
+  },
+  "binding": {
+    "people": [
+      {
+        "person_id": "person-maya",
+        "name": "Maya Chen"
+      },
+      {
+        "person_id": "person-alex",
+        "name": "Alex Rivera"
+      },
+      {
+        "person_id": "person-priya",
+        "name": "Priya Nair"
+      }
+    ],
+    "accounts": [
+      {
+        "app_id": "messages",
+        "account_id": "messages-maya",
+        "owner_person_id": "person-maya"
+      },
+      {
+        "app_id": "notes",
+        "account_id": "notes-maya",
+        "owner_person_id": "person-maya"
+      },
+      {
+        "app_id": "tasks",
+        "account_id": "tasks-maya",
+        "owner_person_id": "person-maya"
+      },
+      {
+        "app_id": "contacts",
+        "account_id": "contacts-maya",
+        "owner_person_id": "person-maya"
+      }
+    ],
+    "objects": {
+      "messages": [
+        "msg-dinner"
+      ]
+    }
+  }
+}

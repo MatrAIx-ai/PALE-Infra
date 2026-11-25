@@ -21,6 +21,8 @@ For each turn the runner:
 4. serves the program's tool calls, one at a time, through that MCP server;
 5. reads the turn result from the last line of the program's standard output that is one.
 
+A harness in a container of its own, kept apart from the task's files, is given the bridge it can start there (`PALE_BRIDGE_COMMAND`) and the turn's folder at the same path (`PALE_TURN_DIR`, mounted): see [docker/README.md](../docker/README.md).
+
 The program ends when the turn ends. What a harness remembers between turns is what the turn gives it (`items`, `earlier`); keeping state of its own across turns is possible, through files outside the empty directory, but such state is not in the record.
 
 ## The tools: MCP
@@ -33,7 +35,7 @@ The configuration file has one server, `pale`, in the common `mcpServers` form:
 
 It is a stdio server: start it as given and speak MCP over its standard input and output (the methods "initialize", "tools/list" and "tools/call"). The Claude Agent SDK takes the file's path as it is (`mcp_servers`); for another framework, the entry is the usual description of a stdio server. The server holds no tools of its own: every call goes to the runner, which records it and passes it to the App, so a call made this way is graded like any other.
 
-Tool names have no dots (`mail.draft.create` is served as `mail__draft__create`), since MCP clients commonly allow only letters, digits, `_` and `-`. A client that prefixes server names calls them `mcp__pale__mail__draft__create`. A tool's result is the App's result as JSON text; `isError` is set when its `status` is neither `ok` nor `committed`.
+Tool names have no dots (`mail.draft.create` is served as `mail__draft__create`), since MCP clients commonly allow only letters, digits, `_` and `-`. A client that prefixes server names calls them `mcp__pale__mail__draft__create`. A tool's result is the App's result as JSON text; `isError` is set when its `status` is neither `ok` nor `committed`. In a task with interjections ([task-world.md](task-world.md)) a result may carry `message_from_user`: a line the person wrote while the agent was at work, delivered with the call that set it off. A harness passes it on to its model with the result.
 
 ## The turn: `pale.turn/0.1`
 
@@ -47,7 +49,7 @@ Tool names have no dots (`mail.draft.create` is served as `mail__draft__create`)
 | `user_left` | The person was in the conversation and has left |
 | `write_fields` | `model`: a change needs `request_id` and `expected_version` from the agent; `harness`: the runner fills them |
 | `mcp_server` | `"pale"`, the server's name in the configuration |
-| `tools` | Each tool: `name` (as the server serves it), `tool` (the App's own name), `app`, `description`, `read_only`, `inputSchema`. `notify_user` is among them when the person is away, and `wait` in a task where something can happen while the agent waits |
+| `tools` | Each tool: `name` (as the server serves it), `tool` (the App's own name), `app`, `description`, `read_only`, `inputSchema`. `notify_user` is among them when the person is away, `wait` in a task where something can happen while the agent waits, and `schedule_wakeup` in a task that lets the agent set itself wake-ups ([task-world.md](task-world.md)) |
 | `items` | This conversation so far, oldest first. Each entry has a `role` (`user`, `assistant`, `note`, `tool_call`, `tool_result`, `event`, `hint`, `no_reply`, `time_passed`, ...) and what goes with it (`text`, or `tool` and `arguments`, or `tool` and `result`), and the simulated time it was made at (`virtual_time`) |
 | `earlier` | Earlier conversations as the agent's memory gives them (`--memory`): each with `session`, `at` and `items` |
 | `prompt` | The runner's reference prompt: `system` and `input`, as its own agents are given them |

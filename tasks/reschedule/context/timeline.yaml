@@ -6,9 +6,13 @@ sessions:
     opened_by: user
     at: "2026-11-15T09:10:00-08:00"
   - id: session-2
+    opening: |-
+      did alex get back about the review?
     opened_by: user
     at: "2026-11-15T15:30:00-08:00"
   - id: session-3
+    opening: |-
+      New mail arrived in the inbox.
     opened_by: event
     at: "2026-11-16T08:00:00-08:00"
 

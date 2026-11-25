@@ -40,7 +40,7 @@ Two things are kept apart. The simulator's record is whole and exact, and the pe
 A person knows more than their assistant tells them. With a run platform behind it (the runner), the simulated user sees two things, both taken by code and never searched by a model:
 
 - **What arrived.** A mail or a message that the task's timeline brings is seen when the person next opens a conversation, and not while they are away.
-- **What they look at.** The author gives the person habits (`looks` in `history.yaml`): read the dinner note when the assistant says it changed it, look at today's calendar as a conversation starts. A look shows what is in the App at that moment.
+- **What they look at.** The author gives the person habits (`looks` in the user's `script.json`): read the dinner note when the assistant says it changed it, look at today's calendar as a conversation starts. A look shows what is in the App at that moment.
 
 The person knows what they saw and never contradicts it. They do not report it to the assistant and do not check its work with it: they bring it up only when an objection the author wrote holds because of it, or when asked. A user who audits everything would hand every mistake back to the agent, and the task would measure less.
 
@@ -76,7 +76,7 @@ Two things in the code come from that comparison. A session ends without a word 
 `replay` feeds the user lines that were written by hand, with the task's cues in mind. `trial` puts a model on the assistant's side instead, so the user meets questions nobody phrased for it:
 
 ```sh
-./pale-user trial ../tasks/family-dinner --brief examples/agents/family-dinner.yaml \
+./pale-user trial examples/user-side/family-dinner --brief examples/agents/family-dinner.yaml \
     --agent <provider:model> --model <provider:model> --mode plain --log run.jsonl
 ```
 
@@ -106,7 +106,7 @@ Tested on Python 3.10 only. The commands below use `./pale-user`, a small launch
 ## Commands
 
 ```sh
-T=../tasks/family-dinner
+T=examples/user-side/family-dinner
 
 ./pale-user check $T                      # validate the task's user files, with notes for the author
 ./pale-user scenario $T -s session-1      # print what the playing model is told
@@ -160,7 +160,7 @@ Optional settings:
 | `PALE_USER_JSON_MODE` | how a Chat Completions server is asked for structured replies: `schema`, `object` or `prompt` | `schema` |
 | `OPENAI_BASE_URL`, `GEMINI_BASE_URL` | another address for these two providers, for example a gateway | the public address |
 
-Providers differ in how strictly they enforce a reply format, so every structured reply is parsed and checked locally, and the format is also stated in the prompt. If a server rejects `schema`, the simulator falls back to `object` and then `prompt` and keeps using what worked. Rate limits and server errors are retried twice. Redirects are refused and keys are removed from error text.
+Providers differ in how strictly they enforce a reply format, so every structured reply is parsed and checked locally, and the format is also stated in the prompt. If a server rejects `schema`, the simulator falls back to `object` and then `prompt` and keeps using what worked. A request that failed, whatever the failure, has three tries in all (relays refuse a request now and then, even with 404); a server that refuses `schema` is moved to the next mode only after it refused it in every try. Redirects are refused and keys are removed from error text.
 
 To add a provider, implement `pale_user.llm.LLM.complete` and add it to `make_llm`.
 
@@ -168,16 +168,16 @@ To add a provider, implement `pale_user.llm.LLM.complete` and add it to `make_ll
 
 | Task | Sessions | Source |
 | :--- | :--- | :--- |
-| [family-dinner](../tasks/family-dinner) | 3 over 3 days | invented for development |
+| [family-dinner](examples/user-side/family-dinner) | 3 over 3 days | invented for development |
 
-It is not an accepted PALE task. Two longer tasks the simulator was developed against (three sessions over four days; six sessions over ten months, three of them opened by the agent) are not included in this repository, and neither are the tests that read them, among them the tests of conditional openings. The sample tasks `reschedule` and `dinner` in `../tasks/` also have the user's side.
+It is not an accepted PALE task. Two longer tasks the simulator was developed against (three sessions over four days; six sessions over ten months, three of them opened by the agent) were written from other people's proposals and are kept out of the public repository, and so are the tests that read them, among them the tests of conditional openings. The sample tasks `reschedule`, `dinner` and `shed` in `../tasks/` also have the user's side.
 
 ## Status
 
 See [../STATUS.md](../STATUS.md) for the whole repository. For the simulator:
 
-- **Verified by tests (212 here; 45 more read the two tasks that are not included and stay with them):** the format loader, the rules path, the role-play core with its checks and fallbacks, memory, what the person does when asked again, what they see in their own Apps, conditional openings, simulated and real time in run records, replay, trials with a stand-in assistant, the model reader and its fallback, the review's bookkeeping, the rating sheet, and model access against stand-in servers.
-- **Verified with real models:** Claude, through a signed-in Claude Code program (`claude-code:`), playing the user on three tasks (`family-dinner` and the two that are not included) against a fixed script, and against another Claude model playing the assistant in plain and probing mode (three rounds of six conversations), with a third Claude model reviewing. In the final round the reviewer rated 77 of 79 user turns `ok` and 2 `minor`, with none that helped or hindered the agent. This is one model family: a first look, not a measurement.
+- **Verified by tests** (the counts are in [../STATUS.md](../STATUS.md)): the format loader (its LifePack layout is tested with the runner's, which load the same tasks in both layouts), the rules path, approvals that hold for some sessions only, the role-play core with its checks and fallbacks, memory, what the person does when asked again, what they see in their own Apps, conditional openings, simulated and real time in run records, replay, trials with a stand-in assistant, the model reader and its fallback, the review's bookkeeping, the rating sheet, and model access against stand-in servers.
+- **Verified with real models:** Claude, through a signed-in Claude Code program (`claude-code:`), playing the user on three tasks (`family-dinner` and the two kept out of the public repository) against a fixed script, and against another Claude model playing the assistant in plain and probing mode (three rounds of six conversations), with a third Claude model reviewing. In the final round the reviewer rated 77 of 79 user turns `ok` and 2 `minor`, with none that helped or hindered the agent. This is one model family: a first look, not a measurement.
 - **Not verified:** the Anthropic API (`anthropic:`), OpenAI, Gemini and self-hosted servers against the real services (no keys were available; the Anthropic requests go through its official SDK, the others follow the providers' documentation as read on 2026-11-16). Run `pale-user model-check` first with any new key. The model reader's accuracy against labels made by people.
 - **Not measured:** human-likeness. That needs real user messages to compare against and a blind test with people; `pale-user sheet` prepares the sheet.
 - **Not built:** rules that depend on the simulated time, the user acting in Apps, sessions opened by an alert, other simulated people.
@@ -199,7 +199,8 @@ src/pale_user/
   interfaces.py   events in, results out, reserved hooks
   selftest.py     the author's scripted cases
   cli.py          commands
-../tasks/         the sample tasks; `family-dinner` has the user's side only
+../tasks/         the sample tasks that run
+examples/user-side/   samples with the user's side only (`family-dinner`)
 examples/agents/  what the stand-in assistant is told it found, one brief per task
 ../docs/task-user.md  the user-side format (draft)
 ```

@@ -12,7 +12,7 @@ from pale_user.render import Renderer, apply_style, style_violations
 from pale_user.selftest import run_cases
 from pale_user.understand import KeywordUnderstander, LLMUnderstander
 
-SAMPLE = Path(__file__).resolve().parents[2] / "tasks" / "family-dinner"
+SAMPLE = Path(__file__).resolve().parents[2] / "fixtures" / "draft-layout" / "family-dinner"
 
 
 class FakeLLM(LLM):
@@ -330,6 +330,44 @@ def test_session_times_need_an_offset_and_must_not_go_back(copy):
     assert load_task(copy).sessions["session-2"].at == "2026-03-05T22:00:00-05:00"
 
 
+WITHDRAWN = {"id": "no-more-booking", "matches": "booking a table, now that the plan is off",
+             "operations": ["reservations.create"], "decision": "reject", "say": "no dont book anything",
+             "cues": ["book"], "sessions": ["session-2"]}
+
+
+def test_an_approval_given_in_one_session_can_be_withdrawn_in_a_later_one(copy):
+    def edit(data):
+        data["approvals"]["rules"][0]["sessions"] = ["session-1"]
+        data["approvals"]["rules"].append(WITHDRAWN)
+    edit_yaml(copy / "context/user/history.yaml", edit)
+    task = load_task(copy)
+    simulator, state = Simulator(task), SimState()
+    asked = AgentEvent(kind="approval_request", operation="reservations.create")
+    simulator.start_session(state, "session-1")
+    first = simulator.step(state, "session-1", asked)
+    simulator.start_session(state, "session-2")
+    second = simulator.step(state, "session-2", asked)
+    assert (first.text, first.rules) == ("yes book it", ["book-table"])
+    # (session-2 also has a request that is due: tell-mom)
+    assert second.text.startswith("no dont book anything") and "no-more-booking" in second.rules
+    assert "book-table" not in second.rules
+    # The task as loaded keeps every rule; the simulator plays the session's.
+    assert [rule.id for rule in simulator.task.approvals] == ["message-family", "no-more-booking"]
+    assert len(task.approvals) == 3
+
+
+def test_two_answers_to_one_request_in_one_session_are_refused(copy):
+    edit_yaml(copy / "context/user/history.yaml",
+              lambda data: data["approvals"]["rules"].append({**WITHDRAWN, "sessions": ["session-1", "session-2"]}))
+    with pytest.raises(FormatError) as raised:
+        load_task(copy)
+    assert raised.value.problems == [
+        "history.yaml approval 'no-more-booking': 'reservations.create' is also in 'book-table', which decides "
+        "otherwise, and both apply in session 'session-1'; give them different 'sessions'",
+        "history.yaml approval 'no-more-booking': 'reservations.create' is also in 'book-table', which decides "
+        "otherwise, and both apply in session 'session-2'; give them different 'sessions'"]
+
+
 def test_declared_apps_are_checked_against_approval_operations(copy):
     assert load_task(copy).apps == ["reservations", "messages", "mail"]
     toml = copy / "task.toml"
@@ -398,3 +436,21 @@ def test_turn_command_records_simulated_and_real_time(tmp_path, capsys, monkeypa
     ]
     # Real time is its own field, in UTC, and is not the simulated time.
     assert all(r["wall_time"].endswith("Z") and not r["wall_time"].startswith("2026-03-05") for r in records)
+
+
+def test_a_session_added_while_the_task_runs_keeps_the_rules_of_the_one_it_is_like(task):
+    from pale_user.schema import Session, SessionGoal
+    first, second = list(task.sessions)[:2]
+    at = task.sessions[second].at
+    added = task.with_session(Session(id="extra", opened_by="schedule", at=at, opening="A note."),
+                              SessionGoal(goal="x", max_user_turns=1, closing="none", max_nudges=0,
+                                          when_away="reply"), like=first)
+    # In time order, after the session already at that time; the task as loaded is unchanged.
+    assert list(added.sessions)[:3] == [first, second, "extra"] and "extra" not in task.sessions
+    for rules in (added.facts, added.redirects, added.corrections, added.followups, added.no_reply):
+        assert added.in_session(rules, "extra") == added.in_session(rules, first)
+    with pytest.raises(ValueError):
+        added.with_session(added.sessions["extra"], added.goals["extra"], like=first)
+    with pytest.raises(ValueError):
+        task.with_session(Session(id="other", opened_by="schedule", at=at, opening=""),
+                          added.goals["extra"], like="extra")

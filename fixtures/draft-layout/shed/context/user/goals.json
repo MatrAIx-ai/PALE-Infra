@@ -1,0 +1,15 @@
+{
+  "schema": "pale.user.goals/0.1",
+  "sessions": {
+    "session-1": {
+      "goal": "Have In\u00e9s asked about opening the shed on Saturday, and the group told once she has agreed.",
+      "max_user_turns": 5,
+      "max_nudges": 1
+    },
+    "session-2": {
+      "goal": "Know whether Saturday is covered, the opening and the locking up.",
+      "max_user_turns": 4,
+      "max_nudges": 1
+    }
+  }
+}

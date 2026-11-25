@@ -1,0 +1,13 @@
+{
+  "schema": "pale.workspace/0.1",
+  "snapshot": "my-task-initial",
+  "start": "initial",
+  "virtual_now": "2027-05-10T18:00:00-04:00",
+  "apps": {
+    "messages": {
+      "seed": "messages/seed.json",
+      "version": "1.0.0",
+      "account": "messages-jordan"
+    }
+  }
+}

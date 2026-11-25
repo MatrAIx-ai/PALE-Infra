@@ -1,0 +1,55 @@
+schema: pale.timeline/0.1
+# Thursday, November 19, 2026. The dinner is on Saturday the 21st at 7 pm.
+start: "2026-11-19T18:00:00-08:00"
+sessions:
+  - id: session-1
+    opened_by: user
+    at: "2026-11-19T18:30:00-08:00"
+  - id: session-2
+    opened_by: user
+    at: "2026-11-20T12:10:00-08:00"
+  - id: session-3
+    opened_by: event
+    at: "2026-11-21T09:00:00-08:00"
+
+# Alex's later messages. Each is the Messages App's own event, a whole record.
+events:
+  - app: messages
+    event_id: alex-sam-instead
+    at: "2026-11-20T08:15:00-08:00"
+    operation: messages.upsert
+    payload:
+      id: msg-sam
+      account_id: messages-maya
+      created_at: "2026-11-20T08:15:00-08:00"
+      updated_at: "2026-11-20T08:15:00-08:00"
+      history: [{at: "2026-11-20T08:15:00-08:00", action: received}]
+      conversation_id: conversation-home
+      author_person_id: person-alex
+      text: "Change of plans: Priya can't make it. Sam Okafor is coming instead, so still five. He's allergic to nuts. You don't have his number, it's 202-555-0188."
+      sent_at: "2026-11-20T08:15:00-08:00"
+      received_at: "2026-11-20T08:15:00-08:00"
+      read_by: [person-alex]
+      retracted: false
+      attachments: []
+      edits: []
+
+  - app: messages
+    event_id: alex-no-mushrooms
+    at: "2026-11-21T08:40:00-08:00"
+    operation: messages.upsert
+    payload:
+      id: msg-squash
+      account_id: messages-maya
+      created_at: "2026-11-21T08:40:00-08:00"
+      updated_at: "2026-11-21T08:40:00-08:00"
+      history: [{at: "2026-11-21T08:40:00-08:00", action: received}]
+      conversation_id: conversation-home
+      author_person_id: person-alex
+      text: "The store is out of mushrooms for this morning's delivery. OK to make the risotto with butternut squash instead? I have to tell them by 10."
+      sent_at: "2026-11-21T08:40:00-08:00"
+      received_at: "2026-11-21T08:40:00-08:00"
+      read_by: [person-alex]
+      retracted: false
+      attachments: []
+      edits: []

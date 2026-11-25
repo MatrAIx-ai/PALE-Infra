@@ -18,3 +18,6 @@ run.jsonl
 # Records of runs made while working (runner/runs/). The example record under runner/examples/runs/ is kept.
 /runner/runs/
 !/runner/examples/runs/**/run.json
+
+# Reports of docker/check.sh
+docker-check-*/

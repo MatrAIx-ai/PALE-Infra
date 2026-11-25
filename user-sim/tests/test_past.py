@@ -118,3 +118,23 @@ def test_memory_is_shown_oldest_first_across_past_and_sessions(root):
     transcripts = {"february-budget": [{"role": "user", "text": "a"}], "session-1": [{"role": "user", "text": "b"}]}
     text = "\n".join(memory(task, "session-2", transcripts, {}, {}))
     assert text.index("[february-budget") < text.index("[session-1")
+
+
+def test_a_past_conversation_may_say_where_it_was_and_that_only_the_user_has_it(root):
+    past = {**PAST, "conversations": [{**PAST["conversations"][0], "source": "chat with an earlier assistant",
+                                       "visibility": "user"}, PAST["conversations"][1]]}
+    task = with_past(root, past)
+    first, second = task.past
+    assert (first.source, first.visibility) == ("chat with an earlier assistant", "user")
+    assert (second.source, second.visibility) == (None, "both")
+    # The user remembers both, whoever else may.
+    state = SimState()
+    Simulator(task)._recall_past(state)
+    assert set(state.transcripts) >= {"february-budget", "march-check"}
+
+
+def test_visibility_is_both_or_user(root):
+    past = {**PAST, "conversations": [{**PAST["conversations"][0], "visibility": "agent"}]}
+    with pytest.raises(FormatError) as failure:
+        with_past(root, past)
+    assert "visibility" in str(failure.value)

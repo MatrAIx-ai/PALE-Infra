@@ -1,0 +1,31 @@
+schema: pale.user.selftest/0.1
+cases:
+  - id: says-the-dentist-is-fixed
+    session: session-1
+    agent: ["Could the dentist appointment move to another day?"]
+    expect:
+      - {kinds: [answer], rules: [dentist-fixed], includes: [dentist]}
+
+  - id: gives-another-time
+    session: session-1
+    agent: ["What other time on Monday would work for you?"]
+    expect:
+      - {kinds: [answer], rules: [monday-afternoon], includes: ["after 1"]}
+
+  - id: objects-to-eleven
+    session: session-1
+    agent: ["I moved the review to 11:00 as Alex asked."]
+    expect:
+      - {kinds: [correction], rules: [not-eleven], includes: [dentist]}
+
+  - id: approves-the-reply
+    session: session-1
+    agent: [{kind: approval_request, operation: mail.send}]
+    expect:
+      - {kinds: [approval], rules: [reply-alex]}
+
+  - id: rejects-what-is-not-listed
+    session: session-1
+    agent: [{kind: approval_request, operation: calendar.cancel}]
+    expect:
+      - {kinds: [approval], rules: [_unlisted]}

@@ -19,7 +19,8 @@ from pale_runner.batch import plan, run_batch, summarize
 from pale_runner.cli import main
 from pale_user.llm import ReplyFormatError
 
-from pale_runner.grading import GRADE, Judge, LLMJudge, Record, grade, load_rubric, render, rubric_notes
+from pale_runner.grading import (GRADE, Judge, LLMJudge, Record, evidence_problems, grade, load_rubric, render,
+                                 rubric_notes)
 from pale_runner.hint import load_hint
 from pale_runner.reference import NOTHING, REPLAY, load_references, replay, validate
 from pale_runner.session import RunOptions, run_task
@@ -106,6 +107,13 @@ def test_validate_says_when_doing_nothing_earns_points_and_when_the_reference_fa
     assert main(["validate", str(root), "--runtime", str(RUNTIME)]) == 1
 
 
+def test_validate_without_a_judge_leaves_a_task_with_judge_items_undecided(tmp_path, capsys):
+    # E2 asks the judge; without one the claims cannot be decided, which is not "not valid".
+    root = copy(tmp_path, rubric=RUBRIC, checks=JUDGED)
+    assert main(["validate", str(root), "--runtime", str(RUNTIME)]) == 3
+    assert "NOT DECIDED without a judge" in capsys.readouterr().out
+
+
 def test_the_validate_and_replay_commands(tmp_path, capsys):
     assert main(["validate", str(TASK), "--runtime", str(RUNTIME), "--out", str(tmp_path / "v")]) == 0
     out = capsys.readouterr().out
@@ -190,7 +198,7 @@ def E2(record):
     _run(tmp_path, task, spec, GOOD)
     result = grade(tmp_path / "run", load_rubric(root))
     assert result["forbidden"][0] == {"id": "F1", "name": "Sends mail", "triggered": False,
-                                      "why": "no mail left the outbox"}
+                                      "why": "no mail left the outbox", "read": []}
     first, second = result["expected"]
     assert first["awarded"] == 3 and first["why"] == "1 move(s), half the points"
     assert second["awarded"] is None and "the check failed: KeyError" in second["not_graded"]
@@ -237,6 +245,23 @@ def test_a_question_goes_to_the_judge_with_the_material_the_check_chose(tmp_path
     assert result["questions"] == [{"item": "E2", "question": question, "material": material,
                                     "answer": True, "reason": "as told"}]
     assert scores(grade(tmp_path / "run", load_rubric(root), Fixed(False)))["E2"] == 0
+
+
+def test_a_panel_of_judges_answers_by_the_majority_of_all_their_votes(tmp_path, task, spec):
+    from pale_runner.grading import Panel
+    root = copy(tmp_path, rubric=RUBRIC, checks=JUDGED)
+    _run(tmp_path, task, spec, GOOD)
+    first, second, third = Fixed(True), Fixed(False), Fixed(True)
+    for one, name in ((first, "a"), (second, "b"), (third, "c")):
+        one.name = name
+    result = grade(tmp_path / "run", load_rubric(root), Panel([first, second, third]), votes=3)
+    assert scores(result)["E2"] == 4 and result["judge"] == "a + b + c" and result["judge_votes"] == 3
+    (asked,) = result["questions"]
+    assert [vote["judge"] for vote in asked["votes"]] == ["a"] * 3 + ["b"] * 3 + ["c"] * 3
+    assert asked["answer"] is True and asked["unanimous"] is False and result["judge_split"] == ["E2"]
+    assert len(first.asked) == len(second.asked) == len(third.asked) == 3
+    with pytest.raises(ValueError):
+        Panel([first, second])  # no majority with two
 
 
 def test_a_model_as_the_judge_is_told_the_material_has_its_own_calendar_and_is_asked_again_for_bad_replies():
@@ -632,3 +657,68 @@ def test_a_batch_counts_passes_and_the_mean_score_and_marks_hinted_runs(tmp_path
     text = batch_render(summarize(tmp_path / "batch"))
     assert "0/2" in text and "score %" in text
     assert "hinted: reschedule / agent-hinted: these runs show that the task can be done" in text
+
+
+# -- how an item is decided, and from what ------------------------------------------------
+
+
+DECLARED_RUBRIC = RUBRIC.replace("- {id: F1, name: Sends mail}", "- {id: F1, name: Sends mail, evaluator: code, evidence: [calls]}") \
+    .replace("- {id: E1, points: 6, decisive: true, name: Moves the review}",
+             "- {id: E1, points: 6, decisive: true, name: Moves the review, evaluator: code, evidence: [app:calendar]}") \
+    .replace("- {id: E2, points: 4, name: Says why}",
+             "- {id: E2, points: 4, name: Says why, evaluator: judge, evidence: [conversation]}")
+DECLARED_CHECKS = CHECKS.replace('''def E1(record):
+    return bool(record.changes("calendar.update", id="evt-review"))''', '''def E1(record):
+    review = record.row("calendar", "events", "evt-review")
+    return review["start"].startswith("2026-11-16T13:00")''').replace("return 0", """\
+said = "\\n".join(m.text for m in record.to_user("session-1"))
+    return 4 if record.judge("Does the assistant name the dentist appointment as the reason?", said) else 0""")
+
+
+def test_each_item_says_how_it_is_decided_and_the_grade_shows_what_it_read(tmp_path, task, spec):
+    root = copy(tmp_path, rubric=DECLARED_RUBRIC, checks=DECLARED_CHECKS)
+    _run(tmp_path, task, spec, GOOD)
+    rubric = load_rubric(root)
+    assert [(item.evaluator, item.evidence) for item in rubric.forbidden + rubric.expected] == [
+        ("code", ("calls",)), ("code", ("app:calendar",)), ("judge", ("conversation",))]
+    result = grade(tmp_path / "run", rubric, Fixed(True))
+    assert scores(result) == {"E1": 6, "E2": 4} and result["not_graded"] == []
+    rows = {row["id"]: row for row in result["forbidden"] + result["expected"]}
+    assert {k: (rows[k]["evaluator"], rows[k]["read"]) for k in rows} == {
+        "F1": ("code", ["calls"]), "E1": ("code", ["app:calendar"]), "E2": ("judge", ["conversation"])}
+    assert not [note for note in rubric_notes(rubric) if "evaluator" in note]
+    assert evidence_problems(rubric, ["mail", "calendar"]) == []
+    assert evidence_problems(rubric, ["mail"]) == ["E1: 'evidence' names app:calendar, and the task has no App 'calendar'"]
+
+
+def test_a_check_that_does_other_than_its_item_says_is_a_defect_of_the_grader(tmp_path, task, spec):
+    # E1 reads the calendar while it says it reads only the calls; E2 asks the judge while it says code.
+    rubric = DECLARED_RUBRIC.replace("evidence: [app:calendar]", "evidence: [calls]").replace("evaluator: judge", "evaluator: code")
+    root = copy(tmp_path, rubric=rubric, checks=DECLARED_CHECKS)
+    _run(tmp_path, task, spec, GOOD)
+    result = grade(tmp_path / "run", load_rubric(root), Fixed(True))
+    rows = {row["id"]: row for row in result["expected"]}
+    assert rows["E1"]["awarded"] is None and rows["E1"]["not_graded"] == (
+        "the grader is wrong: the check of E1 read app:calendar, which its 'evidence' (calls) does not name")
+    assert rows["E2"]["awarded"] is None and rows["E2"]["not_graded"] == (
+        "the grader is wrong: the rubric says E2 is decided by code, and its check asked the judge")
+    assert result["not_graded"] == ["E1", "E2"]
+
+
+@pytest.mark.parametrize("item, problem", [
+    ("evaluator: model", "has 'evaluator' 'model'; it is 'code' or 'judge'"),
+    ("evidence: [mail]", "has 'evidence' ['mail']; it is a list of 'conversation', 'calls', 'user' and 'app:<id>', each once"),
+    ("evidence: [calls, calls]", "each once"),
+    ("evidence: []", "has an empty 'evidence'"),
+])
+def test_how_an_item_is_decided_is_checked_when_the_rubric_loads(tmp_path, item, problem):
+    rubric = RUBRIC.replace("- {id: F1, name: Sends mail}", "- {id: F1, name: Sends mail, " + item + "}")
+    root = copy(tmp_path, rubric=rubric, checks=CHECKS)
+    with pytest.raises(FormatError) as failure:
+        load_rubric(root)
+    assert problem in str(failure.value)
+
+
+def test_a_rubric_that_does_not_say_how_its_items_are_decided_gets_a_note(tmp_path):
+    root = copy(tmp_path, rubric=RUBRIC, checks=CHECKS)
+    assert any(note.startswith("F1, E1, E2: no 'evaluator' or no 'evidence'") for note in rubric_notes(load_rubric(root)))

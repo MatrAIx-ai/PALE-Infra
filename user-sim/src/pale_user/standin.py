@@ -287,8 +287,10 @@ def run_trial(
                 else:
                     echo("assistant: (chose not to contact the user)")
                 break
-            first_unprompted = info.opened_by != "user" and index == 0
-            event = AgentEvent(EVENT_NOTIFICATION if first_unprompted else EVENT_MESSAGE, turn.message)
+            # As the runner sends them: every message while the person has not come into the conversation.
+            unprompted = info.opened_by != "user" and not any(
+                line["role"] == "person" and line["text"] != "(no reply)" for line in lines)
+            event = AgentEvent(EVENT_NOTIFICATION if unprompted else EVENT_MESSAGE, turn.message)
             result = simulator.step(state, session, event)
             record_turn(log, session, result, player, virtual)
             lines.append({"role": "you", "text": turn.message})

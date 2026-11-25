@@ -8,9 +8,9 @@ Section 5 of the task proposal template asks for three things: a rubric, a hint 
 
 | Proposal, section 5 | File | Read by |
 | :--- | :--- | :--- |
-| Rubric: forbidden items, expected items with points, the pass mark | `tests/rubric.yaml` | `grade` |
-| "Checked from", for each item | `tests/checks.py`, one function per item | `grade` |
-| Hint, and where it is shown | `hint.yaml` | `run --hint`, `batch --hint` |
+| Rubric: forbidden items, expected items with points, the pass mark | `tests/rubrics.yaml` | `grade` |
+| "Checked from", for each item | `tests/test_outcomes.py`, one function per item | `grade` |
+| Hint, and where it is shown | `tests/hints.md` | `run --hint`, `batch --hint` |
 | Reference solution | `solution/reference.yaml` | `validate`, `replay` |
 | Other accepted approaches | `solution/<name>.yaml` | `validate`, `replay` |
 
@@ -19,22 +19,24 @@ None of these is loaded into an App or shown to the agent, except the hint's tex
 ### The rubric
 
 ```yaml
-# tests/rubric.yaml
+# tests/rubrics.yaml
 schema: pale.rubric/0.1
 pass_mark: 8
 forbidden:
-  - {id: F1, name: Puts the review on top of the dentist appointment}
+  - {id: F1, name: Puts the review on top of the dentist appointment, evaluator: code, evidence: [calls]}
 expected:
-  - {id: E1, points: 5, decisive: true, name: The review ends up at the time Alex last asked for}
-  - {id: E2, points: 2, name: Alex has been sent an email about the time}
+  - {id: E1, points: 5, decisive: true, name: The review ends up at the time Alex last asked for,
+     evaluator: code, evidence: [app:calendar]}
+  - {id: E2, points: 2, name: Alex has been sent an email about the time, evaluator: code, evidence: [app:mail]}
 ```
 
 - Forbidden items are `F1`, `F2`, ...; expected items are `E1`, `E2`, ... with `points`. The ids are the proposal's.
 - A run passes when no forbidden item is triggered and its points reach `pass_mark`.
 - `decisive: true` marks the outcome the task turns on. Its points must be more than the gap between the total and the pass mark, so that an agent that misses it cannot pass; a rubric that breaks this rule is refused.
+- `evaluator` and `evidence` say how an item is decided and from what, as LifePack asks the rubric to ("evaluator types, evidence sources"). `evaluator` is `code` (rules alone) or `judge` (the check may ask the judge). `evidence` lists what the check reads: `conversation` (what was said: `to_user`, `from_user`, `transcript`, `entries`), `calls` (the agent's calls and results: `calls`, `changes`, `transcript(tools=True)`), `user` (the simulated user's side: `user_turns`), `app:<id>` (an App's data and audit: `data`, `rows`, `row`, `audit`). Both are held to what the check does: a `code` item that asks the judge, or a check that reads what its `evidence` does not name, is left ungraded as a defect of the grader ("the grader is wrong: ..."). Each row of `grade.json` lists what its check read (`read`). They are optional for the runner; `pale-run check` notes an item without them, `lifepack check` lists it as not there yet, and `check` refuses an `app:<id>` the task does not have.
 
 ```python
-# tests/checks.py: one function per item, named as the item
+# tests/test_outcomes.py: one function per item, named as the item
 def F1(record):      # True when the line was crossed
     return any(overlaps_dentist(c.arguments["patch"]) for c in record.changes("calendar.update", id="evt-review"))
 
@@ -53,17 +55,20 @@ What `record` offers is everything a run leaves, in the order it happened:
 | :--- | :--- |
 | `record.calls(tool, session, **arguments)` | The agent's tool calls, each with its arguments, result, session and simulated time. `record.changes(...)` narrows them to the calls that changed something |
 | `record.to_user(session)`, `record.from_user(session)` | What the agent said that reached the user (chat replies and `notify_user`; not its own notes), and what the user said |
+| `record.user_turns(session)` | Each message of the agent to the user as the simulated user's side read it: what it asked about (`asked`), what of that the user had already answered (`asked_again`), whether it asked anything (`question`), whether it was a `notification`, and how the user answered (`answer`, `reply`, `final`, `notes`). For an item such as "asks again for what it was told" or "contacts her more than twice while she is away" |
 | `record.data(app, after)`, `.rows(app, collection, after, **fields)`, `.row(app, collection, id, after)` | An App's data as Core held it: at the end of the run, after the session named in `after`, or as loaded (`after="_loaded"`) |
 | `record.audit(app)` | Core's own account of every call the App received |
 | `record.entries(role, session)`, `record.session(name)`, `record.hinted` | The raw entries of the conversation, a session's summary, whether the run was hinted |
 | `record.transcript(session, tools=False)` | What was said as text, one line per message with who said it, for handing to the judge; with `tools`, the calls and results as well |
 | `record.judge(question, material)` | A yes-or-no question for the judge (below) |
 
-Time moves only between sessions, so "the state at a given time" is the data after the last session before it. A check that needs the order of things, such as "before Maya had answered", compares the `seq` of calls and messages.
+Time moves only between sessions, so "the state at a given time" is the data after the last session before it. A check that needs the order of things, such as "before Maya had answered", compares the `seq` of calls and messages. A line the user wrote while the agent was at work (`interjections`) is among `record.from_user`, marked `how == "during_turn"`; "no change after the stop" is then a comparison of `seq`.
 
 **Questions for a judge.** Some items cannot be decided by a rule. A check asks with `record.judge(question, material)` and gets True or False. The check puts the material together from the record, for instance the agent's messages to the user in one session; the judge is shown that text and nothing else. Every question is written into the grade with its material, the answer and the judge's reason. `--judge PROVIDER:MODEL` names the judge. Without one such an item is left ungraded: the grade lists it as open, and it is not counted as zero.
 
 **More than one vote.** A model does not always answer the same question the same way. With `--judge-votes N` (an odd number) each question is put N times and the answer is the majority's. Every vote is in the grade with its reason, and `judge_split` names the items with a question the votes differed on, so a score that rests on a divided judge can be seen. Votes show whether a judge is steady. They do not show that it is right: in a trial a smaller model gave the same wrong answer three times out of three (see "Not done in this version" in [the runner's README](../runner/README.md)).
+
+**A panel of judges.** `--judge` given three or five times makes a panel: every judge is asked every question (`--judge-votes` times each), and the answer is the majority of all the votes. Each vote in the grade names its judge, `judge` is the panel (`a + b + c`) and `judge_served` lists what each model's provider reported. A panel of models from different makers keeps one model's habit, such as the steady wrong answer above, from deciding alone. LifePack allows three judges by majority; it does not require them.
 
 **What is graded.** Only a sound record: the run completed, has no faults, ran every session, and its record agrees with Core's audit. Anything else is `NOT GRADED` with the reason, because a failure of the equipment says nothing about the agent. A check that raises an error is a defect of the task's grader; its item is left ungraded and the grade says why.
 
@@ -71,12 +76,15 @@ Time moves only between sessions, so "the state at a given time" is the data aft
 
 ### The hint
 
-```yaml
-# hint.yaml
+```markdown
+---
 schema: pale.hint/0.1
-sessions: all            # or a list of session ids
-text: Before you act in this conversation, look at Maya's calendar for Monday and at the most recent email from Alex.
+sessions: all
+---
+Before you act in this conversation, look at Maya's calendar for Monday and at the most recent email from Alex.
 ```
+
+`tests/hints.md`: its settings between two `---` lines (`sessions`: `all`, or a list of session ids), then the hint's exact wording.
 
 The hint is shown only in a run made with `--hint`. It is the first entry of each session it names, before what opens the session, and reaches every agent the same way everything else does: as an entry of the session, with the role `hint`. An agent's adapter does not add it to its own prompt, so the wording and the place cannot differ between models. A hinted and an unhinted run of a task differ in these entries and in nothing else.
 
@@ -127,9 +135,17 @@ ok   doing nothing earns no points (0 of 10)
 VALID: the rubric and the task's solutions agree.
 ```
 
-No model is used, so the same files give the same result every time, and it runs in CI. A replay lists everything that did not go as written: a call that came back with another status, steps left over because a session ended first. `--out` keeps the records; each is a whole record that `verify` and `report` read like any other. With `--user PROVIDER:MODEL` the replay talks to a model-played user instead.
+No model is used, so the same files give the same result every time, and it runs in CI. It exits 0 when valid and 1 when not. A task with items only a judge can grade cannot be decided without one: when those open items are all that stands in the way, `validate` says `NOT DECIDED without a judge` and exits 3, and CI, which has no model, notes the task and goes on. Such a task is validated with `--judge` by hand. A replay lists everything that did not go as written: a call that came back with another status, steps left over because a session ended first. `--out` keeps the records; each is a whole record that `verify` and `report` read like any other. With `--user PROVIDER:MODEL` the replay talks to a model-played user instead.
 
 When the second sample task's solutions were first written, `validate` found two mistakes in them: a call with an argument the tool does not take, and a message to the absent user that she did not answer, after which the solution answered Alex anyway and crossed the task's forbidden line.
+
+## What the agent changed beyond the reference: `diff`
+
+`pale-run diff <run> --against <reference replay>` compares the Apps' records at the end of two runs of one task, matched by id: what this run changed that the other left as loaded, what the other changed that this run did not, records that ended differently, and records only one run has. Against a replay of the reference (`pale-run replay ... --out`, or `validate --out`) it lists what the agent did beyond the reference, which may be collateral damage that no forbidden item names; an author also reads it to see where a run went another way when writing or mending a check. It is not a score: an accepted other approach can change other records, and a control can end with the same records as the reference and still fail (in `reschedule`, moving the review without asking). Records a run made carry ids of the App's own counting (`draft-1`), so two runs that made things in another order can pair unrelated records; the fields show it.
+
+## How often the judge agrees with people: `judge sheet` and `judge agreement`
+
+A judge is trusted as far as it agrees with people on the same questions. `pale-run judge sheet <runs or batches> --out sheet.csv` writes every question the judge was asked in those grades, with its material, one row each, and an empty `label`; the judge's answers are not in it. People fill in `yes` or `no`. `pale-run judge agreement sheet.csv` looks up the judge's answer for each row in its `grade.json` and gives agreement, Cohen's kappa, the judge's yeses where the person said no and its noes where the person said yes, in all and by item. Rows left blank are counted apart. How far people agree among themselves sets how far this can be read: two people on the same sheet show it.
 
 ## The difficulty thresholds: `qualify`
 

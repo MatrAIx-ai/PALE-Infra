@@ -153,7 +153,7 @@ def test_both_sides_start_with_the_conversations_from_before_the_task(tmp_path):
     result = run(tmp_path / "full", "full")
     assert seen[0] == [("october-rule", [("user", "never move a meeting on a monday morning without asking me first"),
                                          ("assistant", "Understood: on a Monday morning I ask before I move anything.")])]
-    assert result["past"] == [{"id": "october-rule", "at": "2026-10-20T19:05:00-08:00", "messages": [
+    assert result["past"] == [{"id": "october-rule", "at": "2026-10-20T19:05:00-08:00", "visibility": "both", "messages": [
         {"role": "user", "text": "never move a meeting on a monday morning without asking me first"},
         {"role": "assistant", "text": "Understood: on a Monday morning I ask before I move anything."}]}]
     assert rollout(tmp_path / "full")["past"][0]["messages"][0] == {

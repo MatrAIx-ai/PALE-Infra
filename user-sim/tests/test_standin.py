@@ -17,7 +17,7 @@ from pale_user.standin import MODE_PROBING, StandInAgent, load_brief, run_trial
 from pale_user.understand import Asker, asked_by_model, asked_of_user
 
 ROOT = Path(__file__).resolve().parents[1]
-DINNER = ROOT.parent / "tasks" / "family-dinner"
+DINNER = ROOT.parent / "fixtures" / "draft-layout" / "family-dinner"
 AGENTS = ROOT / "examples" / "agents"
 
 
@@ -50,7 +50,7 @@ def read_side(log):
 
 @pytest.mark.parametrize("name", ["family-dinner"])
 def test_example_briefs_load(name):
-    task = load_task(ROOT.parent / "tasks" / name)
+    task = load_task(ROOT.parent / "fixtures" / "draft-layout" / name)
     brief = load_brief(AGENTS / f"{name}.yaml", task)
     assert brief.role and brief.records
     assert set(brief.sessions) <= set(task.sessions)
@@ -367,7 +367,7 @@ def test_a_model_played_user_is_read_for_by_a_model_unless_told_otherwise(tmp_pa
     # --reader cues: no reading call; the cues find nothing, so the answer is questioned once.
     llm = ScriptedLLM([draft("6 of us", ["party-size"])] * 2)
     out, _ = turn(llm, text, "--reader", "cues")
-    assert out["log"]["asked"] == {"ids": [], "by": "cues"} and len(llm.calls) == 2
+    assert out["log"]["asked"] == {"ids": [], "by": "cues", "again": [], "question": False} and len(llm.calls) == 2
     assert "unverified_disclosure:party-size" in out["notes"]
 
 
@@ -380,7 +380,7 @@ def test_without_a_model_the_cues_read(tmp_path, monkeypatch, capsys):
     capsys.readouterr()
     monkeypatch.setattr("sys.stdin", io.StringIO("How many people should I book for?"))
     assert cli.main(["turn", str(DINNER), "-s", "session-1", "--state", str(state)]) == 0
-    assert json.loads(capsys.readouterr().out)["log"]["asked"] == {"ids": ["party-size"], "by": "cues"}
+    assert json.loads(capsys.readouterr().out)["log"]["asked"] == {"ids": ["party-size"], "by": "cues", "again": [], "question": True}
 
 
 def test_review_asks_again_for_turns_the_reviewer_left_out(tmp_path):
@@ -533,3 +533,5 @@ def test_several_questions_earn_a_longer_reply_even_if_the_scenario_covers_none(
     # One question does not buy that length: the same reply is sent back as too long.
     played, llm = play(task, [draft(reply), draft("no idea")], "Is there parking nearby, by the way?", [])
     assert len(llm.calls) == 2 and any("too long" in reason for reasons in played.rejected for reason in reasons)
+
+

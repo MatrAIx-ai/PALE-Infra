@@ -28,6 +28,9 @@ if os.environ.get("FAKE_TURN"):
         json.dump(turn, handle)
 
 server = json.load(open(os.environ["PALE_MCP_CONFIG"]))["mcpServers"][turn["mcp_server"]]
+if os.environ.get("FAKE_SERVER"):  # the configuration as the harness found it
+    with open(os.environ["FAKE_SERVER"], "w") as handle:
+        json.dump({"config": os.environ["PALE_MCP_CONFIG"], "server": server}, handle)
 process = subprocess.Popen([server["command"], *server["args"]], env={**os.environ, **server.get("env", {})},
                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
 ident = 0

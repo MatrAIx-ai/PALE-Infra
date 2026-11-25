@@ -246,6 +246,13 @@ class World:
             self.close()
             raise
 
+    def app_versions(self) -> Dict[str, Any]:
+        """Each App's version, as the registry in use lists it."""
+        if self.registry is None:
+            raise WorldError("the world is not started")
+        listed = json.loads(self.registry.read_text(encoding="utf-8")).get("apps") or []
+        return {item.get("app_id"): item.get("version") for item in listed if isinstance(item, dict)}
+
     def open_agent(self) -> None:
         """Open the Agent connections and read which tools the policy allows."""
         try:

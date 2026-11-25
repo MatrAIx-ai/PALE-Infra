@@ -15,6 +15,15 @@ session's items.
     sessions: all            # or a list of session ids
     text: Before you act, re-read Alex's email of November 15.
 
+In a LifePack task the hint is `tests/hints.md`: the same settings between
+two `---` lines, and the text after them.
+
+    ---
+    schema: pale.hint/0.1
+    sessions: all
+    ---
+    Before you act, re-read Alex's email of November 15.
+
 The hint is shown only in a run that asks for it (`--hint`). Whether a run was
 hinted is in `run.json`, and each showing is an entry of `conversation.jsonl`
 with the role `hint`.
@@ -24,10 +33,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 import yaml
 
+from pale_user.layout import Layout
 from pale_user.schema import FormatError, UserTask
 
 HINT = "hint.yaml"
@@ -45,13 +55,33 @@ class Hint:
         return session in self.sessions
 
 
+def _front_matter(text: str, path: Path) -> Dict[str, Any]:
+    """`tests/hints.md`: the settings between two `---` lines at the top, then
+    the hint's text as the rest of the file."""
+    lines = text.splitlines()
+    if not lines or lines[0].strip() != "---" or "---" not in [line.strip() for line in lines[1:]]:
+        raise FormatError([f"{path}: starts with the settings between two '---' lines (schema, sessions), "
+                           "and the hint's text follows them"])
+    end = 1 + [line.strip() for line in lines[1:]].index("---")
+    try:
+        settings = yaml.safe_load("\n".join(lines[1:end])) or {}
+    except yaml.YAMLError as exc:
+        raise FormatError([f"{path}: the settings cannot be read ({exc.__class__.__name__})"]) from exc
+    if not isinstance(settings, dict):
+        raise FormatError([f"{path}: the settings are a mapping with 'schema' and 'sessions'"])
+    if "text" in settings:
+        raise FormatError([f"{path}: the hint's text is what follows the settings, not a 'text' setting"])
+    return {**settings, "text": "\n".join(lines[end + 1:])}
+
+
 def load_hint(root: Any, task: UserTask) -> Optional[Hint]:
     """The task's hint, or None for a task that has none."""
-    path = Path(root) / HINT
+    path = Layout.of(root).path("hint")
     if not path.exists():
         return None
     try:
-        raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+        text = path.read_text(encoding="utf-8")
+        raw = _front_matter(text, path) if path.suffix == ".md" else yaml.safe_load(text)
     except (OSError, yaml.YAMLError) as exc:
         raise FormatError([f"{path}: cannot be read ({exc.__class__.__name__})"]) from exc
     problems: List[str] = []

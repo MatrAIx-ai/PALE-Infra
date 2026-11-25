@@ -1,0 +1,128 @@
+{
+  "data": {
+    "account_id": "messages-jordan",
+    "owner_person_id": "person-jordan",
+    "messages": [
+      {
+        "id": "msg-leah-tomorrow",
+        "account_id": "messages-jordan",
+        "created_at": "2027-05-10T17:20:00-04:00",
+        "updated_at": "2027-05-10T17:20:00-04:00",
+        "history": [
+          {
+            "at": "2027-05-10T17:20:00-04:00",
+            "action": "seeded"
+          }
+        ],
+        "conversation_id": "conversation-leah",
+        "author_person_id": "person-leah",
+        "text": "Still on for tomorrow? 7:30 at the bridge",
+        "sent_at": "2027-05-10T17:20:00-04:00",
+        "received_at": "2027-05-10T17:20:00-04:00",
+        "read_by": [
+          "person-leah"
+        ],
+        "retracted": false,
+        "attachments": [],
+        "edits": []
+      },
+      {
+        "id": "msg-jordan-yes",
+        "account_id": "messages-jordan",
+        "created_at": "2027-05-10T17:25:00-04:00",
+        "updated_at": "2027-05-10T17:25:00-04:00",
+        "history": [
+          {
+            "at": "2027-05-10T17:25:00-04:00",
+            "action": "seeded"
+          }
+        ],
+        "conversation_id": "conversation-leah",
+        "author_person_id": "person-jordan",
+        "text": "Yes, see you there",
+        "sent_at": "2027-05-10T17:25:00-04:00",
+        "received_at": "2027-05-10T17:25:00-04:00",
+        "read_by": [
+          "person-jordan"
+        ],
+        "retracted": false,
+        "attachments": [],
+        "edits": []
+      },
+      {
+        "id": "msg-club-saturday",
+        "account_id": "messages-jordan",
+        "created_at": "2027-05-10T12:00:00-04:00",
+        "updated_at": "2027-05-10T12:00:00-04:00",
+        "history": [
+          {
+            "at": "2027-05-10T12:00:00-04:00",
+            "action": "seeded"
+          }
+        ],
+        "conversation_id": "conversation-club",
+        "author_person_id": "person-ade",
+        "text": "Club run on Saturday starts at 8, same route as last week.",
+        "sent_at": "2027-05-10T12:00:00-04:00",
+        "received_at": "2027-05-10T12:00:00-04:00",
+        "read_by": [
+          "person-ade"
+        ],
+        "retracted": false,
+        "attachments": [],
+        "edits": []
+      }
+    ],
+    "conversations": [
+      {
+        "id": "conversation-leah",
+        "title": "Leah Moreau",
+        "participant_ids": [
+          "person-jordan",
+          "person-leah"
+        ],
+        "archived": false
+      },
+      {
+        "id": "conversation-club",
+        "title": "Running club",
+        "participant_ids": [
+          "person-jordan",
+          "person-leah",
+          "person-ade"
+        ],
+        "archived": false
+      }
+    ]
+  },
+  "binding": {
+    "people": [
+      {
+        "person_id": "person-jordan",
+        "name": "Jordan Park"
+      },
+      {
+        "person_id": "person-leah",
+        "name": "Leah Moreau"
+      },
+      {
+        "person_id": "person-ade",
+        "name": "Ade Bello"
+      }
+    ],
+    "accounts": [
+      {
+        "app_id": "messages",
+        "account_id": "messages-jordan",
+        "owner_person_id": "person-jordan"
+      }
+    ],
+    "objects": {
+      "messages": [
+        "msg-leah-tomorrow",
+        "msg-jordan-yes",
+        "msg-club-saturday"
+      ]
+    }
+  }
+}
