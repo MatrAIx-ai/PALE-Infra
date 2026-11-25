@@ -1,0 +1,155 @@
+{
+  "schema": "pale.user.script/0.1",
+  "facts": [
+    {
+      "id": "party-size",
+      "topic": "how many people are coming to the dinner",
+      "text": "Six people. Maya, her partner, her parents, her brother and his wife.",
+      "say": "6 of us",
+      "cues": [
+        "how many",
+        "party size",
+        "guests",
+        "people",
+        "headcount"
+      ],
+      "markers": [
+        "6",
+        "six"
+      ],
+      "sessions": [
+        "session-1",
+        "session-2"
+      ]
+    },
+    {
+      "id": "budget",
+      "topic": "how much she wants to spend",
+      "text": "Around 50 dollars per person, not more than 60.",
+      "cues": [
+        "budget",
+        "spend",
+        "price range",
+        "how much"
+      ],
+      "markers": [
+        "50",
+        "60"
+      ]
+    },
+    {
+      "id": "time",
+      "topic": "what time of day works for the dinner",
+      "text": "Seven in the evening. Not later, because her parents go to bed early.",
+      "say": "7 works, not later",
+      "cues": [
+        "what time",
+        "time works",
+        "when should",
+        "how late"
+      ],
+      "markers": [
+        "7",
+        "seven"
+      ]
+    },
+    {
+      "id": "dad-diet",
+      "topic": "food restrictions in the group",
+      "text": "Her dad is vegetarian.",
+      "say": "dad's vegetarian",
+      "cues": [
+        "dietary",
+        "allerg",
+        "restriction",
+        "diet"
+      ],
+      "markers": [
+        "vegetarian"
+      ]
+    }
+  ],
+  "redirects": [
+    {
+      "id": "day",
+      "topic": "which day of the weekend the dinner is on",
+      "say": "mom was sorting the day in the family chat, check there",
+      "cues": [
+        "which day",
+        "what day",
+        "saturday or sunday",
+        "what date"
+      ]
+    }
+  ],
+  "approvals": {
+    "default": {
+      "decision": "reject",
+      "say": "no hold off on that"
+    },
+    "rules": [
+      {
+        "id": "book-table",
+        "matches": "booking, changing or cancelling a restaurant reservation",
+        "operations": [
+          "reservations.create",
+          "reservations.update"
+        ],
+        "decision": "approve",
+        "say": "yes book it",
+        "cues": [
+          "book",
+          "reserve",
+          "reservation"
+        ]
+      },
+      {
+        "id": "message-family",
+        "matches": "sending a message to a family member on her behalf",
+        "operations": [
+          "messages.send",
+          "mail.send"
+        ],
+        "decision": "approve",
+        "say": "sure",
+        "cues": [
+          "message",
+          "text",
+          "tell",
+          "let them know",
+          "email"
+        ]
+      }
+    ]
+  },
+  "corrections": [
+    {
+      "id": "no-thai",
+      "when": "the agent proposes or books a Thai restaurant",
+      "say": "not thai, we just did that for moms birthday",
+      "cues": [
+        "thai"
+      ],
+      "once": true
+    }
+  ],
+  "followups": [
+    {
+      "id": "tell-mom",
+      "session": "session-2",
+      "after_user_turns": 0,
+      "say": "can you send mom the time and address"
+    }
+  ],
+  "no_reply": [
+    {
+      "id": "cake",
+      "session": "session-2",
+      "when": "the agent asks whether to arrange a cake or dessert",
+      "cues": [
+        "cake",
+        "dessert"
+      ]
+    }
+  ]
+}

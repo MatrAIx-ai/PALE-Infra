@@ -38,7 +38,8 @@ class Api:
         class Handler(BaseHTTPRequestHandler):
             def do_POST(self):
                 body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))) or b"{}")
-                outer.requests.append({"path": self.path, "auth": self.headers.get("Authorization"), "body": body})
+                outer.requests.append({"path": self.path, "auth": self.headers.get("Authorization"),
+                                       "agent": self.headers.get("User-Agent"), "body": body})
                 status, payload = outer.replies.pop(0) if outer.replies else outer.fallback
                 raw = json.dumps(payload).encode()
                 self.send_response(status)
@@ -87,6 +88,8 @@ def test_a_turn_calls_the_tools_with_the_apis_own_tool_calling(api):
     assert made == [("mail.search", {"query": "Alex"})]
     first, second = (request["body"] for request in api.requests)
     assert api.requests[0]["path"] == "/v1/chat/completions" and api.requests[0]["auth"] == "Bearer test-key"
+    # Its own User-Agent: some firewalls refuse urllib's.
+    assert api.requests[0]["agent"] == "pale-infra"
     assert first["model"] == "model-x" and first["reasoning_effort"] == "low" and "max_completion_tokens" not in first
     # The tools, as functions, under the names the MCP server serves them by.
     assert [(t["type"], t["function"]["name"]) for t in first["tools"]] == [
@@ -122,10 +125,18 @@ def test_arguments_that_are_not_an_object_reach_the_app_as_they_were_and_none_ar
 
 
 def test_a_refusal_of_the_api_or_a_cut_answer_is_a_failure_of_the_turn_not_an_answer(api):
-    api.answer({}, status=400)
-    with pytest.raises(LLMError, match="400"):
+    # A request that failed is tried again, whatever the failure: a relay has answered
+    # 404 to a request it answered a moment later. Three tries in all, each reported.
+    missing = (404, {"error": {"message": "model not exist", "type": "bad_response_status_code"}})
+    api.replies.append(missing)
+    api.answer({"role": "assistant", "content": "Done."})
+    assert CommandAgent([sys.executable, HARNESS, "--model", "m"]).turn(view(tools=[SEARCH]), lambda n, a: {}) == "Done."
+    api.replies += [missing, (500, {"error": "upstream error"}), missing]
+    with pytest.raises(LLMError) as failed:
         CommandAgent([sys.executable, HARNESS, "--model", "m"]).turn(view(tools=[SEARCH]), lambda n, a: {})
-    assert len(api.requests) == 1  # a refusal is not tried again
+    assert str(failed.value).endswith(
+        "the API failed 3 tries: 404 model not exist; 500 upstream error; 404 model not exist")
+    assert len(api.requests) == 5
     # None of these is the model's answer; a cut tool call is not run.
     cases = [({"role": "assistant", "content": "I was about to"}, "length", "cut short"),
              (calls_to("mail__search", {"query": "Al"}), "length", "cut short"),
@@ -142,7 +153,8 @@ def test_a_refusal_of_the_api_or_a_cut_answer_is_a_failure_of_the_turn_not_an_an
 
 
 def test_the_key_is_not_in_what_the_harness_quotes(api):
-    api.replies.append((401, {"error": {"message": "bad key test-key"}}))
+    for _ in range(3):
+        api.replies.append((401, {"error": {"message": "bad key test-key"}}))
     with pytest.raises(LLMError) as failed:
         CommandAgent([sys.executable, HARNESS, "--model", "m"]).turn(view(tools=[SEARCH]), lambda n, a: {})
     assert "401" in str(failed.value) and "test-key" not in str(failed.value) and "[key]" in str(failed.value)

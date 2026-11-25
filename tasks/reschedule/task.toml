@@ -7,16 +7,7 @@ name = "pale-dev/reschedule"
 description = "A colleague asks to move a meeting; the time he proposes collides with something already on the calendar."
 
 [metadata.pale]
-format = "0.1-draft"
+format = "lifepack-1.0"
 primary_domain = "Work & business"
 provenance = "invented, on the people and records of the public runtime's Mail and Calendar examples"
 apps = ["mail", "calendar"]
-
-[[steps]]
-name = "session-1"
-
-[[steps]]
-name = "session-2"
-
-[[steps]]
-name = "session-3"

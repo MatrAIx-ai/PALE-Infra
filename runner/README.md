@@ -18,7 +18,7 @@ Status: a first version. It runs the sample tasks `reschedule`, `dinner` and `sh
 ../setup.sh
 ```
 
-`setup.sh`, at the top of the repository, checks Python and Node, makes the Python environment in `../.venv` if it is missing, fetches the public runtime at the pinned commit into `../.upstream/runtime` (not part of this repository), and loads the sample tasks into the real Apps as a check. It can be run again at any time. `./pale-run` then starts the runner from this checkout and finds that runtime by itself.
+`setup.sh`, at the top of the repository, checks Python and Node, makes the Python environment in `../.venv` if it is missing, fetches the public runtime at the pinned commit into `../.upstream/runtime` (not part of this repository; an older one for one test goes into `../.upstream/older`), and loads the sample tasks into the real Apps as a check. It can be run again at any time. `./pale-run` then starts the runner from this checkout and finds that runtime by itself.
 
 Another checkout can be given with `--runtime` or `PALE_RUNTIME`. When it is not at the pinned commit the runner says so, and `run.json` records it as `runtime.pinned: false`. To move to a newer runtime, change the commit in `runtime.lock.json`, run `./setup.sh` and the tests, and commit the three together.
 
@@ -102,10 +102,10 @@ Sample tasks: `../tasks/reschedule` (Mail, Calendar), `../tasks/dinner` (Message
 
 ## Not done in this version
 
-- **Time inside a session.** Time moves inside a session only when the agent calls `wait`, which a task has when its timeline has reactions, and when the user takes time to answer (`reply_after_minutes`). Otherwise a session takes place at one instant. Events that arrive while the agent is in the middle of a turn, without waiting, are not modelled.
-- **Reminders and alerts.** The Apps have none; the public repository leaves them to the host. A session opened by an event or a schedule is written in the timeline by the task's author. Nothing here looks into App data for something that is due.
+- **Time inside a session.** Time moves inside a session only when the agent calls `wait`, which a task has when its timeline has reactions, and when the user takes time to answer (`reply_after_minutes`). Otherwise a session takes place at one instant. Events that arrive while the agent is in the middle of a turn, without waiting, are not modelled; the one exception is a line of the user's own, set off by a call of the agent and given with that call's result (`interjections`).
+- **Reminders and alerts.** The Apps have none; the public repository leaves them to the host. A session opened by an event or a schedule is written in the timeline by the task's author, or set by the agent itself with `schedule_wakeup` in a task that allows it. Nothing here looks into App data for something that is due.
 - **Delivery of what the agent sends.** A mail or chat message the agent sends is recorded in the sending App and goes no further. Messaging can carry it to another account, but two things are missing. The run has one instance of each App, the user's, so there is no second mailbox to deliver into. And the Apps give the host no common way to get the outgoing message: Messages has a tool for it (`messages.outbound`), Mail has only a module of its own (`src/publisher.cjs`).
-- **Other people.** Others act through scripted events, scripted messages through Messaging, and reactions to the agent's calls (one answer to one call, written by the author). Nobody plays them: there is no conversation of several turns with another person and no person played by a model.
+- **Other people.** Others act through scripted events, scripted messages through Messaging, and reactions to the agent's calls, written by the author: one answer to one call, or an exchange of several turns as a chain of reactions (`follows`). Nobody plays them: there is no person played by a model, who could answer what the author did not foresee.
 - **Structured approval requests.** The user simulator accepts them; the agent has no tool that makes one. Permission is asked in the conversation.
 - **Apps with a web page.** The agent reaches the Apps through their tools only.
 - **Files.** The sample tasks do not use the Files App or attachments. The runner passes a task's `bundle` to `env.load_seed` as it is; no run with a model has exercised it.

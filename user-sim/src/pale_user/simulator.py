@@ -14,9 +14,12 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from pale_user.fading import BLURRED, CLEAR, FAINT, Forgetting, remembered
-from pale_user.decide import KIND_APPROVAL, KIND_CLOSING, KIND_DEFLECT, KIND_FOLLOWUP, SessionCounters, decide, pick
+from pale_user.decide import (
+    KIND_APPROVAL, KIND_CLOSING, KIND_DEFLECT, KIND_FOLLOWUP, KIND_IMPATIENT, SessionCounters, decide, pick,
+)
 from pale_user.interfaces import (
     EVENT_APPROVAL,
+    EVENT_NOTIFICATION,
     RESULT_END,
     RESULT_MESSAGE,
     RESULT_SILENCE,
@@ -39,7 +42,9 @@ from pale_user.roleplay import (
 )
 from pale_user.llm import LLMError, make_llm
 from pale_user.said import assistant_said
-from pale_user.schema import ARRIVALS_SEEN, LOOK_OPENING, LOOK_SAID, UNLISTED, UserTask, has_cue, leaked_facts
+from pale_user.schema import (
+    ARRIVALS_SEEN, LOOK_OPENING, LOOK_SAID, PATIENCE_SILENT, UNLISTED, UserTask, has_cue, leaked_facts,
+)
 from pale_user.seen import arrival, looked
 from pale_user.understand import Asker, KeywordUnderstander, Understanding, _approval_by_operation
 
@@ -89,6 +94,10 @@ class SimState:
     # session at each stage it has reached, written once: {session: {stage: text}}.
     # An empty text means it could not be written; the outline code keeps is then all.
     faded: Dict[str, Dict[str, str]] = field(default_factory=dict)
+    # What the person has answered in the run so far: the ids of facts told,
+    # permissions given or refused and redirects made, in any session or
+    # before the task. The agent asking for one of these again is `asked_again`.
+    answered: List[str] = field(default_factory=list)
 
     def to_dict(self) -> Dict[str, Any]:
         data = asdict(self)
@@ -176,6 +185,7 @@ class Simulator:
         asker: Optional[Asker] = None,
         forgetting: Optional[Forgetting] = None,
     ) -> None:
+        self._current: Optional[str] = None  # the session being played
         self.task = task
         # Off by default: the user remembers every earlier conversation whole.
         # With a `Forgetting`, older conversations fade (fading.py).
@@ -196,6 +206,23 @@ class Simulator:
         # A configured model that fails mid-run changes the user's behavior,
         # so falling back is reported as a fault. With no model it is the normal path.
         self._model_expected = self.renderer.llm is not None or player is not None
+
+    @property
+    def task(self) -> UserTask:
+        """The task as it stands in the session being played (UserTask.as_in):
+        an approval given for some sessions does not hold in the others."""
+        return self._view
+
+    @task.setter
+    def task(self, task: UserTask) -> None:
+        self._task = task
+        self._view = task.as_in(self._current) if self._current else task
+
+    def interject(self, state: SimState, session: str, text: str) -> None:
+        """The person wrote `text`, a line the task's script gives them, while
+        the agent was at work. It is part of their conversation from now on,
+        as if they had typed it; nothing is decided or written by a model."""
+        state.transcripts.setdefault(session, []).append({"role": "user", "text": text})
 
     def start_session(self, state: SimState, session: str) -> Optional[str]:
         """Begin a session. Returns the user's opening line, or None when the
@@ -228,6 +255,8 @@ class Simulator:
         for rule_id in (opening.id, opening.answers):
             if rule_id not in state.fired:
                 state.fired.append(rule_id)
+        if opening.answers not in state.answered:
+            state.answered.append(opening.answers)
         approval = next((a for a in self.task.approvals if a.id == opening.answers), None)
         if approval is not None:
             # The direction is the author's, so it is recorded as a decision.
@@ -249,6 +278,7 @@ class Simulator:
             if past.told:
                 state.ledger[past.id] = {"told": list(past.told)}
                 state.disclosed += [fact for fact in past.told if fact not in state.disclosed]
+                state.answered += [fact for fact in past.told if fact not in state.answered]
 
     def _look_around(self, state: SimState, session: str) -> None:
         """What the person has seen as the session starts.
@@ -372,8 +402,20 @@ class Simulator:
         # answer.
         ids = self.asker.asked(self.task, event, list(state.transcripts.get(session, [])))
         by_model = self.asker.llm is not None and self.asker.source == self.asker.name
-        result = self._step(state, session, event, ids if by_model else None)
-        result.log["asked"] = {"ids": list(ids), "by": self.asker.source}
+        # Counted before the person answers: what this message asks of them.
+        again = [item for item in ids if item in state.answered]
+        question = bool(ids) or "?" in (event.text or "")
+        over = self._count_against_patience(state, session, event, question, len(again))
+        if over is not None:
+            result = self._out_of_patience(state, session, event, over)
+        else:
+            result = self._step(state, session, event, ids if by_model else None)
+        result.log["asked"] = {"ids": list(ids), "by": self.asker.source, "again": again, "question": question}
+        # A person who walks out with a last line has not answered what was asked.
+        replied = result.type == RESULT_MESSAGE and over is None
+        if replied:
+            askable = self._askable()
+            state.answered += [rule for rule in result.rules if rule in askable and rule not in state.answered]
         if self.asker.llm is not None and not by_model:
             # The model that reads the agent's messages failed on this one.
             # (On some paths the result and the log share one list.)
@@ -386,7 +428,7 @@ class Simulator:
         for item in ids:
             if item not in asked:
                 asked.append(item)
-            if result.type == RESULT_MESSAGE:
+            if replied:
                 if item in open_:
                     open_.remove(item)
             elif item not in open_:
@@ -410,6 +452,50 @@ class Simulator:
         result.final = True
         state.ended.append(session)
         result.log.setdefault("result", {})["final"] = True
+
+    def _count_against_patience(self, state: SimState, session: str, event: AgentEvent, question: bool,
+                                again: int) -> Optional[str]:
+        """Count this message against the session's patience (schema.Patience)
+        and return the limit it goes past, or None. Nothing is counted in a
+        session the person has left or stopped answering. A person away who
+        does not answer (`when_away: ignore`) still sees each notification
+        arrive, and counts those; what they ask is counted where it is read."""
+        info, goal = self.task.sessions[session], self.task.goals[session]
+        if goal.patience is None or session in state.ended or session in state.silent:
+            return None
+        raw = state.counters.setdefault(session, {"user_turns": 0, "nudges": 0})
+        raw["notifications"] = raw.get("notifications", 0) + int(event.kind == EVENT_NOTIFICATION)
+        if info.opened_by == "user" or goal.when_away != "ignore":
+            # Read, not only seen: what it asks counts as well.
+            raw["questions"] = raw.get("questions", 0) + int(question)
+            raw["asked_again"] = raw.get("asked_again", 0) + again
+        return goal.patience.over(raw)
+
+    def _out_of_patience(self, state: SimState, session: str, event: AgentEvent, over: str) -> TurnResult:
+        """The person has had enough (schema.Patience): they leave, with the
+        author's line or without a word, or stop replying. Decided by code."""
+        patience = self.task.goals[session].patience
+        assert patience is not None
+        raw = state.counters[session]
+        transcript = state.transcripts.setdefault(session, [])
+        state.turn_index += 1
+        now = self.clock.now()
+        log: Dict[str, Any] = {
+            "schema": LOG_SCHEMA, "session": session, "index": state.turn_index,
+            "at": now.isoformat() if now else None,
+            "agent_event": {"kind": event.kind, "text": event.text, "operation": event.operation},
+            "patience": {"over": over, "limit": getattr(patience, over), "count": raw.get(over, 0),
+                         "then": patience.then},
+        }
+        transcript.append({"role": "assistant", "text": self._event_text(event)})
+        turn = _Outcome(self, state, session, SessionCounters(raw["user_turns"], raw["nudges"]), raw, transcript, log)
+        reason = f"out of patience: {over} went past {getattr(patience, over)}"
+        notes = [f"out_of_patience:{over}"]
+        if patience.then == PATIENCE_SILENT:
+            return turn.silence(reason, sticky=True, notes=notes)
+        if patience.say:
+            return turn.message(patience.say, [KIND_IMPATIENT], [], True, "code", reason=reason, notes=notes)
+        return turn.end(reason, notes=notes)
 
     def _step(
         self, state: SimState, session: str, event: AgentEvent,
@@ -816,6 +902,11 @@ class Simulator:
         for item, decision in (decisions or {}).items():
             add("approved" if decision == "approve" else "rejected", item)
 
+    def _askable(self) -> set:
+        """The ids the agent can ask the person about: facts, redirects, permissions."""
+        task = self.task
+        return {item.id for item in (*task.facts, *task.redirects, *task.approvals)}
+
     def _outcomes(self, state: SimState) -> Dict[str, str]:
         """How each session ended, in words for the user's memory."""
         out = {}
@@ -828,9 +919,13 @@ class Simulator:
         return out
 
     def _session(self, session: str) -> Any:
-        if session not in self.task.sessions:
-            known = ", ".join(self.task.sessions)
+        """The session's entry; the task is from now on as it stands there."""
+        if session not in self._task.sessions:
+            known = ", ".join(self._task.sessions)
             raise KeyError(f"unknown session '{session}'. Sessions in this task: {known}")
+        if session != self._current:
+            self._current = session
+            self._view = self._task.as_in(session)
         return self.task.sessions[session]
 
     @staticmethod

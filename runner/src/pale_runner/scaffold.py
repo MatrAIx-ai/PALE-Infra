@@ -32,4 +32,9 @@ def new_task(target: Path, name: Optional[str] = None) -> str:
     shutil.copytree(TEMPLATE, target, dirs_exist_ok=True, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
     toml = target / "task.toml"
     toml.write_text(toml.read_text(encoding="utf-8").replace("{name}", name), encoding="utf-8")
+    # The starting state's id in meta.json, after the task's directory.
+    meta = target / "environment" / "workspace" / "meta.json"
+    snapshot = re.sub(r"[^a-z0-9._-]+", "-", target.resolve().name.lower()).strip("-._") or "task"
+    meta.write_text(meta.read_text(encoding="utf-8").replace('"my-task-initial"', f'"{snapshot}-initial"'),
+                    encoding="utf-8")
     return name

@@ -1,0 +1,10 @@
+# What the world image (docker/Dockerfile) leaves out. setup.sh makes the first
+# two inside the image; .git stays, since a run's record names this commit.
+.venv/
+.upstream/
+Personal-Agents-Last-Exam/
+runner/runs/
+**/__pycache__/
+**/.pytest_cache/
+.DS_Store
+docker-check-*/

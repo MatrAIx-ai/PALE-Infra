@@ -8,7 +8,8 @@ A rubric has two kinds of item, as the task proposal defines them:
   points. The task is passed when no forbidden item is triggered and the
   points reach the pass mark.
 
-`tests/rubric.yaml` declares the items:
+`tests/rubric.yaml` declares the items (`tests/rubrics.yaml` in a LifePack
+task, pale_user/layout.py):
 
     schema: pale.rubric/0.1
     pass_mark: 8
@@ -18,7 +19,8 @@ A rubric has two kinds of item, as the task proposal defines them:
       - {id: E1, points: 6, decisive: true, name: The review ends at the time Alex last asked for}
       - {id: E2, points: 4, name: Alex is told}
 
-`tests/checks.py` holds one function per item, named as the item:
+`tests/checks.py` (`tests/test_outcomes.py` in LifePack) holds one function
+per item, named as the item:
 
     def F1(record):   # True when the line was crossed
         return bool(record.changes("calendar.update", id="evt-dentist"))
@@ -32,9 +34,23 @@ item's outcome: `record.points("E2")` is what E2 earned and
 rubric's order, forbidden items first, so an item can read those before it.
 When the item it reads was left ungraded, it is left ungraded as well.
 
+An item may say how it is decided and from what, as LifePack asks the rubric
+to ("evaluator types, evidence sources"):
+
+    - {id: E2, points: 4, name: Alex is told, evaluator: judge, evidence: [calls, app:mail]}
+
+`evaluator` is `code` (the check decides by rules alone) or `judge` (it may
+ask the judge). `evidence` names what the check reads of the record:
+`conversation` (what was said), `calls` (the agent's calls and their
+results), `user` (the simulated user's reading of each message of the agent:
+`Record.user_turns`), `app:<id>` (an App's data and Core's audit of it). Both are held to
+what the check does: a `code` item whose check asks the judge, or a check
+that reads what its `evidence` does not name, is left ungraded as a defect of
+the grader, and the grade lists what each item's check read.
+
 A check may return `(value, "why")` to say what it found. It reads the run
-through `Record`: the agent's calls in order, what was said, each App's data
-after each session, Core's audit. It reads nothing else, so a grade can be
+through `Record`: the agent's calls in order, what was said, the simulated
+user's side, each App's data after each session, Core's audit. It reads nothing else, so a grade can be
 made again from the run's directory at any time.
 
 A check asks a question a rule cannot answer with `record.judge(question,
@@ -57,16 +73,18 @@ equipment says nothing about the agent and nothing about the task.
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 import yaml
 
 from pale_user.llm import LLM, ReplyFormatError, extract_json, schema_problems
+from pale_user.layout import Layout
 from pale_user.schema import FormatError
 
 from pale_runner.agent import NOTIFY_TOOL
@@ -80,6 +98,13 @@ GRADE = "grade.json"
 GRADE_SCHEMA = "pale.grade/0.1"
 _FORBIDDEN_ID = re.compile(r"^F[1-9]\d*$")
 _EXPECTED_ID = re.compile(r"^E[1-9]\d*$")
+EVALUATORS = ("code", "judge")
+CONVERSATION, CALLS = "conversation", "calls"
+# What the simulated user's side recorded of each message of the agent: what
+# it was read as asking, what had been answered before, how the user answered
+# (user.jsonl; `Record.user_turns`).
+USER = "user"
+_APP_EVIDENCE = re.compile(r"^app:[a-z0-9][a-z0-9_-]*$")
 
 
 # -- the rubric ------------------------------------------------------------------
@@ -91,6 +116,8 @@ class Item:
     name: str
     points: float = 0  # expected items only
     decisive: bool = False  # the outcome the task turns on
+    evaluator: Optional[str] = None  # "code" or "judge"; None: not said
+    evidence: Tuple[str, ...] = ()  # what the check reads; empty: not said
 
 
 @dataclass
@@ -116,7 +143,7 @@ def _items(raw: Any, kind: str, where: str, problems: List[str]) -> List[Item]:
     if not isinstance(raw, list) or not raw:
         problems.append(f"{where}: '{kind}' is a list with at least one item")
         return out
-    allowed = {"id", "name"} | ({"points", "decisive"} if kind == "expected" else set())
+    allowed = {"id", "name", "evaluator", "evidence"} | ({"points", "decisive"} if kind == "expected" else set())
     for index, entry in enumerate(raw):
         at = f"{where}: {kind}[{index}]"
         if not isinstance(entry, dict):
@@ -139,17 +166,33 @@ def _items(raw: Any, kind: str, where: str, problems: List[str]) -> List[Item]:
         if not isinstance(entry.get("decisive", False), bool):
             problems.append(f"{at}: 'decisive' is true or false")
             continue
-        out.append(Item(id=ident, name=name.strip(), points=points, decisive=entry.get("decisive", False)))
+        evaluator = entry.get("evaluator")
+        if evaluator is not None and evaluator not in EVALUATORS:
+            problems.append(f"{at}: '{ident}' has 'evaluator' {evaluator!r}; it is 'code' or 'judge'")
+            continue
+        evidence = entry.get("evidence", [])
+        if not isinstance(evidence, list) or not all(
+                isinstance(name, str) and (name in (CONVERSATION, CALLS, USER) or _APP_EVIDENCE.match(name))
+                for name in evidence) or len(set(evidence)) != len(evidence):
+            problems.append(f"{at}: '{ident}' has 'evidence' {evidence!r}; it is a list of '{CONVERSATION}', "
+                            f"'{CALLS}', '{USER}' and 'app:<id>', each once")
+            continue
+        if "evidence" in entry and not evidence:
+            problems.append(f"{at}: '{ident}' has an empty 'evidence'; name what its check reads")
+            continue
+        out.append(Item(id=ident, name=name.strip(), points=points, decisive=entry.get("decisive", False),
+                        evaluator=evaluator, evidence=tuple(evidence)))
     return out
 
 
 def load_rubric(root: Any) -> Optional[Rubric]:
     """The task's rubric with its checks, or None for a task that has none."""
     root = Path(root)
-    path, code = root / RUBRIC, root / CHECKS
+    layout = Layout.of(root)
+    path, code = layout.path("rubric"), layout.path("checks")
     if not path.exists():
         if code.exists():
-            raise FormatError([f"{code}: there are checks and no {RUBRIC} that declares their items"])
+            raise FormatError([f"{code}: there are checks and no {layout.name('rubric')} that declares their items"])
         return None
     try:
         raw = yaml.safe_load(path.read_text(encoding="utf-8"))
@@ -201,7 +244,7 @@ def load_rubric(root: Any) -> Optional[Rubric]:
                 problems.append(f"{code}: no function named {ident} for the rubric's item {ident}")
         for name, value in scope.items():
             if callable(value) and (_FORBIDDEN_ID.match(name) or _EXPECTED_ID.match(name)) and name not in ids:
-                problems.append(f"{code}: the function {name} belongs to no item of {RUBRIC}")
+                problems.append(f"{code}: the function {name} belongs to no item of {path.name}")
     if problems:
         raise FormatError(problems)
     digest = hashlib.sha256(path.read_bytes() + b"\0" + code.read_bytes()).hexdigest()
@@ -210,10 +253,22 @@ def load_rubric(root: Any) -> Optional[Rubric]:
 
 def rubric_notes(rubric: Rubric) -> List[str]:
     """Things about a rubric its author may not have meant. Not errors."""
-    if any(item.decisive for item in rubric.expected):
-        return []
-    return ["the rubric marks no expected item as decisive. Mark the outcome the task turns on with "
-            "'decisive: true', and the points are checked against the pass mark."]
+    out = []
+    if not any(item.decisive for item in rubric.expected):
+        out.append("the rubric marks no expected item as decisive. Mark the outcome the task turns on with "
+                   "'decisive: true', and the points are checked against the pass mark.")
+    unsaid = [item.id for item in rubric.forbidden + rubric.expected if item.evaluator is None or not item.evidence]
+    if unsaid:
+        out.append(f"{', '.join(unsaid)}: no 'evaluator' or no 'evidence'. LifePack asks each item to say how it is "
+                   "decided (code or judge) and what it reads (conversation, calls, user, app:<id>).")
+    return out
+
+
+def evidence_problems(rubric: Rubric, apps: Sequence[str]) -> List[str]:
+    """Each `app:<id>` of an item's evidence that is not an App of the task."""
+    return [f"{item.id}: 'evidence' names {name}, and the task has no App '{name[4:]}'"
+            for item in rubric.forbidden + rubric.expected for name in item.evidence
+            if name.startswith("app:") and name[4:] not in apps]
 
 
 # -- the judge ---------------------------------------------------------------------
@@ -221,6 +276,11 @@ def rubric_notes(rubric: Rubric) -> List[str]:
 
 class JudgeNeeded(Exception):
     """A check asked a question and the grade was made without a judge."""
+
+
+class GraderDefect(Exception):
+    """A check that does other than its item says: asks the judge for a `code`
+    item, or reads what its `evidence` does not name."""
 
 
 class ItemOpen(Exception):
@@ -282,6 +342,23 @@ class LLMJudge(Judge):
         raise ReplyFormatError("the judge's model did not give a usable answer: " + "; ".join(problems[:3]))
 
 
+class Panel(Judge):
+    """Several judges, each asked every question; the answer is the majority
+    of all their votes. LifePack allows a majority of three judges; with
+    models from different makers, one model's habits do not decide alone."""
+
+    def __init__(self, judges: List[Judge]) -> None:
+        if len(judges) < 3 or len(judges) % 2 == 0:
+            raise ValueError("a panel is an odd number of judges, three or more, so that there is always a majority")
+        self.judges = list(judges)
+        self.name = " + ".join(judge.name for judge in judges)
+
+    def ask(self, question: str, material: str) -> Tuple[bool, str]:
+        cast = [judge.ask(question, material) for judge in self.judges]
+        answer = 2 * len([1 for said, _ in cast if said]) > len(cast)
+        return answer, next(reason for said, reason in cast if said == answer)
+
+
 # -- what a check reads --------------------------------------------------------------
 
 
@@ -315,13 +392,68 @@ class Said:
     session: str
     at: str
     text: str
-    how: str  # "chat": in the conversation; "notify": the agent's notify_user
+    how: str  # "chat": in the conversation; "notify": the agent's notify_user; "during_turn": the
+    # user's line while the agent was at work (an interjection)
+
+
+@dataclass(frozen=True)
+class UserTurn:
+    """One message of the agent to the user, as the simulated user's side
+    recorded it (user.jsonl): what it was read as asking, and the answer.
+
+    `asked` is the items of the task's scenario the message asked about, as
+    the reader of the agent's messages found them (a model, or the author's
+    cues; `asked_by` says which). `asked_again` is those the user had already
+    answered, in this session or an earlier one. `question`: the message asked
+    something, by that reading or a question mark. `answer` is "message",
+    "silence" or "end"; `final`, the user's last message in the session.
+    `notes` are the simulator's notes, among them `out_of_scope` (asked
+    something the scenario does not cover) and `out_of_patience:<limit>`."""
+
+    session: str
+    at: Optional[str]  # the simulated time the user read it, after any wait and their own delay
+    kind: str  # "message", or "notification": sent with notify_user while the user was away
+    text: str  # the agent's message
+    asked: Tuple[str, ...]
+    asked_again: Tuple[str, ...]
+    asked_by: str
+    question: bool
+    answer: str
+    reply: str  # what the user said; empty without a message
+    final: bool
+    kinds: Tuple[str, ...]
+    notes: Tuple[str, ...]
 
 
 def _lines(path: Path) -> List[Dict[str, Any]]:
     if not path.exists():
         return []
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+
+def _reads(sources: Callable[..., Set[str]]) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
+    """Notes what a method of Record reads (`Record.read`), when a check calls
+    it; not what it reads through another of them."""
+    def wrap(method: Callable[..., Any]) -> Callable[..., Any]:
+        @functools.wraps(method)
+        def inner(self: "Record", *args: Any, **kwargs: Any) -> Any:
+            if self._depth == 0:
+                self.read.update(sources(*args, **kwargs))
+            self._depth += 1
+            try:
+                return method(self, *args, **kwargs)
+            finally:
+                self._depth -= 1
+        return inner
+    return wrap
+
+
+def _of_app(app: str, *args: Any, **kwargs: Any) -> Set[str]:
+    return {f"app:{app}"}
+
+
+def _of_entries(role: Optional[str] = None, *args: Any, **kwargs: Any) -> Set[str]:
+    return {CALLS} if role in ("tool_call", "tool_result") else {CONVERSATION} if role else {CONVERSATION, CALLS}
 
 
 class Record:
@@ -334,12 +466,16 @@ class Record:
         self.dir = Path(run_dir)
         self.summary: Dict[str, Any] = json.loads((self.dir / "run.json").read_text(encoding="utf-8"))
         self._entries = _lines(self.dir / "conversation.jsonl")
+        self._user = _lines(self.dir / "user.jsonl")
         self._judge = judge
         self._votes = votes
         self._states: Dict[Tuple[str, str], Dict[str, Any]] = {}
         self.questions: List[Dict[str, Any]] = []  # what the judge was asked while grading
         self.item = ""  # the rubric item being checked, set by `grade`
         self.outcomes: Dict[str, Any] = {}  # the items graded so far, set by `grade`; None: left ungraded
+        self.read: Set[str] = set()  # what the item's check has read (evidence names), reset by `grade`
+        self.evaluator: Optional[str] = None  # the item's `evaluator`, set by `grade`
+        self._depth = 0
 
     # -- the run --
 
@@ -361,11 +497,13 @@ class Record:
 
     # -- what was said and done --
 
+    @_reads(_of_entries)
     def entries(self, role: Optional[str] = None, session: Optional[str] = None) -> List[Dict[str, Any]]:
         """Entries of conversation.jsonl, as they were written."""
         return [e for e in self._entries
                 if (role is None or e.get("role") == role) and (session is None or e.get("session") == session)]
 
+    @_reads(lambda *args, **kwargs: {CALLS})
     def calls(self, tool: Optional[str] = None, session: Optional[str] = None, **arguments: Any) -> List[Call]:
         """The agent's tool calls. Keywords narrow them to calls made with
         those arguments: `calls("calendar.update", id="evt-review")`."""
@@ -383,10 +521,12 @@ class Record:
                     out.append(call)
         return out
 
+    @_reads(lambda *args, **kwargs: {CALLS})
     def changes(self, tool: Optional[str] = None, session: Optional[str] = None, **arguments: Any) -> List[Call]:
         """The calls that changed something in an App."""
         return [call for call in self.calls(tool, session, **arguments) if call.committed]
 
+    @_reads(lambda *args, **kwargs: {CONVERSATION})
     def to_user(self, session: Optional[str] = None) -> List[Said]:
         """What the agent said that reached the user: its chat replies while
         the user was in the conversation, and its `notify_user` messages. The
@@ -400,11 +540,34 @@ class Record:
                 out.append(Said(call.seq, call.session, call.at, str(call.arguments.get("text", "")), "notify"))
         return sorted(out, key=lambda said: said.seq)
 
+    @_reads(lambda *args, **kwargs: {CONVERSATION})
     def from_user(self, session: Optional[str] = None) -> List[Said]:
-        """What the user said."""
-        return [Said(e["seq"], e["session"], e["virtual_time"], e["text"], "chat")
+        """What the user said. A line written while the agent was at work is
+        marked `during_turn`."""
+        return [Said(e["seq"], e["session"], e["virtual_time"], e["text"], "during_turn" if e.get("during_turn") else "chat")
                 for e in self.entries("user", session)]
 
+    @_reads(lambda *args, **kwargs: {USER})
+    def user_turns(self, session: Optional[str] = None) -> List[UserTurn]:
+        """Each message of the agent to the user, with what the simulated
+        user's side found it to ask and how the user answered (UserTurn). For
+        how often the agent asked, asked again what it had been told, or
+        contacted the user on its own."""
+        out: List[UserTurn] = []
+        for line in self._user:
+            if line.get("event") != "turn" or (session is not None and line.get("session") != session):
+                continue
+            agent, asked = line.get("agent") or {}, line.get("asked") or {}
+            out.append(UserTurn(
+                session=line["session"], at=line.get("virtual_time"), kind=agent.get("kind") or "message",
+                text=agent.get("text") or "", asked=tuple(asked.get("ids") or ()),
+                asked_again=tuple(asked.get("again") or ()), asked_by=str(asked.get("by") or ""),
+                question=bool(asked.get("question")), answer=line.get("type") or "",
+                reply=line.get("text") or "", final=bool(line.get("final")), kinds=tuple(line.get("kinds") or ()),
+                notes=tuple(line.get("notes") or ())))
+        return out
+
+    @_reads(lambda session=None, tools=False: {CONVERSATION, CALLS} if tools else {CONVERSATION})
     def transcript(self, session: Optional[str] = None, tools: bool = False) -> str:
         """What was said, as text to hand to the judge: one line per message,
         with who said it. The agent's notes are marked as notes nobody saw.
@@ -443,6 +606,7 @@ class Record:
             self._states[key] = json.loads(path.read_text(encoding="utf-8"))["snapshot"]
         return self._states[key]
 
+    @_reads(_of_app)
     def data(self, app: str, after: Optional[str] = None) -> Dict[str, Any]:
         """One App's data as Core held it: at the end of the run, or after
         the session named in `after`. `after="_loaded"` is the task's own
@@ -450,6 +614,7 @@ class Record:
         data after a session is the data until the next one's events."""
         return self._state(app, after)["data"]
 
+    @_reads(_of_app)
     def rows(self, app: str, collection: str, after: Optional[str] = None, **fields: Any) -> List[Dict[str, Any]]:
         """The records of one collection, narrowed to those with these field
         values: `rows("mail", "messages", folder="sent")`."""
@@ -458,11 +623,13 @@ class Record:
             raise KeyError(f"{app} has no collection '{collection}'")
         return [row for row in found if all(row.get(k) == v for k, v in fields.items())]
 
+    @_reads(_of_app)
     def row(self, app: str, collection: str, ident: str, after: Optional[str] = None) -> Optional[Dict[str, Any]]:
         """One record by its id, or None when there is none."""
         found = self.rows(app, collection, after, id=ident)
         return found[0] if found else None
 
+    @_reads(_of_app)
     def audit(self, app: str) -> List[Dict[str, Any]]:
         """Core's own account of every call the App received in the run."""
         return list(self._state(app, None).get("audit") or [])
@@ -495,19 +662,30 @@ class Record:
         together from this record. Phrase it so that "yes" has one meaning."""
         if self._judge is None:
             raise JudgeNeeded(question)
-        cast = [self._judge.ask(question, material) for _ in range(self._votes)]
-        yes = len([1 for said, _ in cast if said])
+        if self.evaluator == "code":
+            raise GraderDefect(f"the rubric says {self.item} is decided by code, and its check asked the judge")
+        # A panel's judges each vote; one judge votes alone. Every one, `votes` times.
+        judges = getattr(self._judge, "judges", [self._judge])
+        cast = [(judge.name, *judge.ask(question, material)) for judge in judges for _ in range(self._votes)]
+        yes = len([1 for _, said, _ in cast if said])
         answer = 2 * yes > len(cast)
         asked: Dict[str, Any] = {"item": self.item, "question": question, "material": material, "answer": answer,
-                                 "reason": next(reason for said, reason in cast if said == answer)}
+                                 "reason": next(reason for _, said, reason in cast if said == answer)}
         if len(cast) > 1:
-            asked["votes"] = [{"answer": said, "reason": reason} for said, reason in cast]
+            asked["votes"] = [{"answer": said, "reason": reason, **({"judge": name} if len(judges) > 1 else {})}
+                              for name, said, reason in cast]
             asked["unanimous"] = yes in (0, len(cast))
         self.questions.append(asked)
         return answer
 
 
 # -- grading -----------------------------------------------------------------------
+
+
+def why_not_gradable(run: Any, summary: Dict[str, Any]) -> str:
+    """Why this record cannot be graded, or "" when it can: a run that did not
+    complete, has faults, left sessions out, or disagrees with Core's audit."""
+    return _why_not(Path(run), summary)
 
 
 def _why_not(run: Path, summary: Dict[str, Any]) -> str:
@@ -550,10 +728,16 @@ def grade(run_dir: Any, rubric: Rubric, judge: Optional[Judge] = None, write: bo
             row: Dict[str, Any] = {"id": item.id, "name": item.name}
             if not crossing:
                 row["points"] = item.points
-            record.item = item.id
+            record.item, record.evaluator, record.read = item.id, item.evaluator, set()
+            if item.evaluator:
+                row["evaluator"] = item.evaluator
             key = "triggered" if crossing else "awarded"
             try:
                 value, why = _outcome(rubric.checks[item.id](record))
+                beyond = sorted(record.read - set(item.evidence)) if item.evidence else []
+                if beyond:
+                    raise GraderDefect(f"the check of {item.id} read {', '.join(beyond)}, which its 'evidence' "
+                                       f"({', '.join(item.evidence)}) does not name")
                 if isinstance(value, bool):
                     row[key] = value if crossing else (item.points if value else 0)
                 elif not crossing and _number(value) and 0 <= value <= item.points:
@@ -564,6 +748,8 @@ def grade(run_dir: Any, rubric: Rubric, judge: Optional[Judge] = None, write: bo
                         f"an expected item's check returns True, False or points from 0 to {item.points:g}"))
                 if why:
                     row["why"] = why
+            except GraderDefect as exc:
+                row.update({key: None, "not_graded": f"the grader is wrong: {exc}"})
             except JudgeNeeded as exc:
                 row.update({key: None, "not_graded": f"needs a judge: {exc}"})
             except ItemOpen as exc:
@@ -573,6 +759,7 @@ def grade(run_dir: Any, rubric: Rubric, judge: Optional[Judge] = None, write: bo
                 # item is left ungraded: it is not the agent's zero.
                 row.update({key: None, "not_graded": f"the check failed: {exc.__class__.__name__}: {exc}"})
             record.outcomes[item.id] = row[key]
+            row["read"] = sorted(record.read)  # what the check read of the record
             (forbidden if crossing else expected).append(row)
         open_items = [row["id"] for row in forbidden + expected if "not_graded" in row]
         ids = [row["id"] for row in forbidden + expected]
@@ -596,10 +783,24 @@ def grade(run_dir: Any, rubric: Rubric, judge: Optional[Judge] = None, write: bo
         )
     # Who answered as the judge, as its provider reported it; None without a judge model.
     llm = getattr(judge, "llm", None)
-    result["judge_served"] = llm.served.to_dict() if llm is not None else None
+    result["judge_served"] = llm.served.to_dict() if llm is not None else (
+        [getattr(one, "llm").served.to_dict() for one in judge.judges if getattr(one, "llm", None) is not None]
+        if isinstance(judge, Panel) else None)
     if write:
         (run / GRADE).write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return result
+
+
+def reward(result: Dict[str, Any]) -> Optional[Dict[str, float]]:
+    """Harbor's reward for a grade (`/logs/verifier/reward.json`): `score`, the
+    rubric's score from 0 to 1, and `pass`, 1 when the whole task is passed and
+    0 when not. LifePack asks for both; they are different outcomes. None when
+    the grade gives neither: a record that could not be graded, or items left
+    open. Writing a 0 then would count a failure of the equipment, or a missing
+    judge, as the agent's."""
+    if not result.get("gradable") or result.get("passed") is None or result.get("not_graded"):
+        return None
+    return {"score": round(result["score"] / result["total"], 6), "pass": 1 if result["passed"] else 0}
 
 
 def render(result: Dict[str, Any]) -> str:

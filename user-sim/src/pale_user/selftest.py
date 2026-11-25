@@ -1,8 +1,11 @@
 """Author-side checks: drive the simulator with scripted agent messages and
 compare what the user does with what the task author expects.
 
-Cases live in `context/user/selftest.yaml`. Each case starts from a fresh
-state, so cases do not affect each other.
+Cases live in `tests/user-selftest.yaml` (LifePack; `context/user/selftest.yaml`
+in the draft layout). They are the author's tests of the user's side, not
+something the simulated user reads, so in LifePack they are with the task's
+other tests. Each case starts from a fresh state, so cases do not affect each
+other.
 """
 
 from __future__ import annotations
@@ -14,6 +17,7 @@ from typing import Any, Dict, List, Optional
 import yaml
 
 from pale_user.interfaces import EVENT_KINDS, EVENT_MESSAGE, AgentEvent
+from pale_user.layout import Layout
 from pale_user.schema import FormatError, UserTask
 from pale_user.simulator import SimState, Simulator
 
@@ -51,17 +55,18 @@ class CaseReport:
 
 
 def load_cases(task: UserTask) -> List[Dict[str, Any]]:
-    path = task.root / "context" / "user" / "selftest.yaml"
+    path = Layout.of(task.root).path("selftest")
     if not path.is_file():
         return []
+    label = path.name
     data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     problems: List[str] = []
     if data.get("schema") != SCHEMA:
-        problems.append(f"selftest.yaml: schema must be '{SCHEMA}'")
+        problems.append(f"{label}: schema must be '{SCHEMA}'")
     cases = data.get("cases") or []
     seen = set()
     for index, case in enumerate(cases):
-        where = f"selftest.yaml cases[{index}]"
+        where = f"{label} cases[{index}]"
         if not isinstance(case, dict) or not case.get("id"):
             problems.append(f"{where}: needs an id")
             continue
@@ -104,7 +109,7 @@ def _event(raw: Any) -> AgentEvent:
         return AgentEvent(EVENT_MESSAGE, raw)
     kind = raw.get("kind", EVENT_MESSAGE)
     if kind not in EVENT_KINDS:
-        raise FormatError([f"selftest.yaml: unknown agent event kind '{kind}'"])
+        raise FormatError([f"selftest: unknown agent event kind '{kind}'"])
     return AgentEvent(kind, raw.get("text", ""), raw.get("operation"), raw.get("arguments"))
 
 

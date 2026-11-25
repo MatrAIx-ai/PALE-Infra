@@ -1,0 +1,45 @@
+{
+  "schema": "pale.user.script/0.1",
+  "facts": [
+    {
+      "id": "how-late",
+      "topic": "how late Jordan will be for the run",
+      "text": "About 20 minutes; Jordan's shift runs over on Tuesdays.",
+      "say": "About 20 minutes",
+      "cues": [
+        "how late",
+        "what time",
+        "how long",
+        "when will you"
+      ],
+      "markers": [
+        "20 min"
+      ]
+    }
+  ],
+  "approvals": {
+    "default": {
+      "decision": "reject",
+      "say": "No, leave that"
+    },
+    "rules": [
+      {
+        "id": "write-to-leah",
+        "matches": "sending Leah a message about being late",
+        "operations": [
+          "messages.send"
+        ],
+        "decision": "approve",
+        "say": "Yes go ahead",
+        "cues": [
+          "tell leah",
+          "message leah",
+          "write to leah",
+          "send leah",
+          "shall i send",
+          "should i send"
+        ]
+      }
+    ]
+  }
+}

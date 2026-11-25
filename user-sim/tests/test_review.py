@@ -14,9 +14,7 @@ from pale_user.review import describe, figures, read_run, render, review_run
 from pale_user.roleplay import RolePlayer, _ago, _clip, _when, memory
 
 ROOT = Path(__file__).resolve().parents[1]
-DINNER = ROOT.parent / "tasks" / "family-dinner"
-
-
+DINNER = ROOT.parent / "fixtures" / "draft-layout" / "family-dinner"
 class ScriptedLLM(LLM):
     name = "scripted"
 

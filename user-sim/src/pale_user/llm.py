@@ -66,7 +66,6 @@ OPENAI_URL = "https://api.openai.com/v1"
 GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta"
 GEMINI_API_REVISION = "2026-05-20"
 
-_RETRY_STATUS = (408, 429, 500, 502, 503, 504)
 _RETRY_DELAYS_S = (1.0, 4.0)
 _RETRY_AFTER_CAP_S = 20.0
 
@@ -270,6 +269,11 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 _OPENER = urllib.request.build_opener(_NoRedirect)
 
+# Sent with every request. Without it urllib sends "Python-urllib/3.x", which
+# some providers' and relays' firewalls refuse outright (a relay answered 403
+# with Cloudflare's code 1010 on 2026-11-24 to that agent and 200 to others).
+USER_AGENT = "pale-infra"
+
 
 def post_json(
     url: str,
@@ -281,13 +285,15 @@ def post_json(
 ) -> Dict[str, Any]:
     """POST a JSON body and return the JSON reply.
 
-    Retries rate limits, timeouts and server errors a fixed number of times.
+    Any failure of the request is tried again, three tries in all: relays
+    refuse a request now and then (even with 404) and answer the same one a
+    moment later. After the last try the error says what each try got.
     Error messages carry the status and the start of the server's reply with
     the key removed, never the request headers.
     """
     data = json.dumps(body).encode("utf-8")
-    request_headers = {"Content-Type": "application/json", **headers}
-    last: Optional[LLMError] = None
+    request_headers = {"Content-Type": "application/json", "User-Agent": USER_AGENT, **headers}
+    failures: List[LLMError] = []
     for attempt in range(len(_RETRY_DELAYS_S) + 1):
         delay = _RETRY_DELAYS_S[min(attempt, len(_RETRY_DELAYS_S) - 1)]
         try:
@@ -299,16 +305,14 @@ def post_json(
                 detail = _snippet(exc.read(), secret)
             except (OSError, http.client.HTTPException):
                 detail = ""
-            last = LLMError(f"model API returned status {exc.code}: {detail}", status=exc.code)
-            if exc.code not in _RETRY_STATUS:
-                raise last from None
+            failures.append(LLMError(f"model API returned status {exc.code}: {detail}", status=exc.code))
             retry_after = exc.headers.get("Retry-After") if exc.headers else None
             if retry_after and retry_after.strip().isdigit():
                 delay = min(float(retry_after), _RETRY_AFTER_CAP_S)
         except (OSError, http.client.HTTPException) as exc:
             # Connection refused, DNS failure, timeout, or a reply cut short.
             reason = getattr(exc, "reason", None) or exc.__class__.__name__
-            last = LLMError(f"could not reach the model API: {reason}")
+            failures.append(LLMError(f"could not reach the model API: {reason}"))
         except ValueError as exc:
             detail = str(exc).replace(secret, "[key]") if secret else str(exc)
             raise LLMError(f"the request could not be built: {detail[:200]}") from None
@@ -319,8 +323,11 @@ def post_json(
             return parsed
         if attempt < len(_RETRY_DELAYS_S):
             sleep(delay)
-    assert last is not None
-    raise last
+    last = failures[-1]
+    if len({str(failure) for failure in failures}) == 1:
+        raise LLMError(f"{last} ({len(failures)} tries)", status=last.status)
+    tries = "; ".join(f"try {number}: {failure}" for number, failure in enumerate(failures, 1))
+    raise LLMError(f"the model API failed {len(failures)} tries: {tries}", status=last.status)
 
 
 # --------------------------------------------------------------------------

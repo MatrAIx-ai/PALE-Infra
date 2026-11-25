@@ -1,0 +1,31 @@
+# Documentation
+
+Start with [concepts.md](concepts.md) for the parts and the words, then the page for what you are doing.
+
+## ✍️ Writing a task
+
+| Page | What it covers |
+| :--- | :--- |
+| [first-task.md](first-task.md) | A walk from `pale-run new` to a run with models and a package, and what a task can and cannot have today |
+| [task-format.md](task-format.md) | All the files of a task on one page, in LifePack and in the draft layout |
+| [task-user.md](task-user.md) | The sessions and the user's side: persona, goals, facts, approvals, corrections, openings, what the user sees |
+| [task-world.md](task-world.md) | The Apps, the timeline, events, reactions, conditions, interjections, wake-ups, changes and ends |
+| [grading.md](grading.md) | The rubric and its checks, the judge, the hint, solutions and controls, `validate`, `diff`, the judge against people, `qualify` |
+| [lifepack.md](lifepack.md) | The delivery format: packages, manifests, evidence, Harbor's reward, and what is not done |
+
+## 📊 Running
+
+| Page | What it covers |
+| :--- | :--- |
+| [running.md](running.md) | How a run goes, the agents, batches and pass^k, the settings that stand in for decisions not yet made |
+| [memory.md](memory.md) | What the agent is shown of earlier sessions, and the memory baselines |
+| [agent-interface.md](agent-interface.md) | How any agent harness plugs in: one JSON turn in and out, the tools through MCP |
+| [records.md](records.md) | What a run leaves behind, file by file |
+
+## ❓ Help
+
+| Page | What it covers |
+| :--- | :--- |
+| [faq.md](faq.md) | What goes wrong most often, and what to do |
+| [../STATUS.md](../STATUS.md) | What exists, how each part was checked, and what waits for a decision |
+| [../CONTRIBUTING.md](../CONTRIBUTING.md) | How to contribute a task, a harness or a change |

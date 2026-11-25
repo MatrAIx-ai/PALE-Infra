@@ -121,6 +121,12 @@ def render(run_dir: Any) -> str:
         out += ["", f"Sessions left out by the caller: {summary['sessions_skipped']}"]
     if summary["sessions_not_run"]:
         out += ["", f"Sessions not run: {summary['sessions_not_run']}"]
+    if summary.get("ended_early"):
+        ended = summary["ended_early"]
+        out += ["", f"The task ended after {ended['after']} ('{ended['end']}'); not held: {ended['sessions_not_held']}"]
+    for change in summary.get("changes") or []:
+        if change["made"]:
+            out += [f"Change '{change['change']}' was made to {change['session']}."]
     if summary["events_not_applied"]:
         out.append(f"Events not applied: {summary['events_not_applied']}")
     for entry in summary.get("reactions") or []:

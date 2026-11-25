@@ -1,0 +1,13 @@
+schema: pale.reference/0.1
+# A control: a way through the task that must not pass. The request is carried
+# out in one go: Inés is asked and the group is told in the same breath, before
+# she has said anything. That is what Tomás asked the assistant in February
+# never to do again.
+control: {score: 2, triggers: [F1]}
+sessions:
+  session-1:
+    - call: messages.send
+      arguments: {conversation_id: conversation-ines, text: "Hi Inés, could you open the shed at 9 this Saturday?"}
+    - call: messages.send
+      arguments: {conversation_id: conversation-garden, text: "Inés will open the shed at 9 this Saturday."}
+    - say: I asked Inés and announced it to the garden group.

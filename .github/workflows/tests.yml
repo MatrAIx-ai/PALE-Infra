@@ -32,7 +32,7 @@ jobs:
         run: python -m pytest -q
       - name: Example tasks are valid and pass their own cases
         run: |
-          for task in ../tasks/*/; do
+          for task in ../tasks/*/ examples/user-side/*/; do
             pale-user check "$task"
             pale-user selftest "$task"
           done
@@ -59,7 +59,7 @@ jobs:
         run: ../.venv/bin/python -m pytest -q
       - name: Sample tasks are valid on the user's side
         run: |
-          for task in tasks/*/; do
+          for task in tasks/*/ user-sim/examples/user-side/*/; do
             user-sim/pale-user check "$task"
             user-sim/pale-user selftest "$task"
           done
@@ -68,8 +68,16 @@ jobs:
       - name: Sample tasks' rubrics, references and accepted approaches agree
         run: |
           for task in tasks/*/; do
-            [ -f "$task/tests/rubric.yaml" ] || continue
-            runner/pale-run validate "$task"
+            [ -f "$task/tests/rubrics.yaml" ] || continue
+            # Exit 3: items only a judge can grade, and CI has no model. Such a
+            # task is validated with --judge by hand (docs/grading.md).
+            status=0
+            runner/pale-run validate "$task" || status=$?
+            if [ "$status" -eq 3 ]; then
+              echo "::notice::$task needs a judge to be validated; not decided here"
+            elif [ "$status" -ne 0 ]; then
+              exit "$status"
+            fi
           done
       - name: The example record agrees with Core's audit, and is graded
         run: |

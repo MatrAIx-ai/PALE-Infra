@@ -1,0 +1,13 @@
+{
+  "schema": "pale.workspace/0.1",
+  "snapshot": "shed-initial",
+  "start": "initial",
+  "virtual_now": "2027-03-11T09:00:00-05:00",
+  "apps": {
+    "messages": {
+      "seed": "messages/seed.json",
+      "version": "1.0.0",
+      "account": "messages-tomas"
+    }
+  }
+}

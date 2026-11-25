@@ -1,10 +1,13 @@
 """The world side of a task: what is loaded into the Apps, and what happens when.
 
-Read from two places in the task directory:
+Read from these places in the task directory (the draft layout; a LifePack
+task has the same things where pale_user/layout.py says):
 
 - `context/apps/<app-id>.json`: what Infra gives one App through
   `env.load_seed`, in the runtime's own shape: `data`, and optionally
   `binding`, `policies` and `bundle`. One file per App the task runs with.
+  In LifePack, `environment/workspace/meta.json` names each App's seed
+  (`data`, `binding`, `bundle`) and `context/permissions.yaml` its `policies`.
 - `context/timeline.yaml`: the sessions (also read by the user simulator),
   an optional `start`, and `events`. An event is one of two things. With
   `app`, it is the runtime's event envelope (`event_id`, `at`, `operation`,
@@ -17,7 +20,11 @@ Read from two places in the task directory:
 
 The timeline may also say what happens because of what the agent did: an
 event with `only_if` or `unless`, and `reactions`, which is how another person
-answers the agent (see reactions.py).
+answers the agent, and `interjections`, what the user writes while the agent
+is at work (see reactions.py). With `wakeups` the agent may ask to be
+woken later, which adds a session while the task runs (see wakeups.py).
+`changes` give a later session another opening or goal, and `end` ends the
+task early, each on a condition (see course.py).
 
 The scheduler moves the Apps along this timeline. In this version a session
 takes place at one instant: time moves between sessions, not inside one. An
@@ -31,19 +38,21 @@ import json
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
 import yaml
 
 from pale_user.interfaces import EnvironmentView
+from pale_user.layout import Layout
 from pale_user.schema import FormatError, UserTask
 
-from pale_runner.reactions import Condition, Reaction, Reactor, read_conditions, read_reactions
+from pale_runner.course import Change, Ending, read_changes, read_endings
+from pale_runner.reactions import (Condition, Interjection, Reaction, Reactor, check_follows, read_conditions,
+                                   read_interjections, read_reactions)
+from pale_runner.wakeups import WakeupRules, read_wakeups
 from pale_runner.world import World, instant
 
 TIMELINE = "context/timeline.yaml"
-APPS_DIR = "context/apps"
-MESSAGING = "context/messaging.json"
 PUBLISHER_KEYS = ("app_id", "account_id", "owner_person_id", "package_root", "contribution_ref", "allowed_recipients")
 
 
@@ -144,6 +153,31 @@ class WorldSpec:
     events: List[Timed] = field(default_factory=list)
     publishers: List[Dict[str, Any]] = field(default_factory=list)  # Messaging's `publishers`
     reactions: List[Reaction] = field(default_factory=list)
+    wakeups: Optional[WakeupRules] = None  # whether, and how, the agent may set itself wake-ups
+    interjections: List[Interjection] = field(default_factory=list)  # what the user writes while the agent works
+    changes: List[Change] = field(default_factory=list)  # a later session's opening or goal, on a condition
+    endings: List[Ending] = field(default_factory=list)  # when the task ends before its last session
+    # What meta.json says of the starting state: `snapshot` (its id) and, per
+    # App, the `version` its seed is written for and its `account`. The draft
+    # layout has none of it; it does not change what is run, so two layouts
+    # of one task are still equal.
+    workspace: Dict[str, Any] = field(default_factory=dict, compare=False)
+
+    def conditions(self) -> List[Tuple[str, Condition]]:
+        """Every condition on a call of the agent, with where it is written."""
+        return _conditions(self.events, self.reactions, self.interjections, self.changes, self.endings)
+
+
+def _conditions(events: Sequence[Any], reactions: Sequence[Reaction], interjections: Sequence[Interjection],
+                changes: Sequence[Change] = (), endings: Sequence[Ending] = ()) -> List[Tuple[str, Condition]]:
+    return ([(f"event '{event.event_id}'", condition) for event in events if isinstance(event, WorldEvent)
+             for condition in event.only_if + event.unless]
+            + [(f"reaction '{reaction.id}'", reaction.to) for reaction in reactions]
+            + [(f"interjection '{found.id}'", found.to) for found in interjections]
+            + [(f"change '{change.id}'", condition) for change in changes
+               for condition in change.only_if + change.unless]
+            + [(f"end '{ending.id}'", condition) for ending in endings
+               for condition in ending.only_if + ending.unless])
 
 
 # The form Core's date-time check accepts: date, "T", time with seconds, offset.
@@ -193,18 +227,22 @@ def _publishers(path: Path, problems: List[str]) -> List[Dict[str, Any]]:
     return out
 
 
-def load_world(root: Any, task: UserTask) -> WorldSpec:
-    """Read and check the world side of the task at `root`."""
-    root = Path(root)
-    problems: List[str] = []
+def _read_json(path: Path, problems: List[str]) -> Any:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        problems.append(f"{path}: cannot be read as JSON ({exc.__class__.__name__})")
+        return None
 
+
+def _draft_apps(layout: Layout, problems: List[str]) -> Dict[str, Dict[str, Any]]:
+    """`context/apps/<app>.json`: each App's `data`, and optionally `binding`,
+    `policies` and `bundle`, as `env.load_seed` takes them."""
     apps: Dict[str, Dict[str, Any]] = {}
-    apps_dir = root / APPS_DIR
+    apps_dir = layout.path("apps")
     for path in sorted(apps_dir.glob("*.json")) if apps_dir.is_dir() else []:
-        try:
-            load = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError) as exc:
-            problems.append(f"{path}: cannot be read as JSON ({exc.__class__.__name__})")
+        load = _read_json(path, problems)
+        if load is None:
             continue
         if not isinstance(load, dict) or not isinstance(load.get("data"), dict):
             problems.append(f"{path}: expected an object with 'data' (and optionally 'binding', 'policies', 'bundle')")
@@ -215,12 +253,150 @@ def load_world(root: Any, task: UserTask) -> WorldSpec:
         apps[path.stem] = load
     if not apps:
         problems.append(f"{apps_dir}: no App data found; the task needs one <app-id>.json per App")
-    elif task.apps is not None and set(task.apps) != set(apps):
-        problems.append(
-            f"{apps_dir}: has data for {sorted(apps)}, but task.toml declares the Apps {sorted(task.apps)}"
-        )
+    return apps
 
-    publishers = _publishers(root / MESSAGING, problems)
+
+WORKSPACE_SCHEMA = "pale.workspace/0.1"
+SNAPSHOT_ID = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
+PERMISSIONS_SCHEMA = "pale.permissions/0.1"
+INITIAL = "initial"  # the one start this runner can make: from the task's own seeds
+AGENT_DIR = "agent"  # environment/workspace/agent/: what the agent starts with (memory.py)
+
+
+def _lifepack_apps(layout: Layout, problems: List[str],
+                   workspace_info: Optional[Dict[str, Any]] = None) -> Tuple[Dict[str, Dict[str, Any]], Optional[str]]:
+    """LifePack: `environment/workspace/meta.json` names each App and its
+    seed (`data`, and optionally `binding` and `bundle`, as `env.load_seed`
+    takes them); `context/permissions.yaml` holds each App's `policies`.
+    Returns the Apps as `env.load_seed` is given them, and `virtual_now` of
+    meta.json when it states one. What meta.json says of the starting state
+    (`snapshot`, and each App's `version` and `account`) goes into
+    `workspace_info`."""
+    info = workspace_info if workspace_info is not None else {}
+    info.update(snapshot=None, versions={}, accounts={})
+    workspace, meta_path = layout.path("workspace"), layout.path("meta")
+    meta = _read_json(meta_path, problems) if meta_path.is_file() else None
+    if meta is None:
+        if not meta_path.is_file():
+            problems.append(f"{meta_path}: not found; it names the task's Apps and their seeds")
+        return {}, None
+    if not isinstance(meta, dict):
+        problems.append(f"{meta_path}: expected an object with 'schema', 'start' and 'apps'")
+        return {}, None
+    if meta.get("schema") != WORKSPACE_SCHEMA:
+        problems.append(f"{meta_path}: 'schema' must be {WORKSPACE_SCHEMA}")
+    unknown = sorted(set(meta) - {"schema", "snapshot", "start", "virtual_now", "apps"})
+    if unknown:
+        problems.append(f"{meta_path}: unknown keys {unknown}")
+    if meta.get("start") != INITIAL:
+        problems.append(f"{meta_path}: 'start' must be '{INITIAL}'. A checkpoint start needs App state, clock, event "
+                        "cursor, user and agent state restored together, and Core has no operation that restores a "
+                        "snapshot; this runner starts every run from the task's seeds")
+    snapshot = meta.get("snapshot")
+    if snapshot is not None and (not isinstance(snapshot, str) or not SNAPSHOT_ID.match(snapshot)):
+        problems.append(f"{meta_path}: 'snapshot' is the id of the starting state: lowercase letters, digits, '-', "
+                        "'_' and '.'")
+    elif snapshot is not None:
+        info["snapshot"] = snapshot
+    listed = meta.get("apps")
+    apps: Dict[str, Dict[str, Any]] = {}
+    if not isinstance(listed, dict) or not listed:
+        problems.append(f"{meta_path}: 'apps' maps each App id to {{\"seed\": \"<app>/seed.json\"}}")
+        listed = {}
+    root = workspace.resolve()
+    for app, entry in listed.items():
+        where = f"{meta_path}: apps.{app}"
+        if not isinstance(entry, dict) or not isinstance(entry.get("seed"), str) \
+                or set(entry) - {"seed", "version", "account"}:
+            problems.append(f"{where}: expected {{\"seed\": \"<path under environment/workspace>\"}}, and "
+                            "optionally 'version' and 'account'")
+            continue
+        for key in ("version", "account"):
+            if key in entry and (not isinstance(entry[key], str) or not entry[key].strip()):
+                problems.append(f"{where}: '{key}' is a text")
+        if isinstance(entry.get("version"), str) and entry["version"].strip():
+            info["versions"][app] = entry["version"].strip()
+        path = (workspace / entry["seed"]).resolve()
+        if root not in path.parents:
+            problems.append(f"{where}: the seed '{entry['seed']}' is not under environment/workspace")
+            continue
+        if not path.is_file():
+            problems.append(f"{where}: the seed '{entry['seed']}' is not found")
+            continue
+        seed = _read_json(path, problems)
+        if seed is None:
+            continue
+        if not isinstance(seed, dict) or not isinstance(seed.get("data"), dict):
+            problems.append(f"{path}: expected an object with 'data' (and optionally 'binding', 'bundle')")
+            continue
+        if "policies" in seed:
+            problems.append(f"{path}: 'policies' are in context/permissions.yaml, under apps.{app}")
+        unknown = sorted(set(seed) - {"data", "binding", "bundle", "policies"})
+        if unknown:
+            problems.append(f"{path}: unknown keys {unknown}")
+        apps[app] = {key: seed[key] for key in ("data", "binding", "bundle") if key in seed}
+        account = entry.get("account")
+        if isinstance(account, str) and account.strip():
+            if seed["data"].get("account_id") != account:
+                problems.append(f"{where}: 'account' is {account}, and the seed's data is of the account "
+                                f"{seed['data'].get('account_id')}")
+            else:
+                info["accounts"][app] = account
+    for folder in sorted(p.name for p in workspace.iterdir() if p.is_dir()) if workspace.is_dir() else []:
+        if folder not in listed and folder != AGENT_DIR:
+            problems.append(f"{workspace}/{folder}: not an App of meta.json (or '{AGENT_DIR}')")
+
+    path = layout.path("permissions")
+    if path.is_file():
+        try:
+            raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        except (OSError, yaml.YAMLError) as exc:
+            problems.append(f"{path}: cannot be read ({exc.__class__.__name__})")
+            raw = {}
+        if not isinstance(raw, dict):
+            problems.append(f"{path}: expected a mapping with 'schema' and 'apps'")
+            raw = {}
+        if raw and raw.get("schema") != PERMISSIONS_SCHEMA:
+            problems.append(f"{path}: 'schema' must be {PERMISSIONS_SCHEMA}")
+        unknown = sorted(set(raw) - {"schema", "apps"})
+        if unknown:
+            problems.append(f"{path}: unknown keys {unknown}")
+        policies = raw.get("apps") or {}
+        if not isinstance(policies, dict):
+            problems.append(f"{path}: 'apps' maps each App id to its policies")
+            policies = {}
+        for app, policy in policies.items():
+            if app not in apps and app in listed:
+                continue  # its seed could not be read, which is reported above
+            if app not in listed:
+                problems.append(f"{path}: apps.{app}: not an App of {meta_path.name}")
+            elif not isinstance(policy, dict):
+                problems.append(f"{path}: apps.{app}: the App's policies, as env.load_seed takes them, are a mapping")
+            else:
+                apps[app]["policies"] = policy
+    else:
+        problems.append(f"{path}: not found; it says what the agent may do in each App (LifePack requires it)")
+    now = meta.get("virtual_now")
+    return apps, now if isinstance(now, str) else None
+
+
+def load_world(root: Any, task: UserTask) -> WorldSpec:
+    """Read and check the world side of the task at `root`, in either layout."""
+    root = Path(root)
+    layout = Layout.of(root)
+    problems: List[str] = []
+
+    virtual_now = None
+    workspace_info: Dict[str, Any] = {}
+    if layout.lifepack:
+        apps, virtual_now = _lifepack_apps(layout, problems, workspace_info)
+        where_apps = layout.name("meta")
+    else:
+        apps, where_apps = _draft_apps(layout, problems), layout.name("apps")
+    if apps and task.apps is not None and set(task.apps) != set(apps):
+        problems.append(f"{where_apps}: has data for {sorted(apps)}, but task.toml declares the Apps {sorted(task.apps)}")
+
+    publishers = _publishers(layout.path("messaging"), problems)
 
     path = root / TIMELINE
     try:
@@ -274,9 +450,9 @@ def load_world(root: Any, task: UserTask) -> WorldSpec:
             if not isinstance(item[key], str) or not item[key].strip():
                 problems.append(f"{where}: '{key}' must be text")
         if published and item["publisher"] not in {p.get("app_id") for p in publishers}:
-            problems.append(f"{where}: publisher '{item['publisher']}' is not listed in {MESSAGING}")
+            problems.append(f"{where}: publisher '{item['publisher']}' is not listed in {layout.name('messaging')}")
         if not published and item["app"] not in apps:
-            problems.append(f"{where}: App '{item['app']}' has no file under {APPS_DIR}")
+            problems.append(f"{where}: App '{item['app']}' is not an App of the task ({where_apps})")
         if item["event_id"] in seen:
             problems.append(f"{where}: event_id '{item['event_id']}' is used twice")
         seen.add(item["event_id"])
@@ -299,6 +475,24 @@ def load_world(root: Any, task: UserTask) -> WorldSpec:
             ))
     reactions = read_reactions(raw.get("reactions"), list(apps), list(task.sessions),
                                [ident for ident in seen if isinstance(ident, str)], str(path), problems)
+    interjections = read_interjections(
+        raw.get("interjections"), list(task.sessions),
+        [ident for ident in seen if isinstance(ident, str)] + [reaction.id for reaction in reactions], str(path), problems)
+    taken = [ident for ident in seen if isinstance(ident, str)] + [r.id for r in reactions] + [i.id for i in interjections]
+    if "changes" in raw:
+        problems.append(f"{path}: 'changes' are in context/user/goals.json, under the session each one changes "
+                        "(LifePack gives the goals their goal-change conditions)")
+    goals_path = root / "context" / "user" / "goals.json"
+    try:
+        goals = json.loads(goals_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        goals = None  # load_task reports it
+    changes = read_changes(goals, list(task.sessions), taken, str(goals_path), problems)
+    endings = read_endings(raw.get("end"), list(task.sessions), taken + [c.id for c in changes], str(path), problems)
+    check_follows([(f"{path}: {where}", condition)
+                   for where, condition in _conditions(events, reactions, interjections, changes, endings)],
+                  reactions, problems)
+    wakeups = read_wakeups(raw.get("wakeups"), task, str(path), problems)
 
     start = raw.get("start")
     if start is not None:
@@ -322,9 +516,25 @@ def load_world(root: Any, task: UserTask) -> WorldSpec:
                     f"{path}: event '{event.event_id}' at {event.at} is after the last session; "
                     "no session would see it"
                 )
+    if virtual_now is not None:
+        # meta.json may state the time the seeds are at; it is the timeline's start.
+        stated = _when(virtual_now, f"{layout.name('meta')}: virtual_now", problems)
+        if stated is not None and begin is not None and stated != begin:
+            problems.append(f"{layout.name('meta')}: virtual_now {virtual_now} is not the timeline's start {start}")
     if problems:
         raise FormatError(problems)
-    return WorldSpec(apps=apps, start=start, events=events, publishers=publishers, reactions=reactions)
+    return WorldSpec(apps=apps, start=start, events=events, publishers=publishers, reactions=reactions,
+                     wakeups=wakeups, interjections=interjections, changes=changes, endings=endings,
+                     workspace=workspace_info)
+
+
+def version_problems(spec: WorldSpec, versions: Dict[str, Any]) -> List[str]:
+    """Each App whose seed meta.json says is written for another version than
+    the one the runtime's registry has (`versions`, app id -> version)."""
+    return [f"environment/workspace/meta.json: apps.{app}: the seed is written for {app} {wanted}, and the "
+            f"runtime's registry has {app} {(versions or {}).get(app)}"
+            for app, wanted in sorted(((getattr(spec, "workspace", None) or {}).get("versions") or {}).items())
+            if (versions or {}).get(app) != wanted]
 
 
 class Scheduler:
@@ -341,6 +551,8 @@ class Scheduler:
         # What the agent has done, for events that depend on it.
         self.reactor = reactor or Reactor()
         self.left_out: List[Dict[str, str]] = []  # events whose condition did not hold at their time
+        # Events with conditions that held, and what made each hold (Reactor.why_held).
+        self.held: List[Dict[str, Any]] = []
 
     def pending(self) -> List[Timed]:
         return list(self._pending)
@@ -372,6 +584,9 @@ class Scheduler:
                 self._pending.pop(0)
                 self.left_out.append({"event_id": event.event_id, "at": event.at, "why": why})
                 continue
+            if not isinstance(event, Delivery) and (event.only_if or event.unless):
+                self.held.append({"event_id": event.event_id, "at": event.at,
+                                  "conditions": self.reactor.why_held(event.only_if, event.unless)})
             if isinstance(event, Delivery):
                 self.world.advance_all(event.at, f"{label}:{event.event_id}")
                 self.world.publish(event.publisher, event.event_id, event.message)

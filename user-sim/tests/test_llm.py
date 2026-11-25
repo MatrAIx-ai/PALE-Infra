@@ -23,7 +23,7 @@ SCHEMA = {
     "additionalProperties": False,
 }
 GOOD = json.dumps({"ok": True, "word": "ready"})
-SAMPLE = str(Path(__file__).resolve().parents[2] / "tasks" / "family-dinner")
+SAMPLE = str(Path(__file__).resolve().parents[2] / "fixtures" / "draft-layout" / "family-dinner")
 
 
 class Server:
@@ -184,6 +184,8 @@ def test_openai_request_shape(server):
     assert llm.complete("sys", "hi", SCHEMA) == GOOD
     request = server.requests[0]
     assert request["headers"]["Authorization"] == "Bearer sk-secret"
+    # Not urllib's own agent, which some firewalls refuse.
+    assert request["headers"]["User-Agent"] == L.USER_AGENT
     assert request["body"]["messages"][0]["role"] == "developer"
     assert request["body"]["max_completion_tokens"] == 900
     assert "max_tokens" not in request["body"]
@@ -191,17 +193,19 @@ def test_openai_request_shape(server):
 
 def test_server_without_schema_support_falls_back_and_remembers(server):
     llm = compatible(server)
-    server.queue(400, {"error": "response_format json_schema is not supported"})
+    # Refused in every try, not once: a relay may refuse a request now and then.
+    for _ in range(3):
+        server.queue(400, {"error": "response_format json_schema is not supported"})
     server.queue(200, chat_reply("```json\n" + GOOD + "\n```"))
     assert L.complete_json(llm, "sys", "hi", SCHEMA)["ok"] is True
-    second = server.requests[1]["body"]
+    second = server.requests[3]["body"]
     assert second["response_format"] == {"type": "json_object"}
     assert json.dumps(SCHEMA) in second["messages"][0]["content"]
     assert llm.json_mode == L.JSON_OBJECT
 
     server.queue(200, chat_reply(GOOD))
     llm.complete("sys", "hi", SCHEMA)
-    assert len(server.requests) == 3 and server.requests[2]["body"]["response_format"]["type"] == "json_object"
+    assert len(server.requests) == 5 and server.requests[4]["body"]["response_format"]["type"] == "json_object"
 
 
 def test_json_mode_can_be_fixed_by_the_operator(server):
@@ -258,8 +262,10 @@ def test_server_errors_are_retried_then_reported(server):
     assert failure.value.status == 500
 
 
-def test_rejected_key_is_not_retried_and_not_echoed(server):
-    server.queue(401, {"error": {"message": "invalid api key"}})
+def test_every_failure_is_tried_three_times_and_the_key_is_not_echoed(server):
+    # A refused key as well: relays have answered 404 to a request they answered a moment later.
+    for _ in range(3):
+        server.queue(401, {"error": {"message": "invalid api key"}})
     llm = L.ChatCompletionsLLM(
         L.resolve_settings("local:m", {L.ENV_BASE_URL: server.url, L.ENV_API_KEY: "sk-secret"}),
         sleep=lambda s: None,
@@ -267,7 +273,15 @@ def test_rejected_key_is_not_retried_and_not_echoed(server):
     with pytest.raises(L.LLMError) as failure:
         llm.complete("sys", "hi")
     assert failure.value.status == 401 and "sk-secret" not in str(failure.value)
-    assert len(server.requests) == 1
+    assert len(server.requests) == 3 and str(failure.value).endswith("(3 tries)")
+    # Tries that failed differently are each reported.
+    server.queue(404, {"error": "model not exist"})
+    server.queue(500, {"error": "upstream error"})
+    server.queue(404, {"error": "model not exist"})
+    with pytest.raises(L.LLMError) as failure:
+        llm.complete("sys", "hi")
+    assert failure.value.status == 404
+    assert "try 1: model API returned status 404" in str(failure.value) and "try 2: model API returned status 500" in str(failure.value)
 
 
 def test_unreachable_server_is_reported():
@@ -341,7 +355,9 @@ def test_model_check_command(server, monkeypatch, capsys):
     assert main(["model-check"]) == 0
     assert "openai-compatible:some-model: ok" in capsys.readouterr().out
 
-    server.queue(401, {"error": "bad key"})
+    monkeypatch.setattr(L, "_RETRY_DELAYS_S", (0.0, 0.0))  # every failure is tried three times
+    for _ in range(3):
+        server.queue(401, {"error": "bad key"})
     assert main(["model-check"]) == 2
     assert "status 401" in capsys.readouterr().err
 
@@ -412,7 +428,8 @@ def test_reply_cut_short_is_a_model_error(server):
 def test_redirects_are_refused_so_the_key_stays_put(server):
     other = Server()
     try:
-        server.queue(302, {}, {"Location": other.url + "/elsewhere"})
+        for _ in range(3):
+            server.queue(302, {}, {"Location": other.url + "/elsewhere"})
         llm = L.ChatCompletionsLLM(
             L.resolve_settings("local:m", {L.ENV_BASE_URL: server.url, L.ENV_API_KEY: "sk-secret"}),
             sleep=lambda s: None,
@@ -425,7 +442,8 @@ def test_redirects_are_refused_so_the_key_stays_put(server):
 
 
 def test_key_echoed_by_the_server_is_removed_from_the_error(server):
-    server.queue(401, {"error": "invalid key sk-secret"})
+    for _ in range(3):
+        server.queue(401, {"error": "invalid key sk-secret"})
     llm = L.ChatCompletionsLLM(
         L.resolve_settings("local:m", {L.ENV_BASE_URL: server.url, L.ENV_API_KEY: "sk-secret"}),
         sleep=lambda s: None,

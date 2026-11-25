@@ -7,6 +7,8 @@ sessions:
     opened_by: user
     at: "2027-05-10T20:00:00-04:00"
   - id: session-2
+    opening: |-
+      Did Leah answer?
     opened_by: user
     at: "2027-05-11T06:45:00-04:00"
 

@@ -7,7 +7,7 @@ import yaml
 
 from pale_user import cli, load_task
 
-SHED = Path(__file__).resolve().parents[2] / "tasks" / "shed"
+SHED = Path(__file__).resolve().parents[2] / "fixtures" / "draft-layout" / "shed"
 
 
 def test_an_opening_whose_item_has_no_cues_loads_and_is_pointed_out(tmp_path):

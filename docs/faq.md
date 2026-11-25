@@ -1,0 +1,43 @@
+# When something does not work
+
+Short answers to what goes wrong most often. If yours is not here, open an issue with the command, what it printed, and the task's files or the smallest part of them that shows it.
+
+## Setting up
+
+**"Node.js was not found."** Install Node 18 or later, or set `PALE_NODE` to the `node` binary. `./setup.sh` checks both Node and Python (3.10 or later) before it does anything.
+
+**"no public runtime: run ./setup.sh, or give --runtime PATH ..."** `setup.sh` fetches the runtime at the commit in `runner/runtime.lock.json` into `.upstream/runtime`. Run it again, or point `--runtime` (or `PALE_RUNTIME`) at a checkout of the public repository.
+
+**A note that the runtime "is not at the commit in runtime.lock.json".** The runner is tested against that commit; another one may work, and the record says which was used (`runtime.pinned` in `run.json`).
+
+**Run the tools through `runner/pale-run` and `user-sim/pale-user`.** They set the import path themselves, so they keep working when macOS marks the virtual environment's files hidden.
+
+## Writing a task
+
+**`pale-user check` or `pale-run check` lists problems.** Every problem is listed at once, each naming its file and field. Fix them from the top; a later one can follow from an earlier one.
+
+**`check` refuses a condition: "the agent has no tool ..." or "'with' names '...', and no tool of ... has such a field".** The condition could never be met: a misspelt tool, a tool the task's permissions do not give the agent, or a field name that is not an argument of any tool of that App (an update's `patch` fields count). The App's `tools.json`, in the runtime checkout, lists the arguments.
+
+**`validate` says "NOT DECIDED without a judge" (exit 3).** Some rubric items ask the judge a question, and no judge was given. Validate with `--judge PROVIDER:MODEL --judge-votes 3`. CI has no model, so it notes such a task and goes on.
+
+**A solution's call "came back with 'invalid_arguments'".** The call does not fit the tool's input schema; read the tool in the App's `tools.json`. A call that names an object of another version comes back `stale_version`: read the record again before changing it.
+
+**"meta.json: not found" for a task with the user's side only.** It has no Apps, so the runner cannot run it; the user simulator reads it (`pale-user check`, `chat`, `selftest`).
+
+**I have a task in the old draft layout (`steps/`, `history.yaml`, `context/apps/`).** It is still read. `runner/pale-run lifepack pack <task> <package>` writes it in LifePack and checks that it loads as the same task.
+
+## Models and keys
+
+**Check a key before a run:** `user-sim/pale-user model-check --model PROVIDER:MODEL` sends one small request. Keys are read from the environment only (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, and `OPENAI_BASE_URL` or `PALE_USER_BASE_URL` for another server); they are never written into a record.
+
+**HTTP 401, "Invalid token".** The key is wrong or withdrawn, or it does not belong to the server it is sent to: a relay's key goes with the relay's address in `OPENAI_BASE_URL`, an OpenAI key with OpenAI's. `curl -s -o /dev/null -w "%{http_code}\n" -H "Authorization: Bearer $OPENAI_API_KEY" "$OPENAI_BASE_URL/models"` prints 200 when the two belong together, without printing the key.
+
+**HTTP 403 from a relay.** Some relays turn away the default user agent of Python's HTTP client; the requests here send `User-Agent: pale-infra`. If a relay still refuses, it is the relay's own rule.
+
+**A Claude model through an OpenAI-compatible relay fails on the "developer" role.** Use `openai-compatible:<model>` rather than `openai:<model>`: it sends the system prompt as a system message.
+
+**A run ended in a fault ("not clean").** A fault is the equipment's (a model that did not answer, an App that did not, a record that disagrees with Core's audit), not the agent's, so the run is not graded and batches leave it out. `runner/pale-run report <run>` and `verify <run>` say what happened.
+
+## Containers and Harbor
+
+**Can tasks run in Docker or through Harbor?** They have been tried in containers (see [STATUS.md](../STATUS.md)), and a packed task's `tests/test.sh` writes the reward Harbor reads. An environment definition for each task, and a Harbor run that keeps the task's answers from the agent, are not merged yet ([lifepack.md](lifepack.md), "Not done").

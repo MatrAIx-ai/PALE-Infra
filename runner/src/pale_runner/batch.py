@@ -22,12 +22,20 @@ counts them as the project's validation rules do: how many of the graded runs
 passed, and the mean of the runs' scores as a percentage of the points. Runs
 whose grade has open items are not in either figure. Hinted runs show that a
 task can be done and are never counted together with unhinted ones.
+
+How steady an agent is shows in pass^k (as in tau-bench): the chance that k
+runs of a task, drawn from the graded runs, all pass. With n graded runs of
+which c passed it is C(c, k) / C(n, k); pass^1 is the share of runs passed.
+Per agent it is the mean over its tasks that have at least k graded runs. An
+agent that passes three runs in four has pass^1 0.75 and pass^4 0: a person
+whose assistant gets it wrong one time in four cannot rely on it.
 """
 
 from __future__ import annotations
 
 import json
 import re
+from math import comb
 import traceback
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
@@ -41,7 +49,17 @@ from pale_runner.verify import verify
 SUMMARY = "batch.json"
 ERROR = "error.txt"  # a run that could not be made at all leaves this in place of a record
 NOT_REFUSED = ("ok", "committed", "ready", "transport_error")
-MEANS = ("agent_turns", "tool_calls", "changes_committed", "calls_refused", "user_messages", "agent_seconds")
+MEANS = ("agent_turns", "tool_calls", "changes_committed", "calls_refused", "user_messages", "agent_seconds",
+         # How much the agent asked of the user and contacted them on its own
+         # (run.json, each session's `asked` and `notifications`).
+         "asked_messages", "asked_again", "notifications")
+
+
+def _count(session: Dict[str, Any], key: str) -> float:
+    """One of MEANS in one session of run.json; `asked_<x>` is `asked.<x>`."""
+    if key.startswith("asked_"):
+        return (session.get("asked") or {}).get(key[len("asked_"):], 0)
+    return session.get(key, 0)
 
 
 @dataclass(frozen=True)
@@ -115,7 +133,9 @@ def run_row(run: Path) -> Dict[str, Any]:
                                if s.get("opened_by") != "user" and not s.get("user_contacted")],
     }
     for key in MEANS:
-        row[key] = round(sum(s.get(key, 0) for s in sessions), 3)
+        row[key] = round(sum(_count(s, key) for s in sessions), 3)
+    # Sessions in which the user ran out of patience (pale_user Patience).
+    row["out_of_patience"] = [s["session"] for s in sessions if s.get("out_of_patience")]
     # Which calls were refused, by whom: {"notes.update permission_denied": 2}.
     row["refused"] = {"apps": {}, "runner": {}}
     for line in (run / "conversation.jsonl").read_text(encoding="utf-8").splitlines():
@@ -184,6 +204,28 @@ def _task_refusals(groups: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return sorted(out, key=lambda r: (-r["runs_with"], r["call"]))
 
 
+def pass_k(graded: int, passed: int) -> Dict[str, float]:
+    """pass^k of one task for k = 1 .. graded: C(passed, k) / C(graded, k)."""
+    return {str(k): round(comb(passed, k) / comb(graded, k), 4) for k in range(1, graded + 1)}
+
+
+def steadiness(groups: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Per agent, pass^k as the mean over its tasks with at least k graded
+    runs. Hinted runs are left out: they do not measure the agent."""
+    out = []
+    for agent in sorted({g["agent"] for g in groups}):
+        mine = [g for g in groups if g["agent"] == agent and g.get("hinted") is False and g.get("graded")]
+        if not mine:
+            continue
+        most = max(g["graded"] for g in mine)
+        values = {}
+        for k in range(1, most + 1):
+            counted = [g["pass_k"][str(k)] for g in mine if g["graded"] >= k]
+            values[str(k)] = {"pass": round(sum(counted) / len(counted), 4), "tasks": len(counted)}
+        out.append({"agent": agent, "tasks": len(mine), "pass_k": values})
+    return out
+
+
 def summarize(out: Any) -> Dict[str, Any]:
     """Read every run under `out` and count. Writes `batch.json` there."""
     out = Path(out)
@@ -207,9 +249,11 @@ def summarize(out: Any) -> Dict[str, Any]:
             group["graded"] = len(graded)
             group["passed"] = len([g for g in graded if g["passed"]])
             group["mean_percent"] = round(sum(g["percent"] for g in graded) / len(graded), 2) if graded else None
+            group["pass_k"] = pass_k(len(graded), group["passed"])
             group["grades_open"] = len([r for r in clean if r["grade"] and r["grade"]["percent"] is None])
             group["judge_split"] = len([r for r in clean if r["grade"] and r["grade"]["judge_split"]])
             group["budget_exhausted"] = len([r for r in clean if r["budget_exhausted"]])
+            group["out_of_patience"] = len([r for r in clean if r["out_of_patience"]])
             group["budget_not_measured"] = len([r for r in rows if r["budget_not_measured"]])
             # Runs the agent's model ended by never giving a step in the JSON loop's
             # form: faults, and not counted, but about the model, not an outage.
@@ -223,20 +267,22 @@ def summarize(out: Any) -> Dict[str, Any]:
             groups.append(group)
     tasks = sorted({group["task"] for group in groups})
     refusals = {task: _task_refusals([g for g in groups if g["task"] == task]) for task in tasks}
-    summary = {"schema": "pale.batch/0.1", "out": str(out), "groups": groups, "refusals_by_task": refusals}
+    summary = {"schema": "pale.batch/0.1", "out": str(out), "groups": groups, "refusals_by_task": refusals,
+               "agents": steadiness(groups)}
     (out / SUMMARY).write_text(json.dumps(summary, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return summary
 
 
 def render(summary: Dict[str, Any]) -> str:
     head = ["task", "agent", "runs", "clean", "passed", "score %", "turns", "calls", "changes", "refused",
-            "agent s", "cost $"]
+            "asked", "again", "notified", "agent s", "cost $"]
     table: List[List[str]] = [head]
     after: List[str] = []
     for group in summary["groups"]:
         mean = group["mean"]
         shown = [str(mean.get(key, "-")) for key in ("agent_turns", "tool_calls", "changes_committed",
-                                                      "calls_refused", "agent_seconds")]
+                                                      "calls_refused", "asked_messages", "asked_again",
+                                                      "notifications", "agent_seconds")]
         cost = "-" if group["cost_usd"] is None else f"{group['cost_usd']:.2f}"
         graded = group.get("graded")
         passed = f"{group['passed']}/{graded}" if graded else "-"
@@ -260,6 +306,10 @@ def render(summary: Dict[str, Any]) -> str:
         if group.get("budget_not_measured"):
             after.append(f"  budget: {group['task']} / {group['agent']}: in {group['budget_not_measured']} run(s) the "
                          "agent did not report what a limit is set on for every turn; that limit was not fully kept")
+        if group.get("out_of_patience"):
+            after.append(f"  patience: {group['task']} / {group['agent']}: in {group['out_of_patience']} clean run(s) "
+                         "the user ran out of patience with the agent's asking or contacting and left or stopped "
+                         "replying (run.json: out_of_patience)")
         if group.get("format_faults"):
             after.append(f"  step format: {group['task']} / {group['agent']}: in {group['format_faults']} run(s) the "
                          "agent's model never gave a step in the JSON loop's form (agent_format); these are faults and "
@@ -273,8 +323,18 @@ def render(summary: Dict[str, Any]) -> str:
     out.append("")
     out.append("turns, calls, changes, refused and agent seconds are means per run over the clean runs "
                "(completed, no faults, record verified). cost is the sum over all runs that reported one.")
+    out.append("asked is the agent's messages that asked the user something, again the things asked for after "
+               "the user had answered them, notified the messages it sent on its own while the user was away; "
+               "means per clean run, as the simulated user's side read the messages.")
     out.append("passed is passed runs / graded runs; score % is the mean, over the graded runs, of each run's "
                "points as a percentage of the rubric's total. '-' where the task has no rubric.")
+    for entry in summary.get("agents") or []:
+        shown = ", ".join(f"pass^{k} {v['pass']:g}" + (f" ({v['tasks']} tasks)" if v["tasks"] != entry["tasks"] else "")
+                          for k, v in entry["pass_k"].items())
+        out.append(f"steadiness of {entry['agent']} over {entry['tasks']} task(s): {shown}")
+    if summary.get("agents"):
+        out.append("pass^k is the chance that k graded runs of a task, drawn from those made, all pass; "
+                   "per agent, the mean over its tasks with at least k graded runs (unhinted only).")
     for task, kinds in (summary.get("refusals_by_task") or {}).items():
         if not kinds:
             continue

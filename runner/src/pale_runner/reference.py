@@ -76,6 +76,7 @@ from pale_runner.grading import _FORBIDDEN_ID, Judge, Rubric, _number, grade
 from pale_runner.memory import NONE
 from pale_runner.session import RunOptions, run_task
 from pale_runner.timeline import WorldSpec
+from pale_runner.wakeups import SESSION as WAKEUP_SESSION, TOOL as WAKEUP_TOOL
 
 SOLUTIONS = "solution"
 REFERENCE = "reference"
@@ -137,7 +138,7 @@ def _read(path: Path, task: UserTask, problems: List[str]) -> Optional[Reference
             problems.append(f"{path}: the reference cannot be a control")
     steps: Dict[str, List[Step]] = {}
     for session, listed in raw["sessions"].items():
-        if session not in task.sessions:
+        if session not in task.sessions and not WAKEUP_SESSION.match(str(session)):
             problems.append(f"{path}: '{session}' is not a session of this task")
             continue
         if not isinstance(listed, list):
@@ -200,13 +201,20 @@ def load_references(root: Any, task: UserTask) -> Dict[str, Reference]:
     return dict(sorted(out.items(), key=lambda found: (found[0] != REFERENCE, found[1].control is not None)))
 
 
-def unknown_tools(reference: Reference, tools: Sequence[Dict[str, Any]], waiting: bool = False) -> List[str]:
+def unknown_tools(reference: Reference, tools: Sequence[Dict[str, Any]], waiting: bool = False,
+                  wakeups: bool = False) -> List[str]:
     """Calls of a reference to tools the task's policies do not give the agent.
-    `waiting` says the task has reactions, so the agent can also wait."""
-    known = {tool["name"] for tool in tools} | ({WAIT_TOOL} if waiting else set())
-    return [f"{reference.name}: {step.where} calls {step.tool}, which the agent does not have"
-            for steps in reference.steps.values() for step in steps
-            if step.kind == "call" and step.tool not in known and step.expect is None]
+    `waiting` says the task has reactions, so the agent can also wait;
+    `wakeups` that the agent can set itself wake-ups, whose sessions
+    (`wakeup-1`, ...) a reference may then have steps for."""
+    known = {tool["name"] for tool in tools} | ({WAIT_TOOL} if waiting else set()) | ({WAKEUP_TOOL} if wakeups else set())
+    out = [f"{reference.name}: {step.where} calls {step.tool}, which the agent does not have"
+           for steps in reference.steps.values() for step in steps
+           if step.kind == "call" and step.tool not in known and step.expect is None]
+    if not wakeups:
+        out += [f"{reference.name}: has steps for '{session}', and the task lets the agent set no wake-ups"
+                for session in reference.steps if WAKEUP_SESSION.match(session)]
+    return out
 
 
 class ReferenceAgent(Agent):

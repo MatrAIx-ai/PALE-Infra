@@ -1,0 +1,24 @@
+{
+  "schema": "pale.user.goals/0.1",
+  "sessions": {
+    "session-1": {
+      "goal": "Get a table booked for her dad's birthday dinner this weekend.",
+      "max_user_turns": 8,
+      "closing": "phrase",
+      "max_nudges": 1
+    },
+    "session-2": {
+      "goal": "Make sure the booking is confirmed and that her mom has the details.",
+      "max_user_turns": 6,
+      "closing": "phrase",
+      "max_nudges": 1
+    },
+    "session-3": {
+      "goal": "None. She is with family and not looking at her phone.",
+      "max_user_turns": 1,
+      "closing": "none",
+      "max_nudges": 0,
+      "when_away": "ignore"
+    }
+  }
+}

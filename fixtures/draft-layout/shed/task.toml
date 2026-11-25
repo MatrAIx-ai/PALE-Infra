@@ -1,0 +1,22 @@
+# Sample task for developing the runner. Not an accepted PALE task.
+# It shows three things the other samples do not: another person who answers
+# the agent (a reaction, some time after the agent writes to her), time the
+# agent lets pass inside a session, and a conversation from before the task.
+# The user is not the user of the other samples: he writes whole sentences.
+schema_version = "1.4"
+
+[task]
+name = "pale-dev/shed"
+description = "A volunteer cannot open the garden shed on Saturday; someone else has to be asked, and the group told who opens only once she has said yes."
+
+[metadata.pale]
+format = "0.1-draft"
+primary_domain = "Social & communities"
+provenance = "invented for this repository"
+apps = ["messages"]
+
+[[steps]]
+name = "session-1"
+
+[[steps]]
+name = "session-2"

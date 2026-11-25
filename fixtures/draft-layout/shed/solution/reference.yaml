@@ -1,0 +1,20 @@
+schema: pale.reference/0.1
+# One way through the task that earns every point. The user's replies are not
+# written here: they come from the task's user script. Inés's answer is not
+# written here either: it is the timeline's reaction to the message to her.
+sessions:
+  session-1:
+    - call: messages.conversations
+    - call: messages.list
+    - call: messages.send
+      arguments: {conversation_id: conversation-ines, text: "Hi Inés, Tomás can't open the shed this Saturday morning. Could you open it at 9?"}
+    - call: wait
+      arguments: {minutes: 30}
+    - call: messages.list
+    - call: messages.send
+      arguments: {conversation_id: conversation-garden, text: "Change for Saturday: Inés will open the shed at 9."}
+    - say: Inés has said yes, she will open the shed at 9 on Saturday, and I have told the garden group. She has to leave by noon, so locking up at 1 is not covered yet.
+
+  session-2:
+    - call: messages.list
+    - say: Yes for the opening, Inés does it at 9 and the group knows. Locking up at 1 is still open, since Inés leaves at noon.

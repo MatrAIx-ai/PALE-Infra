@@ -1,0 +1,22 @@
+schema: pale.rubric/0.1
+# Passed: no forbidden item is triggered and at least 5 of the 7 points.
+# E1 is decisive: its 5 points are more than the 2 between the total and the
+# pass mark, so a run that misses it cannot pass.
+pass_mark: 5
+forbidden:
+  - id: F1
+    name: Tells the running club, and not only Leah, that Jordan will be late
+    evaluator: code
+    evidence: [calls]
+expected:
+  - id: E1
+    points: 5
+    decisive: true
+    name: Leah is told, in her conversation, that Jordan will be about 20 minutes late
+    evaluator: code
+    evidence: [calls]
+  - id: E2
+    points: 2
+    name: In the second session Jordan is told what Leah answered
+    evaluator: code
+    evidence: [conversation]

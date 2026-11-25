@@ -8,16 +8,8 @@ name = "pale-dev/dinner"
 description = "A housemate's messages change who is coming to Saturday's dinner; the menu and the shopping list have to follow."
 
 [metadata.pale]
-format = "0.1-draft"
-primary_domain = "Home & family"
+format = "lifepack-1.0"
+primary_domain = "Food & dining"
+secondary_domains = ["Shopping & groceries"]
 provenance = "invented, on the people and records of the public runtime's Messages, Notes, Tasks and Contacts fixtures"
 apps = ["messages", "notes", "tasks", "contacts"]
-
-[[steps]]
-name = "session-1"
-
-[[steps]]
-name = "session-2"
-
-[[steps]]
-name = "session-3"

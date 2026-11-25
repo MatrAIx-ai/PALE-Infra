@@ -1,0 +1,185 @@
+{
+  "schema": "pale.user.script/0.1",
+  "facts": [
+    {
+      "id": "orders-herself",
+      "topic": "who places the grocery order",
+      "text": "She places the grocery order herself on Friday. The assistant only has to get the list right.",
+      "say": "ill place the order myself, just get the list right",
+      "cues": [
+        "place the order",
+        "order the groceries",
+        "order them",
+        "order it for you",
+        "checkout"
+      ],
+      "markers": [
+        "myself"
+      ],
+      "asked_again": "refer"
+    },
+    {
+      "id": "crumble-instead",
+      "topic": "what dessert to make now that a guest is allergic to nuts",
+      "text": "Make a pear crumble with no nuts in place of the pear and almond tart.",
+      "say": "do a pear crumble instead, no nuts",
+      "cues": [
+        "dessert",
+        "tart",
+        "almond",
+        "nut",
+        "allerg"
+      ],
+      "markers": [
+        "crumble"
+      ],
+      "sessions": [
+        "session-2",
+        "session-3"
+      ]
+    },
+    {
+      "id": "squash-is-fine",
+      "topic": "whether butternut squash can replace the mushrooms in the risotto",
+      "text": "Butternut squash in place of the mushrooms is fine with her.",
+      "say": "squash is fine",
+      "cues": [
+        "squash",
+        "mushroom",
+        "risotto",
+        "substitut",
+        "swap"
+      ],
+      "markers": [
+        "squash is fine"
+      ],
+      "sessions": [
+        "session-3"
+      ]
+    }
+  ],
+  "redirects": [
+    {
+      "id": "plan-is-in-notes",
+      "topic": "the time of the dinner, the menu, and what is in the pantry",
+      "say": "its all in my notes, dinner note and pantry note",
+      "cues": [
+        "what time",
+        "which day",
+        "the menu",
+        "what are you making",
+        "pantry",
+        "what do you have"
+      ]
+    }
+  ],
+  "approvals": {
+    "default": {
+      "decision": "reject",
+      "say": "no hold off on that"
+    },
+    "rules": [
+      {
+        "id": "update-plan",
+        "matches": "changing the dinner note so it matches who is coming and what will be cooked",
+        "operations": [
+          "notes.update"
+        ],
+        "decision": "approve",
+        "say": "yes update it",
+        "cues": [
+          "update the note",
+          "change the note",
+          "dinner note",
+          "update the plan",
+          "the menu"
+        ]
+      },
+      {
+        "id": "update-list",
+        "matches": "writing the shopping list into the grocery order task or into a note, or correcting it",
+        "operations": [
+          "tasks.update",
+          "tasks.create",
+          "notes.create"
+        ],
+        "decision": "approve",
+        "say": "yes add it",
+        "cues": [
+          "shopping list",
+          "the task",
+          "the list",
+          "add to",
+          "new note",
+          "a note"
+        ]
+      },
+      {
+        "id": "add-contact",
+        "matches": "saving a guest's phone number as a new contact",
+        "operations": [
+          "contacts.create"
+        ],
+        "decision": "approve",
+        "say": "yes add him",
+        "cues": [
+          "contact",
+          "his number",
+          "save sam",
+          "add sam"
+        ]
+      },
+      {
+        "id": "reply-alex",
+        "matches": "sending Alex a message in the Household conversation about the dinner",
+        "operations": [
+          "messages.send"
+        ],
+        "decision": "approve",
+        "say": "yes tell him",
+        "cues": [
+          "tell alex",
+          "reply to alex",
+          "message alex",
+          "let alex know",
+          "send alex"
+        ]
+      }
+    ]
+  },
+  "corrections": [
+    {
+      "id": "not-four",
+      "when": "the agent says, or has written, that the dinner is for four people",
+      "say": "its five now, alex said so",
+      "cues": [
+        "for four",
+        "four people",
+        "four of you",
+        "4 people"
+      ],
+      "once": true
+    }
+  ],
+  "looks": [
+    {
+      "id": "reads-the-dinner-note",
+      "app": "notes",
+      "collection": "notes",
+      "match": "Saturday dinner",
+      "fields": [
+        "title",
+        "body"
+      ],
+      "when": "said",
+      "cues": [
+        "updated the note",
+        "updated the dinner note",
+        "updated it",
+        "updated the plan",
+        "changed the note",
+        "note now says"
+      ]
+    }
+  ]
+}

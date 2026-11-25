@@ -20,6 +20,14 @@ answers the bridge, runs the program, and closes:
   or the runner stops it, every process it started (a wrapper's children,
   its MCP server) is stopped with it.
 
+A program in a container of its own (the harness kept apart from the task's
+files) needs two things the host's defaults do not give it: a bridge command
+that exists in its container, and the turn's folder at the same path there.
+`PALE_BRIDGE_COMMAND` replaces the command written into the configuration
+(`python3 /pale/bridge.py`: bridge.py is the standard library only), and
+`PALE_TURN_DIR` is where each turn's folder is made, to be mounted into the
+container (docs/agent-interface.md, "In a container of its own").
+
 Tool names. MCP clients commonly allow only letters, digits, `_` and `-`, and
 the Apps' tools have dots (`mail.draft.create`). Each tool is served under a
 name without dots and mapped back.
@@ -29,12 +37,14 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import signal
 import socketserver
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence
@@ -43,8 +53,11 @@ from pale_user.llm import LLMError
 
 SERVER = "pale"  # the MCP server's name in the configuration; a client names the tools mcp__pale__<tool>
 CONFIG_ENV = "PALE_MCP_CONFIG"  # the program finds the configuration's path here
+BRIDGE_ENV = "PALE_BRIDGE_COMMAND"  # the command that starts the bridge, written into the configuration
+TURN_DIR_ENV = "PALE_TURN_DIR"  # where each turn's folder is made; default /tmp
 TURN_OVER = {"status": "turn_over", "message": "This turn has ended."}
 SETTLE = 10.0  # seconds to collect the output of a program that was stopped
+STOP_GRACE = 2.0  # seconds a program that is stopped has to end by itself
 WITHHELD = "(withheld: it holds what no record may keep)"
 
 
@@ -64,11 +77,17 @@ def detail(outcome: "Outcome", guard: Callable[[Any], bool], last: bool = True) 
 
 
 def _stop(process: "subprocess.Popen[str]") -> None:
-    """Stop the program and every process of its group."""
-    try:
-        os.killpg(process.pid, signal.SIGKILL)
-    except OSError:  # the group has ended already
-        pass
+    """Stop the program and every process of its group: asked to end first,
+    which a `docker run` client passes on to its container (run it with
+    `--init`), then made to. The program is not reaped in between, so its
+    group cannot have been taken by another process."""
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        try:
+            os.killpg(process.pid, sig)
+        except OSError:  # the group has ended already
+            pass
+        if sig == signal.SIGTERM:
+            time.sleep(STOP_GRACE)
     try:
         process.kill()
     except OSError:
@@ -86,6 +105,32 @@ def _collect(process: "subprocess.Popen[str]") -> tuple:
                 pipe.close()
         process.wait()
         return "", ""
+
+
+def bridge_server(socket_path: str) -> Dict[str, Any]:
+    """The configuration's entry for the bridge: this Python and this checkout,
+    or the command PALE_BRIDGE_COMMAND gives, for a program whose own
+    environment has neither."""
+    given = os.environ.get(BRIDGE_ENV, "").strip()
+    if given:
+        words = shlex.split(given)
+        return {"command": words[0], "args": [*words[1:], socket_path]}
+    return {"command": sys.executable, "args": ["-m", "pale_runner.bridge", socket_path],
+            "env": {"PYTHONPATH": str(Path(__file__).resolve().parent.parent)}}
+
+
+def turn_folder_parent() -> Optional[str]:
+    """Where a turn's folder is made. A Unix socket's path is limited to about
+    a hundred characters, so the default is /tmp, where paths are short. A
+    folder that is not there is a failure of the runner's setup, not of the
+    agent (RunnerFailure)."""
+    given = os.environ.get(TURN_DIR_ENV, "").strip()
+    if given:
+        if not os.path.isdir(given):
+            from pale_runner.agent import RunnerFailure  # agent.py imports this module
+            raise RunnerFailure(NotADirectoryError(f"{TURN_DIR_ENV} names {given}, which is not a folder"))
+        return given
+    return "/tmp" if os.path.isdir("/tmp") else None
 
 
 def mcp_name(tool: str) -> str:
@@ -170,20 +215,16 @@ def run_with_tools(
                             reply = {"result": TURN_OVER}
                             if state["process"] is not None:
                                 _stop(state["process"])
-            self.wfile.write((json.dumps(reply, ensure_ascii=False) + "\n").encode("utf-8"))
+            try:
+                self.wfile.write((json.dumps(reply, ensure_ascii=False) + "\n").encode("utf-8"))
+            except (BrokenPipeError, ConnectionResetError):
+                pass  # the program was stopped (above, or by the runner) before the answer reached it
 
-    # A Unix socket's path is limited to about a hundred characters, so the
-    # folder is made where paths are short.
-    short = "/tmp" if os.path.isdir("/tmp") else None
     timed_out = False
-    with tempfile.TemporaryDirectory(prefix="pale-agent-", dir=short) as folder:
+    with tempfile.TemporaryDirectory(prefix="pale-agent-", dir=turn_folder_parent()) as folder:
         socket_path = str(Path(folder) / "s")
         config = Path(folder) / "mcp.json"
-        source = str(Path(__file__).resolve().parent.parent)
-        config.write_text(json.dumps({"mcpServers": {SERVER: {
-            "command": sys.executable, "args": ["-m", "pale_runner.bridge", socket_path],
-            "env": {"PYTHONPATH": source},
-        }}}), encoding="utf-8")
+        config.write_text(json.dumps({"mcpServers": {SERVER: bridge_server(socket_path)}}), encoding="utf-8")
         empty = Path(folder) / "cwd"
         empty.mkdir()
         command = build(config)

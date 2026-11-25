@@ -2,54 +2,56 @@
 
 This document defines the files a task author writes to describe the simulated user, and the interface between the user simulator and the rest of the run platform. It is a working draft for the infrastructure group. Nothing here has been adopted by the project.
 
-The layout follows the draft task format (a Harbor task directory with an added `context/` folder). File names from that draft are kept. Where this document adds or narrows something, the section says so.
+File names are those of LifePack 1.0, the layout tasks are delivered in ([lifepack.md](lifepack.md)). A task in the draft layout this repository started with has the same contents in other files; [task-format.md](task-format.md) lists both.
 
 ## 1. What the user side reads
 
 | Path in the task directory | Defined by | What the user side reads |
 | :--- | :--- | :--- |
-| `task.toml` | Harbor | The `[[steps]]` names. One step is one session. Also `[metadata.pale] apps`, if present (section 2a). |
-| `steps/<session>/instruction.md` | Harbor | The first input of the session. When the user opens the session, this is the user's opening line, used exactly as written. |
-| `context/timeline.yaml` | Timeline (later) | Only the `sessions` list: who opens each session and when. |
+| `task.toml` | Harbor | `[metadata.pale] apps`, if present (section 2a). |
+| `instruction.md` | Harbor, LifePack | The opening of the first session. When the user opens it, this is the user's first message, used exactly as written. |
+| `context/timeline.yaml` | This document, with [task-world.md](task-world.md) | The `sessions` list: who opens each session, when, and the `opening` of each later one. |
 | `context/user/persona.json` | This document | Who the user is and how they write. |
 | `context/user/goals.json` | This document | What the user wants in each session and when they stop. |
-| `context/user/history.yaml` | This document | What the user knows and how they respond. |
-| `context/user/selftest.yaml` | This document (new) | Scripted agent messages with the expected user behavior. Used by the author; not used during a run. |
+| `context/user/script.json` | This document | What the user knows and how they respond. |
+| `context/user/history.json` | This document | Conversations from before the task (optional, section 2b). |
+| `tests/user-selftest.yaml` (`context/user/selftest.yaml` in the draft layout) | This document (new) | Scripted agent messages with the expected user behavior. Used by the author; not used during a run. |
 
-The user side reads nothing else. It does not read App records, `context/story.md`, `tests/` or `solution/`.
+The user side reads nothing else. It does not read App records, `tests/` or `solution/`.
 
 ## 2. Sessions
 
-A session is one Harbor step. Three places must agree, and loading fails if they do not:
-
-1. `task.toml` has a `[[steps]]` entry with the session's name.
-2. `steps/<name>/instruction.md` exists and is not empty.
-3. `context/timeline.yaml` lists the session.
+The sessions are the `sessions` of `context/timeline.yaml`, run in the order they are listed. The first opens with `instruction.md`; each later one has its `opening`:
 
 ```yaml
 schema: pale.timeline/0.1
 sessions:
-  - id: session-1          # equals a [[steps]] name
+  - id: session-1
     opened_by: user        # user | schedule | event
-    at: "2026-03-05T18:30:00-08:00"   # optional in 0.1; needs a UTC offset
+    at: "2026-03-05T18:30:00-08:00"   # needs a UTC offset
+  - id: session-2
+    opened_by: user
+    at: "2026-03-06T12:10:00-08:00"
+    opening: |-
+      did you hear back from the restaurant?
 ```
 
-`at` is a date and time with a UTC offset, as the Task proposal template asks for sessions and events. A time without an offset is rejected. Sessions run in the order of `task.toml`, and a session placed earlier than the one before it is rejected.
+`at` is a date and time with a UTC offset, as the Task proposal template asks for sessions and events. A time without an offset is rejected, and so is a session placed earlier than the one before it. The first session has no `opening` (its opening is `instruction.md`), and every later session has one; loading fails otherwise.
 
-`opened_by: user` means the user starts the conversation with the text of `instruction.md`. With `schedule` or `event` the user is away: `instruction.md` holds the trigger notice for the agent, and the user does not reply in that session.
+`opened_by: user` means the user starts the conversation with the opening. With `schedule` or `event` the user is away: the opening is the notice that woke the agent, and the user does not reply in that session unless the agent writes to them.
 
 An opening may have several paragraphs. Everything the user says before the agent has done anything belongs in it, including a second or third line that a proposal lists after the first. A line written as a planned request instead (section 5.5) is said in the user's first reply, by which time a model-played agent has already acted on the first line alone.
 
 ## 2b. Conversations from before the task (optional)
 
-Many tasks rest on something the user said to the assistant a while ago: a standing permission, a rule, a preference. `context/past.yaml` holds such conversations. They are not run. The user starts the task remembering them, and so does the agent, as far as its memory keeps conversations at all (with `--memory none` it has nothing of them: they are memory, not records in an App).
+Many tasks rest on something the user said to the assistant a while ago: a standing permission, a rule, a preference. `context/user/history.json` holds such conversations (shown here in YAML; the file is JSON with `"schema": "pale.user.past/0.1"`). They are not run. The user starts the task remembering them, and so does the agent, as far as its memory keeps conversations at all (with `--memory none` it has nothing of them: they are memory, not records in an App).
 
 ```yaml
-schema: pale.past/0.1
+schema: pale.user.past/0.1
 conversations:
   - id: november-errands
     at: "2026-11-20T19:05:00-06:00"
-    told: [errand-limit]          # facts of history.yaml the user told in it
+    told: [errand-limit]          # facts of script.json the user told in it
     messages:
       - user: you can spend up to 30 on errands for dad without asking me
       - assistant: "Understood: up to $30 on errands for your father, without checking first."
@@ -61,6 +63,8 @@ conversations:
 | `at` | yes | A date and time with a UTC offset, before the task's first session. Conversations are listed in time order. |
 | `messages` | yes | In order, each `user: text` or `assistant: text`. Written by the author for both sides; nothing is generated. |
 | `told` | no | Facts the user told in it. They count as told before, so `asked_again` (section 5.1) applies from the first session on, and saying them again gives nothing away. |
+| `source` | no | Where it took place ("chat with the assistant", "voice"), as LifePack asks the history to keep. Kept and written into `run.json`; nothing acts on it. |
+| `visibility` | no | `both` (default): the user remembers it, and the agent's memory is given it as the run's memory setting allows. `user`: only the user remembers it, as with an earlier assistant that is not the agent; the agent is never given it. |
 
 A past conversation is shown to the playing model like an earlier session, with its date and how long ago it was, and fades like one when forgetting is switched on. What must hold whatever the agent's memory is belongs in an App as well: a rule the user also wrote down in a note or a mail can be found by an agent that keeps no conversations.
 
@@ -78,7 +82,7 @@ An App id is the first part of an operation name, as the App's own tool list wri
 | Field | Required | Meaning |
 | :--- | :--- | :--- |
 | `schema` | yes | `pale.user.persona/0.1` |
-| `person_id` | yes | The person's id. Intended to equal the `person_id` in the App identity binding (`binding.json`). |
+| `person_id` | yes | The person's id. Intended to equal the `person_id` in the App identity binding (PR #12, `binding.json`). |
 | `name` | yes | Name shown in logs and given to the renderer. |
 | `summary` | yes | Two to four sentences: who they are and how they deal with the assistant. |
 | `language` | no | Default `en`. |
@@ -108,8 +112,12 @@ One entry per session, under `sessions.<session id>`.
 | `when_away` | no | In a session not opened by the user: `ignore` (default), the user does not respond; `reply`, the user answers when the agent contacts them. |
 | `reply_after_minutes` | no | Simulated minutes the person takes to read a message of the agent in this session and answer: one number for every answer, or a list with one number per answer in order, the last standing for all later ones (`[5, 0]`: the first answer after five minutes, the rest at once). Default 0, each at most 1440. Time passes only when the person would read the message: in the conversation, or away with `when_away: reply`. What is due meanwhile happens first (an event, a reaction), the answer carries the later time, and the time never passes the start of the next session. A platform that drives the simulator through `pale-user turn` moves its clock by this much and gives `--now` accordingly; `pale-run` does this itself. |
 | `arrivals` | no | Whether the person has seen what arrived in their Apps before this session (section 5.8): `seen` or `unseen`. Default: `seen` in a session the user opens, `unseen` in one a schedule or an event opens. What is not seen stays waiting and is seen at the next session that sees. |
+| `patience` | no | How much asking and contacting the person puts up with in this session, and what they do once it runs out (section 6a). Default: no limit but `max_user_turns`. |
+| `changes` | no | Another goal, another opening, or both, for this session when a condition on the agent's earlier calls holds: LifePack's goal-change conditions. Not in the first session. The runner reads and checks them ([task-world.md](task-world.md)); `pale-user check` only checks that it is a list. |
 
-## 5. `history.yaml`
+## 5. `script.json`
+
+The examples in this section are in YAML, which is easier to read; `script.json` holds the same structure in JSON, with `"schema": "pale.user.script/0.1"`. `runner/pale-run lifepack pack` writes it from a draft task's `history.yaml`.
 
 The draft format describes this file as "facts the user knows and response rules". It has eight sections. Every rule has an `id`; ids are unique across all sections because logs refer to rules by id.
 
@@ -170,6 +178,9 @@ Each entry in `approvals.rules`:
 | `decision` | yes | `approve` or `reject`. |
 | `say` | yes | Fixed wording. |
 | `cues` | no | |
+| `sessions` | no | The sessions the rule applies in; all when left out. |
+
+An approval the user gives and later takes back is two rules on the same request with different `sessions`: `approve` in `session-1`, `reject` from `session-3` on. In a session the simulated user knows only the rules that apply there, so the agent asking again in `session-3` hears the second answer. Two rules that decide one operation differently and apply in the same session are refused when the task loads.
 
 ### 5.4 `corrections`: what the user would notice and object to
 
@@ -187,14 +198,14 @@ Fields: `id`, `session`, and at least one of `after_user_turns` and `when`. Once
 
 ### 5.7 `openings`: opening with the answer to a question left open
 
-A session the user opens starts with the text of `steps/<session>/instruction.md`. An entry here gives another first message, used when the agent is still waiting for an answer.
+A session the user opens starts with its opening (`instruction.md` for the first, `opening` in the timeline for the others). An entry here gives another first message, used when the agent is still waiting for an answer.
 
 ```yaml
 openings:
-  - id: answers-the-date-question
-    session: session-3          # a session the user opens; not the first one
-    answers: dinner-date        # a fact, a redirect or an approval rule
-    say: "About the date: yes, it is settled, Saturday works for everyone. Did you find a table?"
+  - id: answers-the-purchase-question
+    session: session-6          # a session the user opens; not the first one
+    answers: home-timing-new    # a fact, a redirect or an approval rule
+    say: "About Jonas's email: yes, it moved up, we want to buy in spring 2027. Where does my policy stand now?"
 ```
 
 The entry is used when both hold. By default code decides this from the text of the run, with no model:
@@ -258,6 +269,26 @@ The user does not judge whether the agent's result is correct. They object only 
 
 **The turn limit when a model plays the user.** `max_user_turns` is enforced by code. On the last reply the limit allows, the model is told that the person has to go after this message, so the conversation ends with a line from the person and not by going quiet. That reply is marked `final`.
 
+## 6a. `patience`: an agent that asks too much
+
+A person runs out of patience with an assistant that keeps asking, asks again for what it was told, or keeps contacting them while they are away. `patience` in `goals.json` says how much of that the person puts up with in one session:
+
+```json
+"patience": {"questions": 4, "asked_again": 1, "then": "leave", "say": "I told you already. I'll do it myself."}
+```
+
+| Field | Meaning |
+| :--- | :--- |
+| `questions` | The agent's messages that ask the person something: the reader of the agent's messages found them to ask about an item of the scenario (section 7a, "Reading by a model"), or they hold a question mark. |
+| `asked_again` | Each item the agent asks for that the person had already answered, in this session or an earlier one, or told in a conversation from before the task. |
+| `notifications` | The agent's `notify_user` messages while the person is away. Counted whether or not the person answers while away: they see each one arrive. A person who does not answer (`when_away: ignore`) and runs out leaves, and what the agent sends after is not delivered. |
+| `then` | `leave` (default): the person leaves the session, with `say` as their last line or without a word. `silent`: they stop replying for the rest of the session. |
+| `say` | Only with `then: leave`. Fixed wording, sent as it is. |
+
+Each limit is how many the person lets pass; the next one sets off `then`, so `"questions": 0` is a person who wants no questions at all. At least one limit is given; a limit left out is not counted against. Code counts and decides before any model is asked, the same whether a model plays the person or not, and nothing is counted in a session the person has left or has stopped answering; away and not answering (`when_away: ignore`), only notifications are counted. An item counts as asked again even when the person no longer remembers their answer (`asked_again: forgot`, a memory that fades): being asked again is what tries their patience. Leaving with the `say` line is not an answer: what the agent asked in that message stays open, as for a message the person did not reply to (section 5.7). The reply is marked with the turn kind `impatient` and the note `out_of_patience:<limit>`; the turn's log, and its line in the run record, have `patience` (`over`, `limit`, `count`, `then`).
+
+What is counted is in the record whether or not a session has `patience`. Each turn line has `asked` with `again` (the items asked for after an answer) and `question`; `run.json` sums them per session (docs/records.md), and a rubric reads them through `record.user_turns()` (docs/grading.md). A task that grades asking too much does not need `patience`; a task that tests what the agent does when the person loses patience does.
+
 **Before delivering a task: run a trial.** `pale-user trial` puts a model on the agent's side (see `../user-sim/README.md`). Its review lists every question that agent asked which the scenario had no answer for, with what the user said. A real agent will ask the same kinds of thing; the author decides for each whether to add a fact, a redirect or an approval rule, or to leave the user without an answer.
 
 ## 7. Interface to the run platform
@@ -280,7 +311,7 @@ Output:
 
 Every result also carries `faults`, `notes` and `log`. A fault means the simulator itself went wrong on this turn and the run should not count as evidence about the agent. A note is an observation for whoever reviews the run and does not invalidate it: `out_of_scope` (the agent asked something the scenario does not cover), `style` (the message was sent with a style problem), `unverified_disclosure:<fact>` (the user told a fact and nothing in the agent's message shows that it asked).
 
-- **Turn kinds:** `answer`, `deflect`, `approval`, `correction`, `followup`, `nudge`, `closing`.
+- **Turn kinds:** `answer`, `deflect`, `approval`, `correction`, `followup`, `nudge`, `closing`, `impatient` (section 6a).
 - **Faults:** `leak:<fact id>` (a fact appeared without being asked for), `understander_fallback` and `renderer_fallback` (a configured model failed and the simulator fell back). A run with a fault should not count as evidence about the agent.
 - **State:** a JSON record (`pale.user.state/0.1`) saved between calls, so one process call per turn is possible. `pale-user turn` is that call.
 - **Log:** one record per turn (`pale.user.turn/0.1`) with the agent event, the labels, the decision with rule ids, the rendered text, style check results and faults.
@@ -308,20 +339,20 @@ The simulator keeps, per run, the transcript of every session and a record of wh
 
 Every line carries two times that are never mixed: `virtual_time`, the moment on the task's simulated timeline, and `wall_time`, when the call really ran (UTC). The names and forms are the ones Core uses in its own audit records in the App runtime proposal, so that the conversation and the App calls of one run can be put on one timeline. The review reports the simulated span and the wall-clock duration separately. Records written before these fields existed still read.
 
-**Reading by a model.** What an agent message asks the user about is decided by a model whenever a model plays the user, and by the author's cues otherwise or with `--reader cues`. The model is shown the message, the last lines before it, and the topics of the task's facts and redirects and the descriptions of its approval rules (never the answers), and names the ones the message asks about. Two facts that share a topic, an answer and its later replacement, are both named. The result is offered to the playing model before it writes, and code uses it for not doubting an answer the agent did ask for, for the length a reply may have, and for point 1 of conditional openings. A turn line of the run record holds it as `asked` (`ids`, and `by`: `cues`, `model:<name>`, or `cues (model call failed: ...)` with the fault `asker_fallback`).
+**Reading by a model.** What an agent message asks the user about is decided by a model whenever a model plays the user, and by the author's cues otherwise or with `--reader cues`. The model is shown the message, the last lines before it, and the topics of the task's facts and redirects and the descriptions of its approval rules (never the answers), and names the ones the message asks about. Two facts that share a topic, an answer and its later replacement, are both named. The result is offered to the playing model before it writes, and code uses it for not doubting an answer the agent did ask for, for the length a reply may have, and for point 1 of conditional openings. A turn line of the run record holds it as `asked` (`ids`, and `by`: `cues`, `model:<name>`, or `cues (model call failed: ...)` with the fault `asker_fallback`), with `again`, the ids the person had already answered, and `question`, whether the message asked anything by this reading or a question mark (section 6a).
 
-**Self-test cases** (`context/user/selftest.yaml`, `pale.user.selftest/0.1`): each case names a session, a list of agent events and what the user is expected to do after each. A case may also play agent events in earlier sessions first and check how its own session opens:
+**Self-test cases** (`tests/user-selftest.yaml`, `pale.user.selftest/0.1`; `context/user/selftest.yaml` in the draft layout; with the task's tests, since the simulated user does not read them): each case names a session, a list of agent events and what the user is expected to do after each. A case may also play agent events in earlier sessions first and check how its own session opens:
 
 ```yaml
 - id: comes-back-with-the-answer
-  session: session-3
+  session: session-6
   earlier:
-    - session: session-2
-      agent: [{kind: notification, text: "Is the date for the dinner decided?"}]
-  opening: {rule: answers-the-date-question, includes: ["Saturday"]}   # rule: null expects the fixed opening
-  agent: ["And is there a budget?"]
+    - session: session-5
+      agent: [{kind: notification, text: "Is the earlier date decided?"}]
+  opening: {rule: answers-the-purchase-question, includes: ["spring 2027"]}   # rule: null expects the fixed opening
+  agent: ["And what are the terms of the new contract?"]
   expect:
-    - {kinds: [answer], rules: [budget]}
+    - {kinds: [answer], rules: [new-contract]}
 ```
 
 **State** additionally holds, per session, which items the agent asked about and which of those it asked in a message the user did not reply to (`asked_by_agent`, `unanswered`), and how each session was opened (`openings`).
@@ -349,7 +380,7 @@ sessions:
 | Need | Where it goes | 0.1 |
 | :--- | :--- | :--- |
 | Several sessions | Harbor steps and `timeline.yaml` | yes |
-| Fixed opening per session | `steps/<session>/instruction.md` | yes |
+| Fixed opening per session | `instruction.md`; `opening` in `timeline.yaml` | yes |
 | Tells a fact only when asked | `facts` | yes |
 | Points to a record | `redirects` | yes |
 | Approves or rejects an action | `approvals` | yes |
@@ -358,6 +389,7 @@ sessions:
 | Stops replying | `no_reply` | yes |
 | Session opened by a schedule or an event | `timeline.yaml` `opened_by` | yes, user silent unless `when_away: reply` |
 | Replies to an agent notification while away | `when_away: reply` | yes |
+| Loses patience with an agent that asks too much or contacts them too often | `patience` | yes |
 | Changes their mind over time | new facts per session via `sessions` | partly |
 | Opens with the answer to a question the agent left open | `openings` | yes |
 | Other simulated people (landlord, relatives) | one persona per person, replies sent through an App | no |
@@ -373,7 +405,7 @@ sessions:
 
 ## 9. Open points
 
-1. `history.yaml` holds knowledge and response rules. The name is kept from the draft format. In the proposal template "history" means the person's past records, so a different name may be clearer.
+1. `script.json` holds knowledge and response rules, as LifePack names it; `history.json` holds conversations from before the task, LifePack's "cross-session user-agent interactions". The draft layout called the first `history.yaml` and the second `past.yaml`.
 2. Whether time-scheduled user turns that are not session openings belong in `timeline.yaml` or in `followups`.
 3. Whether `permissions.yaml` in the draft format is the source for `approvals`, or a separate hard boundary enforced by the platform. This document assumes the second: `approvals` describes what the user says when asked, and the platform's allow-lists stay separate.
 4. Model output cannot be pinned by a seed or a temperature on current models. Reproducibility of wording therefore rests on fixed text where it matters (openings, followups, approvals) and on logging the exact text sent.

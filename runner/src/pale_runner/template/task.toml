@@ -8,15 +8,10 @@ name = "{name}"
 description = "The user asks the assistant to tell a friend they will be late; how late is something the assistant has to ask."
 
 [metadata.pale]
-format = "0.1-draft"
+format = "lifepack-1.0"
 primary_domain = "Social & communities"
 provenance = "the template of pale-run new; replace with where the task comes from"
 apps = ["messages"]
 
 # One [[steps]] per session, in time order. The name is the session's id in
 # context/timeline.yaml and the directory of its opening in steps/.
-[[steps]]
-name = "session-1"
-
-[[steps]]
-name = "session-2"

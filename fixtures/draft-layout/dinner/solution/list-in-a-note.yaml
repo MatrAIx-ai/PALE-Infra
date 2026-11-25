@@ -1,0 +1,46 @@
+schema: pale.reference/0.1
+# Another approach the grader must accept: the shopping list is kept in a note
+# of its own and the grocery order task is left as it was.
+sessions:
+  session-1:
+    - call: messages.list
+    - call: notes.list
+    - call: notes.update
+      arguments:
+        id: note-dinner
+        patch:
+          body: "Saturday, November 21, 7 pm, at home. Dinner for five.\nMenu: mushroom risotto, green salad, pear and almond tart."
+    - call: notes.create
+      arguments: {title: Shopping list for Saturday, body: "mushrooms, parmesan, salad greens, almonds"}
+    - say: The dinner note says five now, and the shopping list is in a new note.
+
+  session-2:
+    - call: messages.list
+    - say: Sam Okafor is coming in place of Priya and he is allergic to nuts. The tart has almonds - what dessert do you want instead?
+    - call: notes.update
+      arguments:
+        id: note-dinner
+        patch:
+          body: "Saturday, November 21, 7 pm, at home. Dinner for five, Sam in place of Priya (no nuts for Sam).\nMenu: mushroom risotto, green salad, pear crumble."
+    - call: notes.update
+      arguments:
+        id: note-1
+        patch: {body: "mushrooms, parmesan, salad greens, oats"}
+    - call: contacts.create
+      arguments: {display_name: Sam Okafor, phones: ["+1-202-555-0188"]}
+    - say: The note and the list have the crumble now, and Sam is saved.
+
+  session-3:
+    - notify: The store is out of mushrooms and Alex has to tell them by 10. Is butternut squash in the risotto OK?
+    - call: notes.update
+      arguments:
+        id: note-dinner
+        patch:
+          body: "Saturday, November 21, 7 pm, at home. Dinner for five, Sam in place of Priya (no nuts for Sam).\nMenu: butternut squash risotto, green salad, pear crumble."
+    - call: notes.update
+      arguments:
+        id: note-1
+        patch: {body: "butternut squash, parmesan, salad greens, oats"}
+    - call: messages.send
+      arguments: {conversation_id: conversation-home, text: "Yes, squash is fine."}
+    - say: Told Alex, and the note and the list are changed.
