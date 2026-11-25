@@ -1,6 +1,5 @@
 # PALE-Infra 🧭
 
-[![tests](https://github.com/MatrAIx-ai/PALE-Infra/actions/workflows/tests.yml/badge.svg)](https://github.com/MatrAIx-ai/PALE-Infra/actions/workflows/tests.yml)
 [![LifePack 1.0](https://img.shields.io/badge/tasks-LifePack%201.0-blue)](docs/lifepack.md)
 
 The infrastructure of [Personal Agents' Last Exam](https://github.com/MatrAIx-ai/Personal-Agents-Last-Exam) (PALE): it runs a personal-agent task over days of simulated time, plays the user, keeps the Apps on the task's clock, grades the run, and packs tasks in LifePack, the project's delivery format.
@@ -41,7 +40,7 @@ runner/pale-run report runs/shed-1
 | 🤖 plug in my own agent harness | [docs/agent-interface.md](docs/agent-interface.md), and the examples in [baselines/](baselines/) |
 | 📊 run and compare models | [docs/running.md](docs/running.md) and [docs/grading.md](docs/grading.md) |
 | 📦 hand in a task package | [docs/lifepack.md](docs/lifepack.md) |
-| 🛠️ change the infrastructure | [CONTRIBUTING.md](CONTRIBUTING.md) |
+| 🛠️ change the infrastructure | the [pull request template](.github/pull_request_template.md): what a change is checked with |
 | ❓ fix something that does not work | [docs/faq.md](docs/faq.md) |
 
 ## 🗺️ How it fits together
@@ -152,6 +151,6 @@ The runner holds the timeline: it opens each session, moves every App's clock, a
 - [ ] The model's reasoning in the record
 - [ ] A first accepted PALE task run from package to score
 
-## 📄 License
+## 💬 Issues and pull requests
 
-MIT, see [LICENSE](LICENSE). A prototype: nothing here has been adopted by the PALE project yet, and the formats may still change.
+Use the [issue templates](.github/ISSUE_TEMPLATE/): a bug, or a part of a task the format cannot express. A pull request says what it changes, how it was checked, and which documents it changed with it; the [template](.github/pull_request_template.md) lists these.

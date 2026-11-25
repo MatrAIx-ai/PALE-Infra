@@ -28,4 +28,3 @@ Start with [concepts.md](concepts.md) for the parts and the words, then the page
 | :--- | :--- |
 | [faq.md](faq.md) | What goes wrong most often, and what to do |
 | [../STATUS.md](../STATUS.md) | What exists, how each part was checked, and what waits for a decision |
-| [../CONTRIBUTING.md](../CONTRIBUTING.md) | How to contribute a task, a harness or a change |
