@@ -40,4 +40,4 @@ Short answers to what goes wrong most often. If yours is not here, open an issue
 
 ## Containers and Harbor
 
-**Can tasks run in Docker or through Harbor?** They have been tried in containers (see [STATUS.md](../STATUS.md)), and a packed task's `tests/test.sh` writes the reward Harbor reads. An environment definition for each task, and a Harbor run that keeps the task's answers from the agent, are not merged yet ([lifepack.md](lifepack.md), "Not done").
+**Can tasks run in Docker or through Harbor?** In containers, yes: `docker/check.sh` passed every check on a Linux server ([STATUS.md](../STATUS.md)). Through Harbor, the runner is Harbor's agent and every task has the environment definition it needs ([harbor.md](harbor.md)); that has been checked with Harbor's code but not yet run where Docker is (`docker/harbor-check.sh`).

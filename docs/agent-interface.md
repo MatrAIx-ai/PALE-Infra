@@ -21,7 +21,7 @@ For each turn the runner:
 4. serves the program's tool calls, one at a time, through that MCP server;
 5. reads the turn result from the last line of the program's standard output that is one.
 
-A harness in a container of its own, kept apart from the task's files, is given the bridge it can start there (`PALE_BRIDGE_COMMAND`) and the turn's folder at the same path (`PALE_TURN_DIR`, mounted): see [docker/README.md](../docker/README.md).
+A harness in a container of its own, kept apart from the task's files, is given the bridge it can start there (`PALE_BRIDGE_COMMAND`) and the turn's folder at the same path (`PALE_TURN_DIR`, mounted): see [docker/README.md](../docker/README.md). A harness run as another user of the same machine, as in a Harbor environment, is given its turn's files with `PALE_TURN_OWNER=UID:GID` (the configuration, the socket and the working directory; the folder itself can be entered but not listed): see [harbor.md](harbor.md).
 
 The program ends when the turn ends. What a harness remembers between turns is what the turn gives it (`items`, `earlier`); keeping state of its own across turns is possible, through files outside the empty directory, but such state is not in the record.
 

@@ -2,46 +2,83 @@
 
 [![LifePack 1.0](https://img.shields.io/badge/tasks-LifePack%201.0-blue)](docs/lifepack.md)
 
-The infrastructure of [Personal Agents' Last Exam](https://github.com/MatrAIx-ai/Personal-Agents-Last-Exam) (PALE): it runs a personal-agent task over days of simulated time, plays the user, keeps the Apps on the task's clock, grades the run, and packs tasks in LifePack, the project's delivery format.
+The infrastructure of [Personal Agents' Last Exam](https://github.com/MatrAIx-ai/Personal-Agents-Last-Exam) (PALE). It runs a personal-agent task over days of simulated time, plays the user, keeps the Apps on the task's clock, grades the run, and packs the task in LifePack, the project's delivery format.
 
 ## ✨ What it does
 
-- 🗓️ **Tasks over days of simulated time.** Several sessions on one timeline, opened by the user, a schedule, an event, or the agent itself (a wake-up it set). The Apps of the project's public runtime (Mail, Calendar, Messages, Notes, Tasks, Contacts, Files) keep the task's clock.
-- 🙋 **A simulated user.** A model plays the person from the author's scenario; code holds every message to the script: what they know and tell only when asked, what they allow, what they object to, how they write, what they remember of earlier sessions.
-- 🌍 **A world that answers.** Other people reply to the agent, over several turns; events happen only if, or unless, the agent did something; the user can interrupt the agent at work; what the agent did can change a later session or end the task early.
-- 🧪 **Grading you can check.** Forbidden and expected items, checked in code or by a judge model; reference solutions and controls replayed on the real Apps; every record checked against the Apps' own audit.
-- 📦 **LifePack packages.** Tasks are read, packed, checked and given their run evidence in LifePack 1.0, and a run's grade is written as the reward Harbor reads.
+- 🗓️ **Tasks over days of simulated time.** Several sessions share one timeline. A session is opened by the user, by a schedule, by an event, or by the agent itself through a wake-up it set. The Apps of the project's public runtime (Mail, Calendar, Messages, Notes, Tasks, Contacts, Files) keep the task's clock.
+- 🙋 **A simulated user.** A model plays the person in the author's scenario, and code holds every message to the script:
+  - what they know, and tell only when asked;
+  - what they allow, and what they object to;
+  - how they write;
+  - what they remember of earlier sessions.
+- 🌍 **A world that answers.**
+  - Other people reply to the agent, over several turns.
+  - Events happen only if, or unless, the agent did something.
+  - The user can interrupt the agent at work.
+  - What the agent did can change a later session, or end the task early.
+- 🧪 **Grading you can check.**
+  - Forbidden and expected items are checked in code or by a judge model.
+  - Reference solutions and controls are replayed on the real Apps.
+  - Every record is checked against the Apps' own audit.
+- 📦 **Delivery in LifePack, runs in Harbor.**
+  - Tasks are packed and checked in LifePack 1.0, with the evidence of their runs.
+  - In [Harbor](docs/harbor.md), the runner is the agent, and the harness under test cannot read the task.
 
 ## 🚀 Quick start
 
-Needs Python 3.10 or later, Node.js 18 or later and git. No model and no key:
+You need Python 3.10 or later, Node.js 18 or later, and git.
 
 ```sh
-./setup.sh                                        # Python environment, the pinned runtime, a check of the samples
-runner/pale-run check tasks/shed                  # a task loads into the real Apps and its timeline can be walked
-runner/pale-run validate tasks/shed               # its rubric and its solutions agree
-user-sim/pale-user chat tasks/shed -s session-1   # talk to the simulated user yourself, playing the agent
+./setup.sh    # the Python environment, the pinned public runtime, and a check of the sample tasks
 ```
 
-With a model (keys come from the environment; see [user-sim/README.md](user-sim/README.md)):
+**👀 See it work, with no model and no key.**
 
 ```sh
-user-sim/pale-user model-check --model PROVIDER:MODEL
+runner/pale-run validate tasks/shed               # replay the task's solutions on the real Apps and grade them
+user-sim/pale-user chat tasks/shed -s session-1   # play the agent yourself, against the simulated user
+```
+
+**✍️ Write a task.** Start from a template that already runs, then make it yours one part at a time, and check after each part.
+
+```sh
+runner/pale-run new tasks/<name>
+user-sim/pale-user check tasks/<name> && user-sim/pale-user selftest tasks/<name>   # the user's side
+runner/pale-run check tasks/<name>      # the Apps and the timeline
+runner/pale-run validate tasks/<name>   # the rubric against the solutions
+```
+
+[docs/first-task.md](docs/first-task.md) goes from there to runs with models and a LifePack package. Tasks are proposed and handed in at the [project's repository](https://github.com/MatrAIx-ai/Personal-Agents-Last-Exam).
+
+**🤖 Run models, or plug in your own agent.** Keys are read from the environment.
+
+```sh
 runner/pale-run run tasks/shed --agent PROVIDER:MODEL --user PROVIDER:MODEL --out runs/shed-1
-runner/pale-run report runs/shed-1
+runner/pale-run report runs/shed-1 --markdown --brief   # the whole run, written to be read
 ```
 
-## 🧑‍💻 Where to start
+Any harness can be the agent under test. It runs as a program, once per turn: it reads one JSON turn, reaches the task's tools through MCP, and answers with one JSON line (`--agent exec:<command>`). See [docs/agent-interface.md](docs/agent-interface.md) and the working harnesses in [baselines/](baselines/).
 
-| I want to… | Start with |
+**🧩 Build an App.** Apps are built and verified in the [project's repository](https://github.com/MatrAIx-ai/Personal-Agents-Last-Exam/blob/main/docs/app-contribution.md). The runner starts whatever Apps a runtime lists in its registry. To try your App in a task, point `--runtime` at a runtime checkout that holds it ([runner/README.md](runner/README.md)).
+
+**🐳 Containers and Harbor.** Each of these checks a checkout with one command, on a machine with Docker ([docker/README.md](docker/README.md), [docs/harbor.md](docs/harbor.md)):
+- `docker/check.sh` covers the test suites, offline validation and isolated runs;
+- `docker/harbor-check.sh` runs a task through Harbor.
+
+## 📚 Documentation
+
+| Page | What it covers |
 | :--- | :--- |
-| ✍️ write a task | [docs/first-task.md](docs/first-task.md): from `pale-run new` to a run with models and a package |
-| 🧠 understand how it fits together | [docs/concepts.md](docs/concepts.md): the parts and the words, on one page |
-| 🤖 plug in my own agent harness | [docs/agent-interface.md](docs/agent-interface.md), and the examples in [baselines/](baselines/) |
-| 📊 run and compare models | [docs/running.md](docs/running.md) and [docs/grading.md](docs/grading.md) |
-| 📦 hand in a task package | [docs/lifepack.md](docs/lifepack.md) |
-| 🛠️ change the infrastructure | the [pull request template](.github/pull_request_template.md): what a change is checked with |
-| ❓ fix something that does not work | [docs/faq.md](docs/faq.md) |
+| [concepts.md](docs/concepts.md) | The parts and the words, on one page |
+| [task-format.md](docs/task-format.md) | Every file of a task, and where each is described |
+| [running.md](docs/running.md), [grading.md](docs/grading.md) | Runs, batches and pass^k; rubrics, judges, solutions and thresholds |
+| [records.md](docs/records.md) | What a run leaves behind, and how it is checked |
+| [lifepack.md](docs/lifepack.md), [harbor.md](docs/harbor.md) | Packages for delivery, and runs in Harbor |
+| [faq.md](docs/faq.md) | What goes wrong most often |
+| [STATUS.md](STATUS.md) | What exists, how each part was checked, and what waits for a decision |
+
+All pages are listed in the [documentation index](docs/README.md).
 
 ## 🗺️ How it fits together
 
@@ -62,23 +99,28 @@ flowchart LR
     grade -->|grade.json · reward.json| out["score"]
 ```
 
-The runner holds the timeline: it opens each session, moves every App's clock, applies what is due, and passes the agent's tool calls to the Apps, recording each. The agent is given neither the user's private facts nor the rubric; keeping it from reading the task's files at all needs containers ([docs/lifepack.md](docs/lifepack.md), "Not done"). More in [docs/concepts.md](docs/concepts.md).
+The runner holds the timeline:
+- it opens each session;
+- it moves every App's clock, and applies what is due;
+- it passes the agent's tool calls to the Apps, and records each one.
+
+The agent is given neither the user's private facts nor the rubric. In a task's image, the harness also runs as a user who cannot read the task's files ([docs/harbor.md](docs/harbor.md)). More in [docs/concepts.md](docs/concepts.md).
 
 ## 🧰 Commands
 
 | `runner/pale-run` | What it does |
 | :--- | :--- |
 | `new` | a new task from the template, in LifePack |
-| `check` | load a task into the Apps and walk its timeline, no agent |
+| `check` | load a task into the Apps and walk its timeline, with no agent |
 | `validate` | replay the solutions and controls, and grade them |
-| `replay` | replay one solution and grade it |
-| `run` | run a task with a model as the agent |
+| `replay` | replay one solution |
+| `run` | run a task with a model or a harness as the agent |
 | `batch`, `summary` | many tasks × agents × runs, and their summary (pass rate, score, pass^k) |
 | `qualify` | compare batches with the project's difficulty thresholds |
-| `grade` | grade a run (with `--judge`, and `--reward` for Harbor) |
+| `grade` | grade a run (`--judge` for a judge model, `--reward` for Harbor) |
 | `diff` | what a run changed beyond another run of the task |
 | `judge sheet`, `judge agreement` | measure the judge against people |
-| `report`, `verify`, `export` | read a run, check it against the Apps' audit, write rollouts |
+| `report`, `verify`, `export` | read a run (`--markdown`: as a document), check it against the Apps' audit, write rollouts |
 | `lifepack pack`, `manifest`, `evidence`, `check` | make and check task packages |
 
 | `user-sim/pale-user` | What it does |
@@ -86,53 +128,53 @@ The runner holds the timeline: it opens each session, moves every App's clock, a
 | `check`, `selftest` | the user's files are valid, and pass the author's own cases |
 | `chat`, `turn`, `scenario` | talk to the user; one turn; what the model playing the user is told |
 | `trial`, `replay`, `review` | a model plays the assistant; a fixed agent side; a review of the user's turns |
-| `asked`, `realism`, `sheet` | the reading of what was asked; the user against real users' messages; a blind sheet for people |
+| `asked`, `realism`, `sheet` | how the agent's messages are read for questions; the user against real users' messages; a blind sheet for people |
 | `model-check` | one small request to the chosen model |
 
-`--help` after any command lists its options.
+Add `--help` after any command to see its options.
 
 ## 📁 What is where
 
 | Path | What it is |
 | :--- | :--- |
-| [tasks/](tasks/) | Sample tasks in LifePack. `reschedule` (Mail, Calendar), `dinner` (Messages, Notes, Tasks, Contacts) and `shed` (Messages; a reply that comes while the agent waits, a conversation from before the task) run end to end, each with a rubric, a hint, a reference solution, an accepted other approach and a control. None is an accepted PALE task. |
+| [tasks/](tasks/) | Sample tasks in LifePack, each with a rubric, a hint, a reference solution, an accepted other approach and a control. None of them is an accepted PALE task. <ul><li>`reschedule`: Mail and Calendar</li><li>`dinner`: Messages, Notes, Tasks and Contacts</li><li>`shed`: Messages, with a reply that comes while the agent waits and a conversation from before the task</li></ul> |
 | [user-sim/examples/user-side/](user-sim/examples/user-side/) | `family-dinner`: a sample with the user's side only, which the simulated user plays and the runner cannot run. |
-| [runner/](runner/) | The runner: the timeline, the Apps, the agent, the record, grading, batches, packages. |
+| [runner/](runner/) | The runner: the timeline, the Apps, the agent, the record, grading, batches and packages. |
 | [user-sim/](user-sim/) | The simulated user. |
-| [baselines/](baselines/) | Agent harnesses run as the agent under test through `--agent exec:`. |
-| [docker/](docker/) | The world image, a harness in a container of its own, and `check.sh`, which checks a checkout in containers. |
-| [docs/](docs/) | How tasks are written and runs are made ([index](docs/README.md)). |
+| [baselines/](baselines/) | Agent harnesses that run as the agent under test through `--agent exec:`. |
+| [harbor-agent/](harbor-agent/) | The runner as an agent of Harbor. |
+| [docker/](docker/) | The world image, a harness in a container of its own, and the two container checks. |
+| [docs/](docs/) | How tasks are written and runs are made. |
 | [fixtures/](fixtures/) | The sample tasks in the draft layout, for the tests. |
 | [runner/examples/runs/reschedule/](runner/examples/runs/reschedule/) | The record of one run with models in every role. |
-| [STATUS.md](STATUS.md) | What exists, how each part was checked, what waits for a decision. |
-| [setup.sh](setup.sh), [tools/check_refs.py](tools/check_refs.py) | Prepare a checkout; check that every reference in the documents is there. |
+| [setup.sh](setup.sh), [tools/check_refs.py](tools/check_refs.py) | Prepare a checkout; check that every reference in the documents exists. |
 
 ## 📈 Progress
 
-`[x]` is built and covered by tests; "first version" means it works within limits the documents state. `[ ]` is not built or not yet shown. [STATUS.md](STATUS.md) says how each was checked.
+`[x]` means built and covered by tests; "first version" means it works within the limits its documents state. `[ ]` means not built, or not yet shown. [STATUS.md](STATUS.md) says how each was checked.
 
 **Runner**
-- [x] Multi-session tasks on the public runtime: timeline, clocks, a whole record of the run
+- [x] Multi-session tasks on the public runtime: the timeline, the clocks, and a whole record of the run
 - [x] Conversations from before the task, which both sides start with
-- [x] Events that depend on what the agent did, and scripted replies of other people, over several turns (first version)
+- [x] Events that depend on what the agent did, and scripted replies of other people over several turns (first version)
 - [x] Time passing inside a session; wake-ups the agent sets itself; a line the user writes while the agent works (first version)
 - [x] A later session's opening or the user's goal, and an early end, decided by what the agent did (first version)
-- [x] Calls to the Apps that fail on purpose, chosen from the seed, for robustness to an unreliable service
+- [x] Calls to the Apps that fail on purpose, chosen by the seed, to test robustness to an unreliable service
 - [ ] Another person played by a model
 - [ ] A start from a saved state (needs a restore in Core)
 
 **Agent under test**
-- [x] A reference harness: native tool calling for Claude models, a step-by-step loop for any model
-- [x] Any harness plugged in as a program: tools through MCP, one JSON turn in and out (`--agent exec:`); baselines with the Claude Agent SDK and with the OpenAI API's tool calling
-- [x] Memory between sessions, and a budget for a run; memory baselines (full context, transcripts, none, FIFO, RAG, Mem0, A-Mem, LightMem without its sensory module)
+- [x] A reference harness: native tool calling for Claude models, and a step-by-step loop for any model
+- [x] Any harness plugged in as a program: tools through MCP, one JSON turn in and one out (`--agent exec:`); baselines with the Claude Agent SDK and with the OpenAI API's tool calling
+- [x] Memory between sessions, and a budget for a run. Memory baselines: full context, transcripts, none, FIFO, RAG, Mem0, A-Mem, and LightMem without its sensory module
 - [x] Runs with Claude and GPT models (first runs, a few per task) and with a Gemini model (single runs)
 - [ ] Advanced harness methods plugged in for comparison
 
 **Simulated user**
 - [x] A model plays the user, and code checks every message before it is sent
-- [x] Memory across sessions, a memory that fades with simulated time (off by default), what the user does when asked again
+- [x] Memory across sessions; a memory that fades with simulated time (off by default); what the user does when asked again
 - [x] The user sees their own Apps; reply delays; approvals given for some sessions and withdrawn in later ones
-- [x] How much the agent asks of the user, asks again what it was told, and contacts them on its own, counted in every run; a user who runs out of patience with it
+- [x] How much the agent asks of the user, asks again what it was already told, and contacts them on its own, counted in every run; a user who runs out of patience with it
 - [x] The user's messages compared with real users' messages, on the surface (a first measurement)
 - [ ] The user acting in their Apps (Core has no identity for the user yet)
 - [ ] How human the user reads, tested with people
@@ -141,16 +183,16 @@ The runner holds the timeline: it opens each session, moves every App's clock, a
 - [x] Rubrics checked by code and by a judge model; several votes, or a panel of judge models
 - [x] Reference solutions, accepted alternatives and controls, replayed on the real Apps
 - [x] The project's difficulty thresholds; how steady an agent is (pass^k); what a run changed beyond the reference
-- [ ] The judge model chosen and its error rate known (a blind sheet for people is ready)
+- [ ] The judge model chosen, and its error rate known (a blind sheet for people is ready)
 
 **Packages and runs**
-- [x] Tasks in LifePack 1.0: read, packed, checked, given their evidence, rewarded as Harbor reads it (first version)
-- [x] A run's record checked against Core's own audit; rollouts for analysis and training
-- [x] Batches, resume, tests on every push
-- [ ] Each task's environment definition, and runs through Harbor that keep the answers from the agent (tried in containers; not merged)
+- [x] Tasks in LifePack 1.0: read, packed, checked, given their evidence, and rewarded as Harbor reads it (first version)
+- [x] A run's record checked against Core's own audit; rollouts for analysis and training; a run written as a document to read
+- [x] Batches, resume, and tests on every push
+- [ ] Runs through Harbor that keep the answers from the agent: built (the runner as Harbor's agent, and each task's environment definition), not yet run where Docker is
 - [ ] The model's reasoning in the record
 - [ ] A first accepted PALE task run from package to score
 
 ## 💬 Issues and pull requests
 
-Use the [issue templates](.github/ISSUE_TEMPLATE/): a bug, or a part of a task the format cannot express. A pull request says what it changes, how it was checked, and which documents it changed with it; the [template](.github/pull_request_template.md) lists these.
+Use the [issue templates](.github/ISSUE_TEMPLATE/) to report a bug, or a part of a task the format cannot express. A pull request says what it changes, how it was checked, and which documents it changed with it; the [template](.github/pull_request_template.md) lists these.

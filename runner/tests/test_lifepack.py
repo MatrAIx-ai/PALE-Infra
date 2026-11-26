@@ -246,7 +246,9 @@ def test_a_package_with_its_manifest_is_checked_against_its_files(tmp_path, clea
     assert "README.md" in written["files"] and "tasks/shed/instruction.md" in written["files"]
     report = check_package(package)
     assert report.problems == []
-    assert any("environment/Dockerfile" in item for item in report.missing)
+    # Harbor's environment definition is packed (docs/harbor.md); the Harbor version is the package author's.
+    assert "tasks/shed/environment/Dockerfile" in written["files"]
+    assert not any("environment/Dockerfile" in item for item in report.missing)
     assert any("no Harbor version" in item for item in report.missing)
     assert main(["lifepack", "check", str(package)]) == 0
     assert main(["lifepack", "check", str(package), "--delivery"]) == 1
@@ -277,6 +279,23 @@ def test_a_task_that_does_not_load_is_a_problem_of_the_package(tmp_path, clean_i
 
 
 # -- grading, the reward, and the evidence ----------------------------------------------------------
+
+
+def test_harbors_settings_are_packed_and_their_absence_is_a_problem(tmp_path, clean_infra):
+    package, task_dir = packed(tmp_path)
+    assert (task_dir / "environment/docker-compose.yaml").is_file()
+    assert lifepack.harbor_problems(lifepack.tomllib.loads((task_dir / "task.toml").read_text())) == []
+    # A draft with a [verifier] table of its own is not given them silently: it is refused, saying what is missing.
+    draft = tmp_path / "draft"
+    shutil.copytree(TASKS / "shed", draft)
+    (draft / "task.toml").write_text((draft / "task.toml").read_text() + "\n[verifier]\ntimeout_sec = 900\n")
+    with pytest.raises(LifePackError, match=r"\[verifier.env\] needs PALE_TASK"):
+        pack(draft, tmp_path / "other")
+    # In a package, a task without them has a problem: Harbor would not find the task or the record.
+    text = (task_dir / "task.toml").read_text()
+    (task_dir / "task.toml").write_text(text[:text.index("[solution]")])
+    write_manifest(package, RUNTIME, package_id="samples", package_version="0.1.0")
+    assert any("[solution.env] needs PALE_TASK" in problem for problem in check_package(package).problems)
 
 
 def test_the_reward_is_given_only_for_a_grade_that_has_one():

@@ -40,6 +40,8 @@ Two reasons the calls are kept here and not only in Core's audit: the audit keep
 
 `faults` lists failures of the equipment: a problem found by the user simulator's own checks, the agent's model not answering, a lost connection to an App. A run with faults is not evidence about the agent. Things the agent did, such as reaching the limit of tool calls in a turn or ending a turn with no text, are in each session's `notes` and do not invalidate the run.
 
+**Reading a run.** `pale-run report <run>` gives a plain account: each session's calls and outcomes, and how each App's data changed. With `--markdown` it writes the run as a document to read or show: every message of the user and the agent in order, each tool call with its arguments and result (folded), what the timeline's events brought before each session, and the grade item by item with its reasons; `--brief` writes it for a reader: each call numbered and named by what it was about, its result as the records it listed with their text or the file it read in full, a result already shown referred to, and the arguments without those the runner supplies; it leaves out the machinery of the run (models, versions, how each session ended), for whoever shows it to say. Both are made from the record alone.
+
 ## Checking a record: `verify`
 
 A run leaves two accounts of what happened in the Apps, written by two programs: the runner's record, and the audit Core keeps inside each App's state. `pale-run verify` checks that they tell one story.
