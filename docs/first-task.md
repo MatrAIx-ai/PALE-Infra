@@ -27,6 +27,7 @@ This makes a whole task that runs as it stands, so you change a working task ins
 | An event that happens only if the agent made a certain call | `context/timeline.yaml`, `only_if` |
 | A rubric with a forbidden item and a decisive item, checked in code | `tests/rubrics.yaml`, `tests/test_outcomes.py` |
 | A hint, a reference solution and a control | `tests/hints.md`, `solution/` |
+| What Harbor needs, the same in every task: leave them as they are | `environment/Dockerfile`, `environment/docker-compose.yaml`, `task.toml` (`[verifier]`, `[solution]`) |
 
 Run the checks once on the untouched copy; all of them pass:
 
@@ -113,7 +114,7 @@ runner/pale-run lifepack manifest <package>                                     
 runner/pale-run lifepack check <package>
 ```
 
-`check` separates problems from what LifePack asks for that is not there yet (an environment definition, the failure analysis, a link to the proposal).
+`check` separates problems from what LifePack asks for that is not there yet (the failure analysis, a link to the proposal). The task's `environment/Dockerfile`, `environment/docker-compose.yaml` and the `[verifier]` and `[solution]` tables of `task.toml` are what Harbor needs; they come with the template and are the same in every task ([harbor.md](harbor.md)).
 
 ## Before you hand it in
 

@@ -570,6 +570,37 @@ def test_the_report_states_what_changed_and_who_was_contacted(tmp_path, task, sp
     assert "the user was contacted" in third and "calendar " not in third
 
 
+def test_the_markdown_report_holds_the_whole_conversation_and_what_arrived(tmp_path, task, spec):
+    from pale_runner.report import render_markdown
+
+    _run(tmp_path, task, spec, GOOD)
+    text = render_markdown(tmp_path / "run")
+    sessions = text.split("\n## session-")[1:]
+    assert len(sessions) == 3 and text.startswith("# A run of ")
+    # What each event brought is shown before the session it came before (one record each here);
+    # what the agent made is not shown as arriving.
+    summary = json.loads((tmp_path / "run" / "run.json").read_text())
+    for shown, session in zip(sessions, summary["sessions"]):
+        assert shown.count("📬 Arrived") == len(session["events_applied"])
+    sent = [line for line in text.splitlines() if line.startswith("📬") and "Re: Move the design review" in line
+            and "maya" in line.lower()]
+    assert sent == []
+    # Every call, with its arguments and result, and every message of the user and the agent.
+    # A notification to the user is shown as what it says, not as a call.
+    entries = lines(tmp_path / "run" / "conversation.jsonl")
+    notified = [e for e in entries if e["role"] == "tool_call" and e["tool"] == "notify_user"]
+    calls = [line for line in text.splitlines() if line.startswith("<details><summary>🔧")]
+    assert len(calls) == sum(1 for e in entries if e["role"] == "tool_call") - len(notified)
+    assert all(e["arguments"]["text"].splitlines()[0] in text for e in notified) and notified
+    assert "**🙋 User**" in sessions[0] and "**🤖 Assistant**" in text
+    # Brief: the same run, with one-line results and without the arguments the runner supplies.
+    brief = render_markdown(tmp_path / "run", brief=True)
+    assert len(brief.splitlines()) < len(text.splitlines()) and '"request_id"' not in brief
+    said = [line for line in text.splitlines() if line.startswith(">")]
+    assert brief.count("<details>") == text.count("<details>") and [line for line in brief.splitlines()
+                                                                     if line.startswith(">")] == said
+
+
 def test_the_report_shows_refusals_with_their_reason(tmp_path, task, spec):
     from pale_runner.report import render
 

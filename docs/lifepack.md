@@ -85,8 +85,8 @@ runner/pale-run lifepack check <package>                        # problems, and 
 
 ## Not done
 
-- **The environment definition and a run through Harbor.** No `environment/Dockerfile` is made: none could be built where this was written, and one never built is not evidence. `check` lists it as not there yet. How a multi-session task with a simulated user runs inside Harbor is for the harness design to settle.
-- **Isolation by mounts and processes.** LifePack keeps the package out of the agent's reach by mounts and process boundaries. Here an `exec:` harness starts in an empty working directory, is given no path of the task (its turn holds the conversation, the tools and the prompt), and reaches the Apps only through MCP; but it is a process of the same user on the same machine, and could read the task's files, rubric and solutions included, if it looked for them. Runs that count need the container that a Harbor environment gives.
+- **A run through Harbor where Docker is.** `pack` writes each task's environment definition and Harbor's settings, and the runner runs as Harbor's agent with the harness as a user who cannot read the task ([harbor.md](harbor.md)). Checked with Harbor's code, not yet run with Docker (`docker/harbor-check.sh`); the manifest's Harbor version waits for that run.
+- **Isolation outside Harbor.** On a machine of its own, an `exec:` harness starts in an empty working directory, is given no path of the task, and reaches the Apps only through MCP; but it is a process of the same user, and could read the task's files if it looked for them. Runs that count are made in the task's image ([harbor.md](harbor.md)), or with the harness in a container of its own ([docker/README.md](../docker/README.md)).
 - **A checkpoint start**, and **`workspace/agent/`**, what the agent starts with: see above.
 - **Resources and timeouts in `task.toml`** (`[agent]`, `[verifier]`, `[environment]`): none is set, so Harbor's defaults apply (its verifier timeout is 600 seconds). They are to be set from runs in containers, not guessed.
 - **The token estimate** in the README is the author's to give.

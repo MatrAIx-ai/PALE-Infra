@@ -100,6 +100,38 @@ def test_a_harness_in_a_container_of_its_own_names_its_bridge_and_the_turns_fold
         shutil.rmtree(mounted, ignore_errors=True)
 
 
+def test_a_harness_run_as_another_user_is_given_its_turns_files(harness, tmp_path, monkeypatch):
+    # As in a Harbor environment, where the harness runs as a user who cannot
+    # read the task. Here that user is this one: changing to another needs root.
+    import os
+    found = tmp_path / "server.json"
+    monkeypatch.setenv("FAKE_SERVER", str(found))
+    monkeypatch.setenv("PALE_TURN_OWNER", f"{os.getuid()}:{os.getgid()}")
+    assert harness([["list"], ["say", "Done."]], lambda name, arguments: {}) == "Done."
+    seen = json.loads(found.read_text())
+    # The folder can be entered, not listed; the working directory is the program's.
+    assert seen["folder_mode"] == 0o711 and seen["cwd_owner"] == os.getuid()
+    monkeypatch.setenv("PALE_TURN_OWNER", "pale-agent")
+    with pytest.raises(RunnerFailure, match="PALE_TURN_OWNER"):  # the runner's setup, not the agent
+        harness([["say", "x"]], lambda name, arguments: {})
+
+
+def test_after_a_turn_every_process_of_the_harnesss_user_is_ended(monkeypatch):
+    # Only a runner that is root does it, and only for another user: kill(-1) run as that user.
+    import os
+    from pale_runner import relay
+    ran = []
+    monkeypatch.setattr(relay.subprocess, "run", lambda argv, **options: ran.append((argv, options)))
+    relay.stop_user((os.getuid(), os.getgid()))  # not root: nothing
+    assert ran == []
+    monkeypatch.setattr(relay.os, "geteuid", lambda: 0)
+    relay.stop_user((0, 0))  # root itself: never
+    relay.stop_user((1500, 1500))
+    (argv, options), = ran
+    assert "os.kill(-1, signal.SIGKILL)" in argv[-1]
+    assert (options["user"], options["group"], options["extra_groups"]) == (1500, 1500, [])
+
+
 def test_the_turn_holds_what_the_agent_may_know_and_nothing_of_the_record(harness):
     items = [{"role": "user", "text": "hi", "seq": 4, "session": "session-1", "wall_time": "2026-11-22T10:00:00Z",
               "virtual_time": "2026-11-15T09:10:00-08:00"}]

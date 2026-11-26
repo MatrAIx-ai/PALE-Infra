@@ -79,7 +79,7 @@ from pale_runner.lint import author_notes
 from pale_runner.qualify import qualified, qualify
 from pale_runner.qualify import render as qualify_render
 from pale_runner.reference import NOTHING, REFERENCE, load_references, replay, unknown_tools, validate
-from pale_runner.report import render
+from pale_runner.report import render, render_markdown
 from pale_runner.scaffold import new_task
 from pale_runner.verify import render as verify_render
 from pale_runner.memory import KINDS as MEMORY_KINDS
@@ -490,14 +490,17 @@ def cmd_grade(args: argparse.Namespace) -> int:
     return 0 if result["gradable"] and not result["not_graded"] else 1
 
 
-def _proving(args: argparse.Namespace):
-    """What `validate` and `replay` need of a task, or the reason they cannot run."""
+def _proving(args: argparse.Namespace, graded: bool = True):
+    """What `validate` and `replay` need of a task, or the reason they cannot run.
+    `replay` needs no rubric (graded=False): in Harbor the oracle replays the
+    reference before the verifier brings tests/, and the run is graded then."""
     task, spec = _load(args.task)
     rubric, references = load_rubric(args.task), load_references(args.task, task)
-    if rubric is None or not references:
-        layout = Layout.of(args.task)
-        raise SystemExit(f"{args.task}: needs {layout.name('rubric')} with {layout.name('checks')}, "
-                         f"and solution/{REFERENCE}.yaml")
+    layout = Layout.of(args.task)
+    missing = ([f"{layout.name('rubric')} with {layout.name('checks')}"] if rubric is None and graded else []) \
+        + ([f"solution/{REFERENCE}.yaml"] if not references else [])
+    if missing:
+        raise SystemExit(f"{args.task}: needs {', and '.join(missing)}")
     return task, spec, rubric, references
 
 
@@ -536,7 +539,7 @@ def cmd_validate(args: argparse.Namespace) -> int:
 
 
 def cmd_replay(args: argparse.Namespace) -> int:
-    task, spec, rubric, references = _proving(args)
+    task, spec, rubric, references = _proving(args, graded=False)
     if args.approach not in references and args.approach != NOTHING:
         raise SystemExit(f"{args.task}: no solution/{args.approach}.yaml; there is {', '.join(references)}, "
                          f"and '{NOTHING}' for the agent that does nothing")
@@ -790,7 +793,11 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     p = sub.add_parser("report", help="print a plain account of a finished run")
     p.add_argument("run_dir", help="the directory a run was written to")
-    p.set_defaults(run=lambda a: print(render(a.run_dir)) or 0)
+    p.add_argument("--markdown", action="store_true",
+                   help="the whole run as a Markdown document: every message, each call with its result, the grade")
+    p.add_argument("--brief", action="store_true", help="with --markdown: each tool result on one line, shortened")
+    p.set_defaults(run=lambda a: print(render_markdown(a.run_dir, brief=a.brief) if a.markdown else render(a.run_dir),
+                                       end="" if a.markdown else "\n") or 0)
 
     p = sub.add_parser("verify", help="check a run's record against itself and against Core's audit")
     p.add_argument("run_dir", help="the directory a run was written to")

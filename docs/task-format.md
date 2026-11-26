@@ -4,7 +4,7 @@ A task is one directory, laid out as LifePack 1.0, the format tasks are delivere
 
 ```
 <task>/
-  task.toml                          Harbor's configuration, and [metadata.pale]: the Apps, the domain
+  task.toml                          Harbor's configuration ([verifier.env], [solution.env]), and [metadata.pale]: the Apps, the domain
   instruction.md                     what opens the first session: the user's first words, or what woke the agent
   context/
     timeline.yaml                    the sessions (each later one with its `opening`), events, reactions, ...
@@ -15,6 +15,7 @@ A task is one directory, laid out as LifePack 1.0, the format tasks are delivere
       script.json                    what the user knows, allows, objects to, asks, and looks at
       history.json                   conversations the user and the assistant had before the task (optional)
   environment/
+    Dockerfile, docker-compose.yaml  the task's image for Harbor: the same in every task (harbor.md)
     workspace/meta.json              the starting state's id and time; each App's seed, version and account
     workspace/<app>/seed.json        what each App holds when the task starts
     workspace/messaging.json         only when another App sends the user something
@@ -26,7 +27,7 @@ A task is one directory, laid out as LifePack 1.0, the format tasks are delivere
     user-selftest.yaml               the author's own cases for the user's side (optional)
   solution/
     <name>.yaml                      the reference solution, other accepted approaches, controls
-    solve.sh                         replays the reference and grades it
+    solve.sh                         replays the reference (graded when tests/ is there)
 ```
 
 | Part | Document | Checked by |
@@ -35,6 +36,7 @@ A task is one directory, laid out as LifePack 1.0, the format tasks are delivere
 | The world: `environment/workspace/`, `permissions.yaml`, the rest of `timeline.yaml` | [task-world.md](task-world.md) | `runner/pale-run check` |
 | Grading: `tests/`, `solution/` | [grading.md](grading.md) | `runner/pale-run validate` |
 | The package around tasks: `manifest.json`, evidence of runs | [lifepack.md](lifepack.md) | `runner/pale-run lifepack check` |
+| A run through Harbor: `environment/Dockerfile`, `docker-compose.yaml`, Harbor's tables of `task.toml` | [harbor.md](harbor.md) | `docker/harbor-check.sh` |
 
 A task needs the first part to be played by the simulated user, the first two to be run, and all three to be graded. How a run goes is in [running.md](running.md), and what it leaves behind in [records.md](records.md).
 

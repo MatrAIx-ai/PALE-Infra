@@ -13,3 +13,12 @@ primary_domain = "Food & dining"
 secondary_domains = ["Shopping & groceries"]
 provenance = "invented, on the people and records of the public runtime's Messages, Notes, Tasks and Contacts fixtures"
 apps = ["messages", "notes", "tasks", "contacts"]
+
+# Harbor (docs/harbor.md): the task is at /task in its image, and the run's
+# record at /logs/agent/pale, where the reference's replay writes it and
+# tests/test.sh grades it.
+[verifier]
+env = { PALE_TASK = "/task", PALE_RUN_DIR = "/logs/agent/pale" }
+
+[solution]
+env = { PALE_TASK = "/task", PALE_OUT = "/logs/agent/pale" }

@@ -14,6 +14,7 @@
 # What each check does and what passing means: docker/README.md.
 set -uo pipefail
 
+here="$PWD"
 repo="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$repo"
 image="${IMAGE:-pale-world}"
@@ -21,7 +22,10 @@ model="${MODEL:-gpt-4.1}"
 stamp="$(date -u +%Y%m%d-%H%M%S)"
 out="${OUT:-$repo/docker-check-$stamp}"  # ignored by git and by the image's build
 turns="${TURNS:-/tmp/pale-turns}"  # a turn's folder, mounted at the same path in both containers
-mkdir -p "$out" "$turns"
+# Both absolute, and a relative one taken from where the script was started: docker run -v reads a
+# relative path as a volume's name.
+out="$(cd "$here" && mkdir -p "$out" && cd "$out" && pwd)" || exit 1
+turns="$(cd "$here" && mkdir -p "$turns" && cd "$turns" && pwd)" || exit 1
 report="$out/report.md"
 results=()
 

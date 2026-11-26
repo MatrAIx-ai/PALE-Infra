@@ -71,11 +71,51 @@ class LifePackError(Exception):
 
 SOLVE_SH = """#!/usr/bin/env bash
 # The reference solution: solution/reference.yaml replayed through the tools
-# the agent has, then graded. Needs PALE-Infra's pale-run and the runtime named
-# in the package's manifest.json. PALE_OUT is where the record is written.
+# the agent has (graded when tests/ is there). Needs PALE-Infra's pale-run and
+# the runtime named in the package's manifest.json. PALE_TASK is the task (in
+# Harbor, /task; task.toml, [solution.env]) and PALE_OUT where the record is
+# written.
 set -euo pipefail
-task="$(cd "$(dirname "$0")/.." && pwd)"
-exec pale-run replay "$task" --approach "${1:-reference}" --out "${PALE_OUT:-/logs/agent/reference}"
+task="${PALE_TASK:-$(cd "$(dirname "$0")/.." && pwd)}"
+exec pale-run replay "$task" --approach "${1:-reference}" --out "${PALE_OUT:-/logs/agent/pale}"
+"""
+
+# What Harbor needs of a task (docs/harbor.md). The image is the world image
+# (docker/Dockerfile) with the task in /task, readable by root only; the build
+# context is the task's directory, so that context/ can be copied, while
+# tests/ and solution/ stay out: Harbor brings them to the verifier and the
+# oracle. The run's record is /logs/agent/pale, written by the agent (the
+# runner, harbor-agent/) or by the reference's replay, and graded by test.sh.
+DOCKERFILE = """# The task's environment in Harbor (PALE-Infra, docs/harbor.md): the world
+# image with this task in /task, root's alone. tests/ and solution/ are not
+# copied; Harbor brings them to the verifier and the oracle.
+ARG PALE_WORLD_IMAGE=pale-world
+FROM ${PALE_WORLD_IMAGE}
+COPY instruction.md task.toml /task/
+COPY context /task/context
+COPY environment /task/environment
+RUN /pale/docker/harbor-task.sh /task
+"""
+
+COMPOSE = """# The task's directory as the build context of environment/Dockerfile, which
+# copies context/ (Harbor's default context is environment/ alone). Harbor
+# sets CONTEXT_DIR to this folder's absolute path.
+services:
+  main:
+    build:
+      context: ${CONTEXT_DIR:-.}/..
+      dockerfile: environment/Dockerfile
+"""
+
+HARBOR_TOML = """
+# Harbor (docs/harbor.md): the task is at /task in its image, and the run's
+# record at /logs/agent/pale, where the reference's replay writes it and
+# tests/test.sh grades it.
+[verifier]
+env = { PALE_TASK = "/task", PALE_RUN_DIR = "/logs/agent/pale" }
+
+[solution]
+env = { PALE_TASK = "/task", PALE_OUT = "/logs/agent/pale" }
 """
 
 TEST_SH = """#!/usr/bin/env bash
@@ -84,15 +124,32 @@ TEST_SH = """#!/usr/bin/env bash
 # and `pass` (1 when the whole task is passed, else 0), and grade.json with
 # every item. A run that cannot be graded (it did not complete, or its record
 # does not agree with Core's audit) gets no reward: that is a failure of the
-# equipment, not a score of the agent.
+# equipment, not a score of the agent. Items a judge decides need PALE_JUDGE
+# (PROVIDER:MODEL) and its key; without them such a run is not graded.
 set -euo pipefail
 task="${PALE_TASK:-$(cd "$(dirname "$0")/.." && pwd)}"
 run="${PALE_RUN_DIR:?set PALE_RUN_DIR to the directory of the run to grade}"
 out="${PALE_VERIFIER_DIR:-/logs/verifier}"
 mkdir -p "$out"
-pale-run grade "$run" --task "$task" --reward "$out/reward.json"
+pale-run grade "$run" --task "$task" --reward "$out/reward.json" ${PALE_JUDGE:+--judge "$PALE_JUDGE"}
 cp "$run/grade.json" "$out/grade.json"
 """
+
+
+HARBOR_ENV = {"verifier": {"PALE_TASK": "/task", "PALE_RUN_DIR": "/logs/agent/pale"},
+              "solution": {"PALE_TASK": "/task", "PALE_OUT": "/logs/agent/pale"}}
+
+
+def harbor_problems(raw_toml: Dict[str, Any]) -> List[str]:
+    """What task.toml lacks of the settings Harbor needs to find the task and
+    the record (HARBOR_TOML; docs/harbor.md)."""
+    out = []
+    for table, wanted in HARBOR_ENV.items():
+        given = ((raw_toml.get(table) or {}).get("env")) or {}
+        wrong = [f"{key} = \"{value}\"" for key, value in wanted.items() if given.get(key) != value]
+        if wrong:
+            out.append(f"[{table}.env] needs {', '.join(wrong)} (docs/harbor.md)")
+    return out
 
 
 def _dump_yaml(data: Any) -> str:
@@ -203,6 +260,11 @@ def pack(draft: Any, package: Any, task_id: Optional[str] = None, runtime: Any =
         expected["metadata"]["pale"]["format"] = "lifepack-1.0"
     if tomllib.loads(converted) != expected:
         raise LifePackError(f"{draft}/task.toml: could not take out [[steps]] and keep the rest as it was")
+    if not user_only:
+        if not {"verifier", "solution"} & set(expected):
+            converted += HARBOR_TOML
+        elif harbor_problems(expected):
+            raise LifePackError(f"{draft}/task.toml: " + "; ".join(harbor_problems(expected)))
     put("task.toml", f"{base}/task.toml", converted.encode("utf-8"))
     put(f"steps/{steps[0]}/instruction.md", f"{base}/instruction.md", read(f"steps/{steps[0]}/instruction.md"))
 
@@ -251,6 +313,8 @@ def pack(draft: Any, package: Any, task_id: Optional[str] = None, runtime: Any =
         put(None, f"{base}/environment/workspace/meta.json",
             _json({"schema": "pale.workspace/0.1", "snapshot": f"{ident}-initial", "start": "initial",
                    "virtual_now": spec.start, "apps": meta_apps}))
+        put(None, f"{base}/environment/Dockerfile", DOCKERFILE.encode("utf-8"))
+        put(None, f"{base}/environment/docker-compose.yaml", COMPOSE.encode("utf-8"))
     if (draft / "context/messaging.json").is_file():
         put("context/messaging.json", f"{base}/environment/workspace/messaging.json", read("context/messaging.json"))
 
@@ -652,7 +716,10 @@ def _check_task(package: Path, ident: str, report: Report, app_versions: Optiona
             report.problems.append(f"{name}: LifePack requires it")
     if not any((task_dir / name).is_file() for name in ENVIRONMENT_DEFINITIONS):
         report.missing.append(f"{base}/environment/Dockerfile: no environment definition (or docker-compose.yaml); "
-                              "none has been built and tried with this runner (docs/lifepack.md)")
+                              "`lifepack pack` writes the one for this runner (docs/harbor.md)")
+    if (task_dir / "environment").is_dir() and (task_dir / "task.toml").is_file():
+        raw = tomllib.loads((task_dir / "task.toml").read_text(encoding="utf-8"))
+        report.problems += [f"{base}/task.toml: {problem}" for problem in harbor_problems(raw)]
     if not Layout.of(task_dir).lifepack:
         report.problems.append(f"{base}: not read as LifePack (it needs instruction.md, and no steps/)")
         return

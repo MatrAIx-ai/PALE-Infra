@@ -54,5 +54,5 @@ When the runner stops a turn (out of time, or the runner failed), it asks the pr
 
 ## What this does not cover
 
-- Each task's own environment definition for Harbor (`environment/Dockerfile`): the world image serves every task of this checkout. How a multi-session task runs inside Harbor is open ([STATUS.md](../STATUS.md), decision 17).
+- Harbor: each task's `environment/Dockerfile` starts from the world image, and `harbor-check.sh` runs a task through Harbor with the runner as its agent ([docs/harbor.md](../docs/harbor.md)).
 - Limits on memory and CPU, and timeouts, in `task.toml`: they are Harbor's defaults until runs in containers have been measured.

@@ -28,6 +28,13 @@ that exists in its container, and the turn's folder at the same path there.
 `PALE_TURN_DIR` is where each turn's folder is made, to be mounted into the
 container (docs/agent-interface.md, "In a container of its own").
 
+A program run as another user of the same machine (the harness kept apart
+from the task's files by a process boundary, as in a Harbor environment)
+needs the turn's folder to be its own. `PALE_TURN_OWNER=UID:GID` gives that
+user the configuration, the socket and the empty working directory; the
+folder itself stays the runner's, and can be entered but not listed. When
+the turn is over, every process of that user is ended (`stop_user`).
+
 Tool names. MCP clients commonly allow only letters, digits, `_` and `-`, and
 the Apps' tools have dots (`mail.draft.create`). Each tool is served under a
 name without dots and mapped back.
@@ -55,6 +62,7 @@ SERVER = "pale"  # the MCP server's name in the configuration; a client names th
 CONFIG_ENV = "PALE_MCP_CONFIG"  # the program finds the configuration's path here
 BRIDGE_ENV = "PALE_BRIDGE_COMMAND"  # the command that starts the bridge, written into the configuration
 TURN_DIR_ENV = "PALE_TURN_DIR"  # where each turn's folder is made; default /tmp
+OWNER_ENV = "PALE_TURN_OWNER"  # UID:GID of the user the program runs as, given its turn's files
 TURN_OVER = {"status": "turn_over", "message": "This turn has ended."}
 SETTLE = 10.0  # seconds to collect the output of a program that was stopped
 STOP_GRACE = 2.0  # seconds a program that is stopped has to end by itself
@@ -131,6 +139,43 @@ def turn_folder_parent() -> Optional[str]:
             raise RunnerFailure(NotADirectoryError(f"{TURN_DIR_ENV} names {given}, which is not a folder"))
         return given
     return "/tmp" if os.path.isdir("/tmp") else None
+
+
+def turn_owner() -> Optional[tuple]:
+    """The (uid, gid) PALE_TURN_OWNER names, or None. A value that is not
+    UID:GID is a failure of the runner's setup (RunnerFailure)."""
+    given = os.environ.get(OWNER_ENV, "").strip()
+    if not given:
+        return None
+    try:
+        uid, gid = (int(part) for part in given.split(":"))
+    except ValueError:
+        from pale_runner.agent import RunnerFailure  # agent.py imports this module
+        raise RunnerFailure(ValueError(f"{OWNER_ENV} is {given!r}; it is UID:GID")) from None
+    return uid, gid
+
+
+def _hand_over(folder: Path, owner: tuple, paths: Sequence[Path]) -> None:
+    """Give `owner` the turn's files. The folder stays the runner's: it can be
+    entered, not listed or changed, by the program's user."""
+    try:
+        os.chmod(folder, 0o711)
+        for path in paths:
+            os.chown(path, *owner)
+    except OSError as exc:
+        from pale_runner.agent import RunnerFailure
+        raise RunnerFailure(exc) from exc
+
+
+def stop_user(owner: tuple) -> None:
+    """Every process of the program's user, ended. A process the program left
+    behind (one that left its group and its output) would otherwise outlive
+    the turn, and the run. Done as that user, with kill(-1), which reaches its
+    processes only; and only by a runner that is root, for a user not its own."""
+    if os.geteuid() != 0 or owner[0] in (0, os.geteuid()):
+        return
+    subprocess.run([sys.executable, "-c", "import os, signal\ntry: os.kill(-1, signal.SIGKILL)\nexcept OSError: pass"],
+                   user=owner[0], group=owner[1], extra_groups=[], capture_output=True, timeout=30, check=False)
 
 
 def mcp_name(tool: str) -> str:
@@ -221,6 +266,7 @@ def run_with_tools(
                 pass  # the program was stopped (above, or by the runner) before the answer reached it
 
     timed_out = False
+    owner = turn_owner()
     with tempfile.TemporaryDirectory(prefix="pale-agent-", dir=turn_folder_parent()) as folder:
         socket_path = str(Path(folder) / "s")
         config = Path(folder) / "mcp.json"
@@ -229,6 +275,8 @@ def run_with_tools(
         empty.mkdir()
         command = build(config)
         with _Server(socket_path, Handler) as server:
+            if owner is not None:
+                _hand_over(Path(folder), owner, [config, empty, Path(socket_path)])
             threading.Thread(target=server.serve_forever, daemon=True).start()
             try:
                 # Output that is not UTF-8 is read with replacement characters, not as a crash.
@@ -252,6 +300,8 @@ def run_with_tools(
                 server.shutdown()
                 with gate:  # waits for a call that is still running
                     state["closed"] = True
+                if owner is not None:
+                    stop_user(owner)
     if state["failure"] is not None:
         raise state["failure"]
     return Outcome(out=out, err=err, returncode=process.returncode, timed_out=timed_out,
