@@ -4,7 +4,7 @@ A task is one directory, laid out as LifePack 1.0, the format tasks are delivere
 
 ```
 <task>/
-  task.toml                          Harbor's configuration ([verifier.env], [solution.env]), and [metadata.pale]: the Apps, the domain
+  task.toml                          Harbor's configuration ([verifier.env], [solution.env]), and [metadata.pale]: the Apps, the domain, the time zone
   instruction.md                     what opens the first session: the user's first words, or what woke the agent
   context/
     timeline.yaml                    the sessions (each later one with its `opening`), events, reactions, ...

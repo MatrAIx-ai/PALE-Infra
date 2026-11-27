@@ -9,6 +9,7 @@ description = "A housemate's messages change who is coming to Saturday's dinner;
 
 [metadata.pale]
 format = "lifepack-1.0"
+timezone = "America/Los_Angeles"  # the IANA zone of its times, for `pale-run lifepack coverage`
 primary_domain = "Food & dining"
 secondary_domains = ["Shopping & groceries"]
 provenance = "invented, on the people and records of the public runtime's Messages, Notes, Tasks and Contacts fixtures"

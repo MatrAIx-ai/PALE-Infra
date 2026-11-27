@@ -49,7 +49,7 @@ import os
 import sys
 import tempfile
 from pathlib import Path
-from typing import Any, List, Optional
+from typing import Any, List, Optional, Sequence
 
 from pale_user.fading import Forgetting
 from pale_user.claude_code import EFFORTS
@@ -74,7 +74,10 @@ from pale_runner.diff import render as diff_render
 from pale_runner.grading import GRADE, Judge, LLMJudge, Panel, evidence_problems, grade, load_rubric, reward, rubric_notes
 from pale_runner.grading import render as grade_render
 from pale_runner.hint import load_hint
-from pale_runner.lifepack import RUN_TYPES, LifePackError, add_evidence, check_package, pack, write_manifest
+from pale_runner.coverage import CoverageError, coverage
+from pale_runner.coverage import render as coverage_render
+from pale_runner.lifepack import (HARBOR_CHECKED, RUN_TYPES, LifePackError, add_evidence, check_package, pack,
+                                  write_manifest)
 from pale_runner.lint import author_notes
 from pale_runner.qualify import qualified, qualify
 from pale_runner.qualify import render as qualify_render
@@ -154,7 +157,86 @@ def _hint(args: argparse.Namespace, path: str, task: Any):
     return hint
 
 
+# What `check --all` runs, in order, and the files an author changes when it fails.
+EVERY_CHECK = (
+    ("the user's side", "pale-user check", ("persona", "goals", "script", "past", "timeline")),
+    ("the user's own cases", "pale-user selftest", ("selftest", "script")),
+    ("the Apps and the timeline", "pale-run check", ("apps", "workspace", "permissions", "timeline")),
+    ("the rubric against the solutions", "pale-run validate", ("rubric", "checks", "solutions")),
+)
+
+
+def _names(layout: Layout, parts: Sequence[str]) -> List[str]:
+    """The files of these parts in the task's layout; a part the layout has not is left out."""
+    out = []
+    for part in parts:
+        try:
+            out.append(layout.name(part))
+        except KeyError:
+            pass
+    return out
+
+
+def _check_all(args: argparse.Namespace) -> int:
+    """Every check a task has, one after the other, each with its own output,
+    then a summary: what passed, what failed and which files to change. A part
+    the task does not have yet (cases of the user's side, a rubric or a
+    reference) is said to be missing, not failed. 0 when all pass; 3 when only
+    items that need a judge stand open (as `validate`); else 1."""
+    from pale_user import cli as user_cli
+
+    layout = Layout.of(args.task)
+    user = argparse.Namespace(task=args.task, model=None, reader=None, seed=0, case=None, verbose=False)
+    proving = argparse.Namespace(**{**vars(args), "all": False, "user": None, "reader": None, "out": None})
+    missing = {
+        "the user's own cases": None if layout.path("selftest").exists() else f"no {layout.name('selftest')}",
+        "the rubric against the solutions": None if layout.path("rubric").exists() and (
+            layout.path("solutions") / "reference.yaml").exists() else
+            f"needs {layout.name('rubric')} and {layout.name('solutions')}/reference.yaml",
+    }
+    steps = {"pale-user check": lambda: user_cli.cmd_check(user), "pale-user selftest": lambda: user_cli.cmd_selftest(user),
+             "pale-run check": lambda: cmd_check(proving), "pale-run validate": lambda: cmd_validate(proving)}
+    every_file = _names(layout, [part for _, _, parts in EVERY_CHECK for part in parts]
+                        + ["task", "instruction", "hint", "meta", "messaging"])
+    rows = []
+    for label, command, parts in EVERY_CHECK:
+        print(f"\n== {label} ({command})", flush=True)
+        if missing.get(label):
+            print(f"not there yet: {missing[label]}")
+            rows.append(("missing", label, missing[label]))
+            continue
+        said: List[str] = []  # the problems a check raised, to find the files they name
+        try:
+            code = steps[command]()
+        except SystemExit as exc:
+            code = 1 if exc.code is None or isinstance(exc.code, str) else exc.code
+            if isinstance(exc.code, str):
+                print(exc.code)
+                said.append(exc.code)
+        except FormatError as exc:
+            said = list(getattr(exc, "problems", [str(exc)]))
+            for problem in said:
+                print(f"  - {problem}")
+            code = 1
+        except (WorldError, LLMError) as exc:
+            print(f"error: {exc}")
+            code = 1
+        named = [name for name in dict.fromkeys(every_file) if any(name in problem for problem in said)]
+        where = ", ".join(named or _names(layout, parts))
+        rows.append(("ok", label, "") if code == 0 else
+                    ("open", label, "items only a judge can grade: add --judge PROVIDER:MODEL") if code == UNDECIDED else
+                    ("FAIL", label, f"see above; the files: {where}"))
+    print(f"\nEvery check of {args.task}:")
+    width = max(len(label) for _, label, _ in rows)
+    for state, label, note in rows:
+        print(f"  {state:<8}{label:<{width + 2}}{note}".rstrip())
+    states = {state for state, _, _ in rows}
+    return 1 if "FAIL" in states else UNDECIDED if "open" in states else 0
+
+
 def cmd_check(args: argparse.Namespace) -> int:
+    if getattr(args, "all", False):
+        return _check_all(args)
     task, spec = _load(args.task)
     # The parts a task has for grading are read before anything is started.
     rubric, hint, references = load_rubric(args.task), load_hint(args.task, task), load_references(args.task, task)
@@ -566,10 +648,23 @@ def cmd_lifepack(args: argparse.Namespace) -> int:
                   f"`pale-run lifepack manifest {args.package}`")
             return 0
         if args.action == "manifest":
-            written = write_manifest(args.package, _runtime(args), package_id=args.id, package_version=args.version)
+            written = write_manifest(args.package, _runtime(args), package_id=args.id, package_version=args.version,
+                                     harbor=args.harbor)
             print(f"{args.package}/manifest.json: {len(written['tasks'])} task(s), {len(written['files'])} files, "
                   f"dependencies {', '.join(d['id'] for d in written['dependencies'])}")
             return 0
+        if args.action == "coverage":
+            try:
+                found = coverage(args.task, timezone=args.timezone)
+            except CoverageError as exc:
+                print(f"error: {exc}", file=sys.stderr)
+                return 2
+            print(coverage_render(found))
+            if args.out:
+                Path(args.out).parent.mkdir(parents=True, exist_ok=True)
+                Path(args.out).write_text(json.dumps(found, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+                print(f"report: {args.out}")
+            return 1 if found["problems"] else 0
         if args.action == "evidence":
             index = add_evidence(args.package, args.id, args.runs, run_type=args.type, scored=args.scored)
             print(f"demo/{args.id}/evidence/manifest.json: {len(index['runs'])} run(s); write the package's manifest "
@@ -625,6 +720,7 @@ def cmd_new(args: argparse.Namespace) -> int:
     print(f"  user-sim/pale-user check {where} && user-sim/pale-user selftest {where}   # the user's side")
     print(f"  runner/pale-run check {where}      # the Apps and the timeline")
     print(f"  runner/pale-run validate {where}   # the rubric and the solutions")
+    print(f"or all of them at once:  runner/pale-run check {where} --all")
     return 0
 
 
@@ -649,8 +745,11 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--name", help="the task's name in task.toml; default: the directory's name")
     p.set_defaults(run=cmd_new)
 
-    p = sub.add_parser("check", help="load the task into the Apps and walk its timeline, with no agent")
+    p = check = sub.add_parser("check", help="load the task into the Apps and walk its timeline, with no agent")
     common(p)
+    p.add_argument("--all", action="store_true",
+                   help="every check of the task in turn (the user's side, the user's own cases, the Apps and the "
+                        "timeline, the rubric against the solutions), then a summary of what to fix")
     p.set_defaults(run=cmd_check)
 
     def running(p: argparse.ArgumentParser) -> None:
@@ -712,6 +811,8 @@ def main(argv: Optional[List[str]] = None) -> int:
                        help="how often the judge is asked each question (odd; default 1). The answer is the "
                             "majority's, and the grade names the items the votes differed on")
 
+    judged(check)  # for `check --all`, which validates
+
     def played(p: argparse.ArgumentParser) -> None:
         p.add_argument("--user", metavar="PROVIDER:MODEL",
                        help="the model that plays the user; default: the rules-only user, which needs no model "
@@ -731,7 +832,15 @@ def main(argv: Optional[List[str]] = None) -> int:
     q.add_argument("package")
     q.add_argument("--id", help="the package's id (needed for a new manifest)")
     q.add_argument("--version", help="the package's version (needed for a new manifest)")
+    q.add_argument("--harbor", metavar="VERSION",
+                   help="the version of Harbor the package's runs went through; kept from the manifest there is "
+                        "(the runner's tasks are checked with Harbor " + HARBOR_CHECKED + ")")
     q.add_argument("--runtime", help="checkout of the public repository; default PALE_RUNTIME")
+    q = actions.add_parser("coverage", help="the task's history: distinct dates before its first session, by source")
+    q.add_argument("task", help="the task directory")
+    q.add_argument("--timezone", metavar="ZONE",
+                   help="the IANA time zone dates are counted in; default: task.toml's [metadata.pale] timezone")
+    q.add_argument("--out", metavar="FILE", help="also write the whole report as JSON (for demo/<id>/evidence/)")
     q = actions.add_parser("evidence", help="copy runs into demo/<id>/evidence/ and index them")
     q.add_argument("package")
     q.add_argument("id", help="the task's id")

@@ -349,6 +349,28 @@ def test_a_task_without_a_rubric_is_run_as_before_and_check_says_what_is_missing
         main(["validate", str(root), "--runtime", str(RUNTIME)])
 
 
+def test_check_all_runs_every_check_and_names_what_to_fix(tmp_path, capsys):
+    """`check --all`: the four checks in turn, each with its own output, then a summary. A missing
+    part is missing, not failed; a failure names the files its problems are in."""
+    samples = Path(__file__).resolve().parents[2] / "tasks"
+    good = tmp_path / "good"
+    shutil.copytree(samples / "shed", good)
+    assert main(["check", str(good), "--all", "--runtime", str(RUNTIME)]) == 0
+    summary = capsys.readouterr().out.split("Every check of")[1]
+    assert [line.split()[0] for line in summary.splitlines()[1:]] == ["ok", "ok", "ok", "ok"]
+
+    (good / "tests" / "user-selftest.yaml").unlink()
+    assert main(["check", str(good), "--all", "--runtime", str(RUNTIME)]) == 0
+    assert "missing the user's own cases              no tests/user-selftest.yaml" in capsys.readouterr().out
+
+    rubric = good / "tests" / "rubrics.yaml"
+    rubric.write_text(rubric.read_text().replace("pass_mark: 7", "pass_mark: 11"))  # above the total
+    assert main(["check", str(good), "--all", "--runtime", str(RUNTIME)]) == 1
+    summary = capsys.readouterr().out.split("Every check of")[1]
+    failed = [line for line in summary.splitlines() if line.strip().startswith("FAIL")]
+    assert failed and all(line.endswith("the files: tests/rubrics.yaml") for line in failed)
+
+
 def test_check_lists_what_a_task_has_for_grading(capsys):
     assert main(["check", str(TASK), "--runtime", str(RUNTIME)]) == 0
     out = capsys.readouterr().out

@@ -35,8 +35,9 @@ if [ ! -x "$venv/bin/python" ]; then
 fi
 "$venv/bin/python" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' \
   || fail "$venv uses a Python older than 3.10. Remove it and run this again."
-"$venv/bin/python" -c 'import yaml, pytest' 2>/dev/null \
-  || "$venv/bin/python" -m pip install --quiet "pyyaml>=6" "pytest>=8" "tomli>=2; python_version < '3.11'"
+# tzdata: the IANA time zones, for a system without them (slim container images).
+"$venv/bin/python" -c 'import yaml, pytest, tzdata' 2>/dev/null \
+  || "$venv/bin/python" -m pip install --quiet "pyyaml>=6" "pytest>=8" "tzdata" "tomli>=2; python_version < '3.11'"
 say "python:  $venv/bin/python ($("$venv/bin/python" --version 2>&1))"
 
 # -- the public runtime, at the pinned commit -----------------------------------

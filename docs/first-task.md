@@ -38,6 +38,8 @@ runner/pale-run check tasks/<name>
 runner/pale-run validate tasks/<name>
 ```
 
+`runner/pale-run check tasks/<name> --all` runs the four in one and, for each that fails, names the files to look at.
+
 Then replace the story one part at a time, in the order of the next three steps, and run the checks after each.
 
 ## 2. The sessions and the user
@@ -112,6 +114,7 @@ runner/pale-run lifepack manifest <package> --id <package-id> --version 0.1.0   
 runner/pale-run lifepack evidence <package> <name> runs/<name>-1 ...
 runner/pale-run lifepack manifest <package>                                     # again: files were added
 runner/pale-run lifepack check <package>
+runner/pale-run lifepack coverage tasks/<name> --out coverage.json            # how much history the task has, to report
 ```
 
 `check` separates problems from what LifePack asks for that is not there yet (the failure analysis, a link to the proposal). The task's `environment/Dockerfile`, `environment/docker-compose.yaml` and the `[verifier]` and `[solution]` tables of `task.toml` are what Harbor needs; they come with the template and are the same in every task ([harbor.md](harbor.md)).

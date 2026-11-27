@@ -11,6 +11,7 @@ description = "A volunteer cannot open the garden shed on Saturday; someone else
 
 [metadata.pale]
 format = "lifepack-1.0"
+timezone = "America/New_York"  # the IANA zone of its times, for `pale-run lifepack coverage`
 primary_domain = "Social & communities"
 provenance = "invented for this repository"
 apps = ["messages"]
