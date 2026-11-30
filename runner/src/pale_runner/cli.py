@@ -86,6 +86,7 @@ from pale_runner.report import render, render_markdown
 from pale_runner.scaffold import new_task
 from pale_runner.verify import render as verify_render
 from pale_runner.memory import KINDS as MEMORY_KINDS
+from pale_runner.memory import OWN as MEMORY_OWN
 from pale_runner.session import MEMORY_FULL, MEMORY_NONE, MEMORY_TRANSCRIPTS, RunOptions, run_task
 from pale_runner.reactions import tool_problems
 from pale_runner.timeline import TIMELINE, Scheduler, UserView, load_world, look_problems, version_problems
@@ -482,6 +483,9 @@ def cmd_batch(args: argparse.Namespace) -> int:
         jobs = plan(args.tasks, args.agent, args.runs, args.out)
     except ValueError as exc:
         raise SystemExit(str(exc)) from None
+    if args.memory == MEMORY_OWN and not all(spec.startswith(EXEC) for spec in args.agent):
+        # Said before any run is started, not by each run of such an agent.
+        raise SystemExit("--memory own is the memory an agent's own program keeps: every --agent must be exec:<command>")
     # Problems in a task's files stop the batch before any model is called.
     for path in args.tasks:
         task, _ = _load(path)
@@ -767,8 +771,9 @@ def main(argv: Optional[List[str]] = None) -> int:
         p.add_argument("--memory", choices=list(MEMORY_KINDS), default=MEMORY_FULL,
                        help="the agent's memory between sessions: everything of the earlier sessions as it saw "
                             "them (full, the default), only what was said (transcripts), nothing (none), the most "
-                            "recent units (fifo), the most similar units (rag), or a memory system that writes "
-                            "notes with a model (a-mem, mem0, lightmem). See docs/memory.md")
+                            "recent units (fifo), the most similar units (rag), a memory system that writes "
+                            "notes with a model (a-mem, mem0, lightmem), or the one the agent's own program keeps "
+                            "(own, for an exec: agent). See docs/memory.md")
         p.add_argument("--write-fields", choices=[WRITE_FIELDS_MODEL, WRITE_FIELDS_HARNESS], default=WRITE_FIELDS_MODEL,
                        help="who supplies request_id and expected_version on a change (default: the model)")
         p.add_argument("--hide-result-field", action="append", metavar="NAME",

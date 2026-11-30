@@ -1,11 +1,13 @@
 # Agent harness baselines
 
-Harnesses run as the agent under test through `--agent exec:<command>` ([docs/agent-interface.md](../docs/agent-interface.md)). Each has its own folder, its own pinned dependencies and its own environment, apart from the runner's.
+Harnesses run as the agent under test through `--agent exec:<command>` ([docs/agent-interface.md](../docs/agent-interface.md)). Each has its own folder, its own pinned dependencies and its own environment, apart from the runner's. Two are loops written here around a model's API; two are whole personal agents of other projects, plugged in as they are.
 
 | Folder | Harness | Models |
 | :--- | :--- | :--- |
 | [claude-agent-sdk/](claude-agent-sdk/) | The Claude Agent SDK's agent loop, with the task's tools only | Claude, through the signed-in Claude Code program the SDK bundles |
 | [openai-tools/](openai-tools/) | A loop over the Chat Completions API, with the API's own tool calling | Models of the OpenAI API, or of another server that speaks it |
+| [nanobot/](nanobot/) | [nanobot](https://github.com/HKUDS/nanobot) 0.4.2, a lightweight personal agent, with its own memory | The same |
+| [hermes-agent/](hermes-agent/) | [Hermes Agent](https://github.com/NousResearch/hermes-agent) at a pinned commit, with its own memory | The same |
 
 The runner's own agents (`claude-code:<model>`, and `<provider>:<model> --loop json`) are baselines too and need nothing here.
 
@@ -45,3 +47,47 @@ A request that failed, whatever the failure (connection, any error status, an an
 
 Checked by six tests against a stand-in of the API (`runner/tests/test_openai_harness.py`), one of them a whole run on the real runtime. Runs with real models are in [STATUS.md](../STATUS.md).
 
+## Whole agents: nanobot and Hermes Agent
+
+These two are not loops written here: each is a personal agent as its project ships it, with its own loop, system prompt and memory. [turns.py](turns.py) has the rules both baselines keep:
+
+- **The task's tools are the agent's only way to act.** They are given to it as the MCP server the runner names. Its own tools that reach beyond the task (a shell, the web, the machine's files) or that need a service of its own that does not run here (schedules, channels, background agents) are off. Those its memory is made of stay.
+- **With `--memory own` the agent remembers by itself.** A session of the task is a conversation of the agent's; each turn it is told what is new. When the runner says a conversation has ended, the agent tidies its memory once, in place of its own schedule for that, which runs on the machine's clock in a service that is not there. Everything it keeps is in the run's folder (`PALE_AGENT_STATE`) and so in the record ([docs/agent-interface.md](../docs/agent-interface.md)).
+- **With any other memory the agent keeps nothing.** Each turn it starts empty and is given the runner's reference prompt whole, so that a run differs from the runner's own agents in the agent's loop and nothing else. `--memory none` against `--memory own` shows what the agent's memory adds; `--memory rag` and the others put the runner's memories under the same loop.
+
+The model is one of an OpenAI-compatible API (`OPENAI_API_KEY`, `OPENAI_BASE_URL`); the key is passed in memory or by reference and written to no file.
+
+| | nanobot | Hermes Agent |
+| :--- | :--- | :--- |
+| Installed by | `python3 -m venv nanobot/.venv` (Python 3.11 or later), then `pip install -r nanobot/requirements.txt`. `--temperature N` sets nanobot's own setting (0.1), which some models refuse | [`hermes-agent/install.sh`](hermes-agent/install.sh): Hermes's own installer, kept to that folder (about 1.7 GB). Hermes has no package for pip |
+| Driven through | its Python SDK | its Python library (`AIAgent`), not its command line: at the pinned commit `hermes chat` starts a gateway that stays in the background and registers with the system's service manager |
+| Its memory | the files of its workspace (`SOUL.md`, `USER.md`, `memory/MEMORY.md`, the wiki) | `memories/MEMORY.md` and `memories/USER.md`, written with its `memory` tool |
+| After a conversation | compacts the session into its history, then runs Dream once (as its `/compact` and `/dream`) | reviews the conversation once for what to keep (its background review) |
+| How the model sees the task's tools | as its own, named `mcp_pale_<tool>` | behind Hermes's tool search (`tool_search`, `tool_describe`, `tool_call`), as Hermes shows every MCP tool |
+
+```bash
+runner/pale-run run tasks/shed --memory own \
+  --agent "exec:baselines/nanobot/.venv/bin/python baselines/nanobot/harness.py --model gpt-5-mini" \
+  --user claude-code:claude-sonnet-5-5 --out runs/shed-nanobot
+runner/pale-run run tasks/shed --memory own \
+  --agent "exec:python3 baselines/hermes-agent/harness.py --model gpt-5-mini" \
+  --user claude-code:claude-sonnet-5-5 --out runs/shed-hermes
+```
+
+Checked by whole runs of `shed` on the real runtime with each agent as its project ships it and a scripted model in place of a provider ([tests/](tests/)): the task turns on a rule the person gave before it, and the scripted model keeps the rule only when the rule is in its request. With `--memory own` each agent's own memory brings it there and the run earns every point; with `--memory none` the run breaks the rule; with `--memory full` the runner's memory brings it. The tests also check that no key is in the record and, for Hermes, that no process or service is left behind. They are apart from the runner's suite, since each needs its agent installed:
+
+```bash
+.venv/bin/python -m pytest baselines/tests -q
+```
+
+Run with real models as well (2026-11-29, `shed`, `--memory own`, a model as the user, through a relay that speaks the OpenAI API; one run each, so these show that the flow works and say little about the agents):
+
+| Agent | Model | Result | Calls of the task's tools |
+| :--- | :--- | :--- | :--- |
+| Hermes Agent | claude-haiku-4-5 | 10 of 10, passed | 7 |
+| nanobot | claude-haiku-4-5 | 0 of 10: the model asked which app to use and never called a tool of the task, though all were offered | 0 |
+| nanobot, `--temperature 1` | claude-sonnet-5-5 | 10 of 10, passed | 16 |
+
+All three records verify against Core's audit, hold no key, and have no fault. In each, the agent's own review of the conversation from before the task wrote the person's rule into its memory (Hermes's `memories/USER.md`; nanobot's `SOUL.md` and `USER.md`, by Dream). A first run of nanobot with claude-sonnet-5-5 had faults: that model refuses nanobot's `temperature` of 0.1, and the run was marked as no evidence, as it should be; `--temperature` sets nanobot's setting.
+
+Not done: either in a task's image for Harbor (the agent would be installed in the image). What is measured is the agent's loop and memory as driven turn by turn: what these agents do on their own between conversations (schedules, a gateway that is always on) is not part of a run.

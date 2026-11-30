@@ -89,6 +89,7 @@ class View:
     earlier: List[Dict[str, Any]] = field(default_factory=list)  # what its memory gives: [{session, at, items}]
     write_fields: str = WRITE_FIELDS_MODEL  # who supplies request_id and expected_version
     user_left: bool = False  # the user was in the conversation and is gone
+    memory: str = "full"  # the memory `earlier` comes from, by its name (`--memory`)
 
 
 class Agent:
@@ -116,6 +117,12 @@ class Agent:
     def exchanged(self, **fields: Any) -> None:
         if self.exchange is not None:
             self.exchange(**fields)
+
+    def finish(self, out_dir: Any) -> Optional[Dict[str, Any]]:
+        """The run is over and its record is in `out_dir`. An agent that kept
+        something of its own during the run puts it there and says what it
+        put; the others have nothing to do."""
+        return None
 
 
 # -- scripted ------------------------------------------------------------------

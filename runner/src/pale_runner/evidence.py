@@ -15,6 +15,8 @@ One directory per run:
                          each App's whole state after the session, as Core
                          holds it, with Core's audit of the calls made;
                          `snapshots/_loaded/` is the state before any session
+    agent-state/         what the agent's own program kept in its folder
+                         (PALE_AGENT_STATE), when it kept anything
     grade.json           the run graded against the task's rubric (grading.py)
     replay.json          for a replayed reference: what did not go as written
 
@@ -49,6 +51,7 @@ class Evidence:
                 path.unlink()
         # Snapshots of an earlier run in the same directory would read as this run's.
         shutil.rmtree(self.dir / "snapshots", ignore_errors=True)
+        shutil.rmtree(self.dir / "agent-state", ignore_errors=True)
         self.user_log = self.dir / "user.jsonl"
         self._seq = 0
         self._written: Dict[str, int] = {}

@@ -317,7 +317,8 @@ class _Session:
         # One view for the session, kept current: an agent that looks at it
         # between its steps sees where the user is now.
         self.view = View(owner=task.persona.name, session=session, now=self.info.at, user_present=self.user_present,
-                         tools=[], items=self.items, earlier=[], write_fields=options.write_fields)
+                         tools=[], items=self.items, earlier=[], write_fields=options.write_fields,
+                         memory=memory.name)
         self.memory = memory
 
     # -- records -------------------------------------------------------------
@@ -922,6 +923,8 @@ def run_task(
             and not all(name in options.sessions for name in hint.sessions):
         # Such a run would be written down as hinted without the whole hint.
         raise ValueError("a hinted run cannot leave out a session the hint is shown in")
+    # Before anything is started: a memory that cannot be made for this agent (`own`) says so here.
+    memory = memory or make_memory(options.memory_spec(), agent)
     kept_state = tempfile.TemporaryDirectory(prefix="pale-run-") if state_dir is None else None
     # The world is set up before the record is opened: a wrong runtime path
     # must not cost an earlier record in the same directory.
@@ -942,7 +945,6 @@ def run_task(
         simulator.forgetting = Forgetting(**options.user_forgets)
     state = SimState(seed=options.seed)
     summaries: List[SessionSummary] = []
-    memory = memory or make_memory(options.memory_spec())
     memory.journal = evidence.memory
     budget = Budget(options.budget)
     status, problem = "completed", ""
@@ -1009,6 +1011,12 @@ def run_task(
     ran = {s.session for s in summaries if s.ended_by}
     faults = [f"{s.session}:{fault}" for s in summaries for fault in s.faults]
     faults += [f"memory:{fault}" for fault in memory.faults()]
+    # What the agent's own program kept during the run (harness.py), into the record.
+    try:
+        agent_state = agent.finish(evidence.dir)
+    except OSError as exc:
+        agent_state = None
+        faults.append(f"agent_state_not_kept: {exc.__class__.__name__}")
     if status == "failed":
         faults.append("runner_error")
     result = {
@@ -1029,6 +1037,8 @@ def run_task(
         "apps": list(spec.apps),
         # The starting state meta.json names (LifePack); null in the draft layout.
         "snapshot": spec.workspace.get("snapshot"),
+        # The folder the agent's own program kept, when it kept anything (`agent-state/`).
+        **({"agent_state": agent_state} if agent_state else {}),
         "options": {"memory": memory.name, "memory_setup": _memory_setup(memory, options),
                     "write_fields": options.write_fields,
                     "max_steps": options.max_steps, "extra_turns": options.extra_turns, "seed": options.seed,

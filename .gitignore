@@ -21,3 +21,7 @@ run.jsonl
 
 # Reports of docker/check.sh
 docker-check-*/
+
+# Hermes Agent as baselines/hermes-agent/install.sh installs it
+/baselines/hermes-agent/src/
+/baselines/hermes-agent/home/

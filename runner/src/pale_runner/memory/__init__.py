@@ -30,6 +30,9 @@ the agent sees of the conversations before it. The memories here:
     rag           the k units most like the conversation in progress (selective.py)
     a-mem, mem0, lightmem   memory systems from the literature, which write
                   notes with a model and retrieve them (their own modules)
+    own           the one the agent's own program keeps; the runner shows
+                  nothing, and tells the program when a conversation has
+                  ended (own.py)
 
 `make_memory` builds one from a `MemorySpec`. A memory that uses a model or an
 embedder says what answered (`served`), and writes what it stored and what it
@@ -153,7 +156,8 @@ class FullContext(Memory):
 
 
 FIFO, RAG, AMEM, MEM0, LIGHTMEM = "fifo", "rag", "a-mem", "mem0", "lightmem"
-KINDS = (FULL, TRANSCRIPTS, NONE, FIFO, RAG, AMEM, MEM0, LIGHTMEM)
+OWN = "own"
+KINDS = (FULL, TRANSCRIPTS, NONE, FIFO, RAG, AMEM, MEM0, LIGHTMEM, OWN)
 NEEDS_MODEL = (AMEM, MEM0, LIGHTMEM)
 RETRIEVES = (RAG,) + NEEDS_MODEL
 
@@ -214,15 +218,20 @@ def known_options(options: Dict[str, str], known: tuple, name: str) -> None:
         raise ValueError(f"the memory {name} has no option {', '.join(unknown)} (it has: {', '.join(known) or 'none'})")
 
 
-def make_memory(spec: Any) -> Memory:
+def make_memory(spec: Any, agent: Any = None) -> Memory:
     """The memory a `MemorySpec` (or just a name, for the three without
-    settings) describes."""
+    settings) describes. `agent` is the agent it is for, which `own` needs."""
     if isinstance(spec, str):
         spec = MemorySpec(spec)
     spec.check()
     if spec.name in (FULL, TRANSCRIPTS, NONE):
         known_options(spec.options, (), spec.name)
         return {FULL: FullContext, TRANSCRIPTS: Transcripts, NONE: NoMemory}[spec.name]()
+    if spec.name == OWN:
+        known_options(spec.options, (), spec.name)
+        from pale_runner.memory.own import Own
+
+        return Own(agent)
     embedder = None
     if spec.embedder:
         from pale_runner.memory.embeddings import make_embedder

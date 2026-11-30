@@ -23,6 +23,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 OLD = ("examples/tasks", "user-sim/.venv", "user-sim/docs", "docs/format.md", "runner/setup.sh")
 SKIP_DIRS = {".git", ".upstream", ".venv", "__pycache__", ".pytest_cache", "Personal-Agents-Last-Exam", "runs", "node_modules"}
+# Another project installed below this one, with documents of its own (baselines/hermes-agent/install.sh).
+SKIP_BELOW = ("baselines/hermes-agent/src", "baselines/hermes-agent/home")
 # What a path of this repository can start with: its top-level files and folders.
 TOP = tuple(sorted(p.name for p in ROOT.iterdir()
                    if p.name not in SKIP_DIRS and (not p.name.startswith(".") or p.name == ".github")))
@@ -41,7 +43,9 @@ PATHLIKE = re.compile(r"^(?:\.\.?/)*[\w.@-]+(?:/[\w.@-]+)*/?$")
 
 def files(suffixes):
     for path in sorted(ROOT.rglob("*")):
-        if path.is_file() and path.suffix in suffixes and not (set(path.relative_to(ROOT).parts) & SKIP_DIRS):
+        inside = path.relative_to(ROOT)
+        if path.is_file() and path.suffix in suffixes and not (set(inside.parts) & SKIP_DIRS) \
+                and not inside.as_posix().startswith(SKIP_BELOW):
             yield path
 
 

@@ -63,6 +63,7 @@ CONFIG_ENV = "PALE_MCP_CONFIG"  # the program finds the configuration's path her
 BRIDGE_ENV = "PALE_BRIDGE_COMMAND"  # the command that starts the bridge, written into the configuration
 TURN_DIR_ENV = "PALE_TURN_DIR"  # where each turn's folder is made; default /tmp
 OWNER_ENV = "PALE_TURN_OWNER"  # UID:GID of the user the program runs as, given its turn's files
+STATE_ENV = "PALE_AGENT_STATE"  # a folder that is the program's own for the whole run
 TURN_OVER = {"status": "turn_over", "message": "This turn has ended."}
 SETTLE = 10.0  # seconds to collect the output of a program that was stopped
 STOP_GRACE = 2.0  # seconds a program that is stopped has to end by itself
@@ -153,6 +154,21 @@ def turn_owner() -> Optional[tuple]:
         from pale_runner.agent import RunnerFailure  # agent.py imports this module
         raise RunnerFailure(ValueError(f"{OWNER_ENV} is {given!r}; it is UID:GID")) from None
     return uid, gid
+
+
+def state_folder() -> Path:
+    """A new folder for what the program keeps from one turn to the next,
+    beside the turns' folders, and its user's own when PALE_TURN_OWNER names
+    one. It lasts as long as the run; whoever asked for it removes it."""
+    folder = Path(tempfile.mkdtemp(prefix="pale-agent-state-", dir=turn_folder_parent()))
+    owner = turn_owner()
+    if owner is not None:
+        try:
+            os.chown(folder, *owner)
+        except OSError as exc:
+            from pale_runner.agent import RunnerFailure
+            raise RunnerFailure(exc) from exc
+    return folder
 
 
 def _hand_over(folder: Path, owner: tuple, paths: Sequence[Path]) -> None:
