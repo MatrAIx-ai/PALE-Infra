@@ -3,17 +3,21 @@ program, through the runner, the Apps and the grader, with a scripted model."""
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
 import shed
 from model_server import call, results, said, say
 
-BASE = shed.ROOT / "baselines" / "hermes-agent"
-COMMAND = [sys.executable, str(BASE / "harness.py"), "--model", "scripted-model-1"]
+HARNESS = shed.ROOT / "baselines" / "hermes-agent"
+# Where baselines/hermes-agent/install.sh put it: beside the harness, or the folder PALE_HERMES names.
+BASE = Path(os.environ.get("PALE_HERMES") or HARNESS).resolve()
+COMMAND = [sys.executable, str(HARNESS / "harness.py"), "--model", "scripted-model-1"]
 pytestmark = pytest.mark.skipif(not (BASE / "src").is_dir() or not (BASE / "home" / ".hermes" / "installs").is_dir(),
                                 reason="needs Hermes Agent installed by baselines/hermes-agent/install.sh")
 

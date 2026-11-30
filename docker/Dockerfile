@@ -3,6 +3,10 @@
 # repository's root:
 #
 #     docker build -f docker/Dockerfile -t pale-world .
+#     docker build -f docker/Dockerfile --build-arg AGENTS="nanobot hermes-agent" -t pale-world .
+#
+# The second also installs the whole agents named (docker/agents.sh), for runs
+# of a task's image with one of them as the harness; without it none is there.
 #
 # The docker program is in it as well (no daemon), so that the runner can start
 # an agent's harness in a container of its own through the host's daemon
@@ -22,6 +26,9 @@ COPY . /pale
 # otherwise be readable by root only, in the image as well, and one made with
 # a wide one writable by every user, the agent's harness among them.
 RUN chmod -R a+rX,go-w /pale && ./setup.sh
+# Whole agents, when asked for: each in the home of the user a harness runs as.
+ARG AGENTS=""
+RUN [ -z "$AGENTS" ] || ./docker/agents.sh $AGENTS
 
 ENV PALE_RUNTIME=/pale/.upstream/runtime \
     PATH=/pale/runner:/pale/user-sim:$PATH

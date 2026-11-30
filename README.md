@@ -170,7 +170,7 @@ Add `--help` after any command to see its options.
 - [x] Any harness plugged in as a program: tools through MCP, one JSON turn in and one out (`--agent exec:`); baselines with the Claude Agent SDK and with the OpenAI API's tool calling
 - [x] Memory between sessions, and a budget for a run. Memory baselines: full context, transcripts, none, FIFO, RAG, Mem0, A-Mem, LightMem without its sensory module, and the agent's own
 - [x] Runs with Claude and GPT models (first runs, a few per task) and with a Gemini model (single runs)
-- [x] Whole personal agents plugged in with their own memory (`--memory own`): nanobot and Hermes Agent (whole runs with a scripted model as tests, and first runs with real models)
+- [x] Whole personal agents plugged in with their own memory (`--memory own`): nanobot and Hermes Agent (whole runs with a scripted model as tests, first runs with real models, and runs through Harbor in a task's image)
 - [ ] Advanced harness methods plugged in for comparison
 
 **Simulated user**

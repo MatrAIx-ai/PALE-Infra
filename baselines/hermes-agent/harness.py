@@ -22,7 +22,8 @@ turn's; the installed part is linked into it for the time of the turn and the
 links are removed again, so that the record holds what Hermes kept and no
 path of this machine.
 
-Needs Hermes installed below this folder: baselines/hermes-agent/install.sh.
+Needs Hermes installed by baselines/hermes-agent/install.sh, below this
+folder or, when PALE_HERMES names another, there.
 """
 
 from __future__ import annotations
@@ -39,8 +40,9 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 import turns  # noqa: E402  baselines/turns.py
 
-SOURCE = HERE / "src"  # the checkout, at the commit install.sh names
-INSTALLED = HERE / "home" / ".hermes"  # what Hermes's installer prepared: its interpreter and its dependencies
+BASE = Path(os.environ.get("PALE_HERMES") or HERE)  # where install.sh put Hermes
+SOURCE = BASE / "src"  # the checkout, at the commit install.sh names
+INSTALLED = BASE / "home" / ".hermes"  # what Hermes's installer prepared: its interpreter and its dependencies
 LINKED = ("installs", "tools")
 # What Hermes's launcher does before it runs Hermes, and then this harness's inside.py in its place.
 BOOT = ("import sys, runpy; sys.path.insert(0, {source!r}); sys._hermes_pin_default_home = True; "
@@ -55,7 +57,7 @@ def main() -> int:
     turn = json.loads(text)
     pythons = sorted(glob.glob(str(INSTALLED / "tools" / "python-*" / "bin" / "python3")))
     if not pythons or not SOURCE.is_dir():
-        print(f"hermes-agent: not installed in {HERE}; run its install.sh", file=sys.stderr)
+        print(f"hermes-agent: not installed in {BASE}; run baselines/hermes-agent/install.sh", file=sys.stderr)
         return 2
     home = turns.home(turn, "hermes")
     links = [home / name for name in LINKED]
@@ -65,7 +67,7 @@ def main() -> int:
                 link.symlink_to(INSTALLED / link.name)
         done = subprocess.run([pythons[-1], "-I", "-c", BOOT.format(source=str(SOURCE)), str(HERE / "inside.py"),
                                "--model", args.model], input=text, text=True,
-                              env={**os.environ, "HERMES_HOME": str(home), "HOME": str(home)})
+                              env={**os.environ, "HERMES_HOME": str(home), "HOME": str(home), "PALE_HERMES": str(BASE)})
         return done.returncode
     finally:
         for link in links:

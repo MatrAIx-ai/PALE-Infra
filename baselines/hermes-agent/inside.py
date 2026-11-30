@@ -67,7 +67,7 @@ def main() -> int:
                     skip_context_files=True, skip_memory=not own, skip_background_review=True,
                     max_iterations=MAX_ITERATIONS, session_id=f"pale-{turn['session']}")
     # The checkout's commit: the source's own version number is the same at every commit.
-    head = (Path(__file__).resolve().parent / "src" / ".git" / "HEAD").read_text(encoding="utf-8").strip()
+    head = (Path(os.environ["PALE_HERMES"]) / "src" / ".git" / "HEAD").read_text(encoding="utf-8").strip()
     program = f"hermes-agent {head[:7] if len(head) == 40 else __version__}"
     try:
         if not after:

@@ -52,10 +52,27 @@ def test_the_harness_runs_as_a_user_of_its_own_and_unknown_choices_are_refused()
     assert command.startswith("setpriv --reuid=1500 --regid=1500 --clear-groups --no-new-privs -- env HOME=")
     assert command.endswith("--model 'gpt-4.1; rm -rf /'")  # the model is one word, whatever it holds
     assert commands.harness_command("x", "m", "my-harness --model {model} --fast").endswith("my-harness --model m --fast")
-    with pytest.raises(ValueError, match="one of openai-tools"):
+    with pytest.raises(ValueError, match="one of hermes-agent, nanobot, openai-tools"):
         commands.harness_command("nonesuch", "m")
     with pytest.raises(ValueError, match="needs a model"):
         commands.harness_command("openai-tools", None)
+
+
+def test_a_whole_agent_is_run_from_where_the_image_installs_it():
+    # docker/agents.sh installs each with its own install.sh, as the harness's user, in that user's home.
+    installer = (REPO / "docker" / "agents.sh").read_text()
+    assert 'user=pale-agent' in installer and 'uid=1500' in installer and '"/home/$user/agents/$name"' in installer
+    assert commands.AGENTS == "/home/pale-agent/agents" and (commands.AGENT_USER, commands.AGENT_UID) == ("pale-agent", 1500)
+    assert 'RUN [ -z "$AGENTS" ] || ./docker/agents.sh $AGENTS' in (REPO / "docker" / "Dockerfile").read_text()
+    for name in ("nanobot", "hermes-agent"):
+        script = REPO / "baselines" / name / "install.sh"
+        assert script.stat().st_mode & 0o111, f"{script} is not a program"
+        command = commands.harness_command(name, "some-model")
+        assert f"/home/pale-agent/agents/{name}" in command and f"/pale/baselines/{name}/harness.py --model some-model" in command
+    # Hermes is found where it was installed, since that is not beside its harness there.
+    assert "env PALE_HERMES=/home/pale-agent/agents/hermes-agent python3 " in commands.harness_command("hermes-agent", "m")
+    # What the scripted model of the baselines' tests does in a sample task is not for the harness to read.
+    assert "/pale/baselines/tests" in (REPO / "docker" / "harbor-task.sh").read_text()
 
 
 def test_the_run_script_keeps_the_record_from_the_harness_and_gives_back_the_runners_exit(tmp_path, monkeypatch):

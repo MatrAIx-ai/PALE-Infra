@@ -3,16 +3,19 @@ program, through the runner, the Apps and the grader, with a scripted model."""
 
 from __future__ import annotations
 
+import os
 import re
+from pathlib import Path
 
 import pytest
 
 import shed
 from model_server import call, results, said, say
 
-PYTHON = shed.ROOT / "baselines" / "nanobot" / ".venv" / "bin" / "python"
+# Where baselines/nanobot/install.sh put it: beside the harness, or the folder PALE_NANOBOT names.
+PYTHON = Path(os.environ.get("PALE_NANOBOT") or shed.ROOT / "baselines" / "nanobot") / ".venv" / "bin" / "python"
 COMMAND = [str(PYTHON), str(shed.ROOT / "baselines" / "nanobot" / "harness.py"), "--model", "scripted-model-1"]
-pytestmark = pytest.mark.skipif(not PYTHON.exists(), reason="needs nanobot in baselines/nanobot/.venv (baselines/README.md)")
+pytestmark = pytest.mark.skipif(not PYTHON.exists(), reason="needs nanobot installed by baselines/nanobot/install.sh")
 
 NOTE = f"- Tomás's standing rule for the garden group: announce nothing until the person concerned {shed.RULE}."
 

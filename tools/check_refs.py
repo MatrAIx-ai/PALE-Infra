@@ -17,6 +17,7 @@ It exits with 1 when it finds anything. It needs only the standard library.
 """
 
 import re
+import os
 import sys
 from pathlib import Path
 
@@ -42,11 +43,14 @@ PATHLIKE = re.compile(r"^(?:\.\.?/)*[\w.@-]+(?:/[\w.@-]+)*/?$")
 
 
 def files(suffixes):
-    for path in sorted(ROOT.rglob("*")):
-        inside = path.relative_to(ROOT)
-        if path.is_file() and path.suffix in suffixes and not (set(inside.parts) & SKIP_DIRS) \
-                and not inside.as_posix().startswith(SKIP_BELOW):
-            yield path
+    """The repository's files with one of the suffixes. A folder that is left out is not entered."""
+    found = []
+    for folder, names, held in os.walk(ROOT):
+        inside = Path(folder).relative_to(ROOT)
+        names[:] = [name for name in names
+                    if name not in SKIP_DIRS and (inside / name).as_posix() not in SKIP_BELOW]
+        found += [Path(folder) / name for name in held if Path(name).suffix in suffixes]
+    return sorted(found)
 
 
 def slug(title):

@@ -29,9 +29,15 @@ LOGS = ("/logs", "/logs/agent", "/logs/verifier", "/logs/artifacts")
 # every process of the container but its first (when Harbor cancels a run, the runner too).
 KILL_ALL = "python3 -c 'import os, signal; os.kill(-1, signal.SIGKILL)' 2>/dev/null || true"
 
-# Harnesses of this repository, by name. `{model}` is the model Harbor was given (-m).
+# Harnesses of this repository, by name. `{model}` is the model Harbor was given (-m). The whole agents
+# are in the image only when it was built with them (docker/Dockerfile, AGENTS), in AGENT_USER's home
+# (docker/agents.sh); they keep a memory of their own with the runner's option `--memory own`.
+AGENTS = f"/home/{AGENT_USER}/agents"
 HARNESSES = {
     "openai-tools": "python3 /pale/baselines/openai-tools/harness.py --model {model}",
+    "nanobot": f"{AGENTS}/nanobot/.venv/bin/python /pale/baselines/nanobot/harness.py --model {{model}}",
+    "hermes-agent": f"env PALE_HERMES={AGENTS}/hermes-agent python3 /pale/baselines/hermes-agent/harness.py "
+                    "--model {model}",
 }
 
 # Variables passed from Harbor's environment to the runner, when they are set:
