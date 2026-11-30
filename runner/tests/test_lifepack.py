@@ -281,6 +281,23 @@ def test_a_task_that_does_not_load_is_a_problem_of_the_package(tmp_path, clean_i
 # -- grading, the reward, and the evidence ----------------------------------------------------------
 
 
+def test_the_harbor_a_package_went_through_is_said_by_its_author_and_kept(tmp_path, clean_infra):
+    package, _ = packed(tmp_path)
+    # Not written until the author says it: it claims the package's runs went through that Harbor.
+    written = write_manifest(package, RUNTIME, package_id="samples", package_version="0.1.0")
+    assert not any(d["kind"] == "harbor" for d in written["dependencies"])
+    written = write_manifest(package, RUNTIME, harbor=lifepack.HARBOR_CHECKED)
+    assert {"id": "harbor", "kind": "harbor", "version": "0.27.0", "source": lifepack.HARBOR_SOURCE} in written["dependencies"]
+    assert "harbor" in written["tasks"][0]["dependencies"]
+    assert not any("no Harbor version" in item for item in check_package(package).missing)
+    # Kept when the manifest is written again, as the author's other words are.
+    again = write_manifest(package, RUNTIME)
+    assert any(d["kind"] == "harbor" and d["version"] == "0.27.0" for d in again["dependencies"])
+    # The version said to be checked is the one docker/harbor-check.sh installs.
+    check_script = (Path(__file__).resolve().parents[2] / "docker" / "harbor-check.sh").read_text()
+    assert f'harbor_version="${{HARBOR_VERSION:-{lifepack.HARBOR_CHECKED}}}"' in check_script
+
+
 def test_harbors_settings_are_packed_and_their_absence_is_a_problem(tmp_path, clean_infra):
     package, task_dir = packed(tmp_path)
     assert (task_dir / "environment/docker-compose.yaml").is_file()

@@ -40,4 +40,4 @@ Short answers to what goes wrong most often. If yours is not here, open an issue
 
 ## Containers and Harbor
 
-**Can tasks run in Docker or through Harbor?** In containers, yes: `docker/check.sh` passed every check on a Linux server ([STATUS.md](../STATUS.md)). Through Harbor, the runner is Harbor's agent and every task has the environment definition it needs ([harbor.md](harbor.md)); that has been checked with Harbor's code but not yet run where Docker is (`docker/harbor-check.sh`).
+**Can tasks run in Docker or through Harbor?** In containers, yes: `docker/check.sh` passed every check on a Linux server ([STATUS.md](../STATUS.md)). Through Harbor, the runner is Harbor's agent and every task has the environment definition it needs ([harbor.md](harbor.md)); `docker/harbor-check.sh` has run it with Harbor 0.27.0 and Docker on a Linux server, where the oracle and an agent with a model each got the reward 1.

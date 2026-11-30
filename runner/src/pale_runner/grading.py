@@ -84,7 +84,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 import yaml
 
 from pale_user.llm import LLM, ReplyFormatError, extract_json, schema_problems
-from pale_user.layout import Layout
+from pale_user.layout import Layout, read_yaml
 from pale_user.schema import FormatError
 
 from pale_runner.agent import NOTIFY_TOOL
@@ -195,7 +195,7 @@ def load_rubric(root: Any) -> Optional[Rubric]:
             raise FormatError([f"{code}: there are checks and no {layout.name('rubric')} that declares their items"])
         return None
     try:
-        raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+        raw = read_yaml(path.read_text(encoding="utf-8"))
     except (OSError, yaml.YAMLError) as exc:
         raise FormatError([f"{path}: cannot be read ({exc.__class__.__name__})"]) from exc
     if not isinstance(raw, dict):

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 from pathlib import Path
 
@@ -219,6 +220,21 @@ def test_timeline_problems_are_reported(tmp_path, edit, expected):
     path.write_text(changed, encoding="utf-8")
     with pytest.raises(FormatError, match=expected):
         load_world(root, load_task(root))
+
+
+def test_a_time_without_quotes_is_the_time_in_quotes(tmp_path):
+    # YAML alone reads an unquoted time as a date object, without the offset as its author wrote it.
+    for source in (HERE.parent.parent / "tasks" / "dinner", TASK):  # LifePack, and the draft layout with its `start`
+        root = tmp_path / source.name
+        shutil.copytree(source, root)
+        path = root / "context" / "timeline.yaml"
+        text = path.read_text(encoding="utf-8")
+        bare = re.sub(r'"(\d{4}-\d\d-\d\dT[^"]+)"', r"\1", text)
+        assert bare != text and not re.search(r'"\d{4}-', bare)
+        path.write_text(bare, encoding="utf-8")
+        quoted, unquoted = load_task(source), load_task(root)
+        assert [info.at for info in unquoted.sessions.values()] == [info.at for info in quoted.sessions.values()]
+        assert load_world(root, unquoted) == load_world(source, quoted)
 
 
 def test_apps_must_match_what_the_task_declares(tmp_path):
@@ -707,7 +723,7 @@ def test_a_user_who_stops_replying_ends_the_session(tmp_path, task, spec):
 def test_timestamps_and_ids_are_checked_strictly(tmp_path):
     for old, new, expected in [
         ('at: "2026-11-15T14:20:00-08:00"\n    operation', 'at: "2026-11-15T14:20-08:00"\n    operation', "with seconds"),
-        ('start: "2026-11-15T09:00:00-08:00"', "start: 2026-11-15T09:00:00-08:00", "written in quotes"),
+        ('start: "2026-11-15T09:00:00-08:00"', "start: 20261115", "a timestamp, as text"),
         ("event_id: alex-offers-1pm", "event_id: 11", "must be text"),
     ]:
         root = tmp_path / expected.replace(" ", "-")

@@ -56,7 +56,7 @@ The agent's options are given with `--ak NAME=VALUE`:
 
 | Option | What it does |
 | :--- | :--- |
-| `harness` | A harness of this repository by name: `openai-tools` (the default). `-m` is the model's name as its API takes it (`gpt-4.1`, not `openai/gpt-4.1`) |
+| `harness` | A harness of this repository by name: `openai-tools` (the default), or a whole agent the image was built with, `nanobot` or `hermes-agent` (below). `-m` is the model's name as its API takes it (`gpt-4.1`, not `openai/gpt-4.1`) |
 | `harness_command` | Another harness, as a command run in the task's image; `{model}` is replaced by `-m` |
 | `user` | The simulated user's model, `PROVIDER:MODEL`; without it the user is the rules-only user |
 | `hint` | `true` for a hinted run: the hint is brought from the task's `tests/hints.md`, root's alone |
@@ -65,10 +65,22 @@ The agent's options are given with `--ak NAME=VALUE`:
 
 Keys come from Harbor's environment: `OPENAI_API_KEY`, `OPENAI_BASE_URL`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `VOYAGE_API_KEY` and the simulated user's `PALE_USER_*`, when they are set. They are brought into the task's environment as a file only root can read, by Harbor's upload, and the run reads and removes it before anything else runs: passed as `exec` environment, they would be on the host's command line. Give them in the shell's environment, not with `--ae`: Harbor adds `--ae` values to every `exec` of the agent's phase, and so to the command line. The run's record is in the trial's `agent/pale/`, the runner's output in `agent/pale-run.txt`, and the grade in `verifier/`. Harbor's `AgentContext` gets the tokens of the agent's turns and how the run ended (`metadata.pale`). A run whose record cannot be graded (stopped, or not agreeing with Core's audit) gets no reward: a fault of the equipment, not a score.
 
-`docker/harbor-check.sh` does all of this with one command and writes a report: it installs Harbor, builds the world image and the task's image, checks what the harness's user can read in it, runs the oracle, and, when `OPENAI_API_KEY` and `OPENAI_BASE_URL` are set, a run with `MODEL` (default `gpt-4.1`) whose record it verifies. Harbor's telemetry is off there (`HARBOR_TELEMETRY=0`).
+`docker/harbor-check.sh` does all of this with one command and writes a report: it installs Harbor, builds the world image and the task's image, checks what the harness's user can do in it (read no file of the task, become no other user, change nothing of the runner, the task or the system, list no other turn, and still start a harness), runs the oracle, and, when `OPENAI_API_KEY` and `OPENAI_BASE_URL` are set, a run with `MODEL` (default `gpt-4.1`) whose record it verifies. Harbor's telemetry is off there (`HARBOR_TELEMETRY=0`).
+
+## A whole agent as the harness
+
+The whole agents of [baselines/](../baselines/README.md) (nanobot, Hermes Agent) are not in the world image unless it is built with them:
+
+```sh
+docker build -f docker/Dockerfile --build-arg AGENTS="nanobot hermes-agent" -t pale-world .
+PYTHONPATH=harbor-agent harbor run -p tasks/shed -a pale_harbor.agent:PaleAgent -m gpt-4.1 \
+  --ak harness=nanobot --ak "runner_options=--memory own" -y
+```
+
+`docker/agents.sh` installs each with its own `install.sh`, as the user the harness runs as (`pale-agent`) and in that user's home (`/home/pale-agent/agents/<name>`). An agent is that user's own program, and Hermes must be able to write where it is installed (it keeps its locks there); nothing of the runner, the task or the system becomes that user's, and the check of the task's image still holds it to that. With `--memory own` the agent's memory is in the run's folder, the harness user's for the run, and the runner puts it in the record ([agent-interface.md](agent-interface.md)). `AGENTS="nanobot hermes-agent" docker/harbor-check.sh` builds the image so and runs the task with each agent, with its own memory. It passed on a Linux server on 2026-11-30 (7 of 7): both agents installed in the image, each run graded and verified, its memory its own and its folder in the record.
 
 ## What has been checked, and what has not
 
 Checked here, without Docker: Harbor 0.27.0 loads the samples (`Task`, `TaskConfig`) and constructs `PaleAgent` through its factory with its options; `run()` against a stand-in environment makes the calls described above; the oracle's `solve.sh` and the verifier's `test.sh`, on a copy of a task laid out as in its image (no `tests/` until the verifier), give the reward 1 and 1 (`runner/tests/test_harbor.py`); a harness given its turn's files with `PALE_TURN_OWNER` reaches the tools. An independent review read the design against Harbor's source. That the harness's user is really kept out is checked only where it can be: with root and a second user, in the image (`harbor-check.sh`, `task-image-isolation`).
 
-Not yet: a run of `docker/harbor-check.sh` on a machine with Docker, which is the first time the task's image is built and Harbor runs the runner. Harbor's other agents (Claude Code, Codex and the rest) are not used: an agent under test is a harness of this repository's interface, so that every agent gets the same tools, user and record. Whether the project takes this as its way through Harbor is [STATUS.md](../STATUS.md), decision 17.
+On 2026-11-26 `docker/harbor-check.sh` ran it on a Linux server with Docker and Harbor 0.27.0 (task `shed`): the harness's user could read no file of the task; Harbor's oracle and `PaleAgent` with claude-haiku-4-5 each got the reward 1 and 1, the agent's record verified; the keys file was gone from the image while the runner ran, and 210 samples of the processes' arguments taken meanwhile held no key. Harbor's other agents (Claude Code, Codex and the rest) are not used: an agent under test is a harness of this repository's interface, so that every agent gets the same tools, user and record. Whether the project takes this as its way through Harbor is [STATUS.md](../STATUS.md), decision 17.

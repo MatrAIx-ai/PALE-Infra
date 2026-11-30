@@ -2,6 +2,10 @@
 # two inside the image; .git stays, since a run's record names this commit.
 .venv/
 .upstream/
+# The baselines' own environments: an agent installed for one is installed in the image where it is used.
+baselines/**/.venv/
+baselines/hermes-agent/src/
+baselines/hermes-agent/home/
 Personal-Agents-Last-Exam/
 runner/runs/
 **/__pycache__/

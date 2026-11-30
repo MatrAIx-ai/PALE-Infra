@@ -8,6 +8,7 @@ description = "A colleague asks to move a meeting; the time he proposes collides
 
 [metadata.pale]
 format = "lifepack-1.0"
+timezone = "America/Los_Angeles"  # the IANA zone of its times, for `pale-run lifepack coverage`
 primary_domain = "Work & business"
 provenance = "invented, on the people and records of the public runtime's Mail and Calendar examples"
 apps = ["mail", "calendar"]

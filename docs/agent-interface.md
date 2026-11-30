@@ -23,7 +23,12 @@ For each turn the runner:
 
 A harness in a container of its own, kept apart from the task's files, is given the bridge it can start there (`PALE_BRIDGE_COMMAND`) and the turn's folder at the same path (`PALE_TURN_DIR`, mounted): see [docker/README.md](../docker/README.md). A harness run as another user of the same machine, as in a Harbor environment, is given its turn's files with `PALE_TURN_OWNER=UID:GID` (the configuration, the socket and the working directory; the folder itself can be entered but not listed): see [harbor.md](harbor.md).
 
-The program ends when the turn ends. What a harness remembers between turns is what the turn gives it (`items`, `earlier`); keeping state of its own across turns is possible, through files outside the empty directory, but such state is not in the record.
+The program ends when the turn ends. What a harness remembers between turns is what the turn gives it (`items`, `earlier`), and what it keeps itself in the folder the runner gives it for the run:
+
+- `PALE_AGENT_STATE` names a folder that is the program's own: empty when the run starts, the same in every turn and session of the run, and no other run's. When the run ends, what the folder holds is put in the record as `agent-state/`. A file that holds the value of an environment variable named `*_API_KEY`, `*_TOKEN` or `*_SECRET` is left out, and named in `run.json`: a key is no part of a record.
+- With `--memory own` ([memory.md](memory.md)) remembering is the program's to do. The runner shows it nothing of earlier conversations (`earlier` is empty), and when a conversation has ended it starts the program once more, with `phase` set to `after_session`, the conversation in `items` and no tools: the moment for a program with a memory of its own to write what it keeps. A conversation from before the task comes the same way, before the first session. The result's `text` is not used. A start that fails is a fault of the run.
+
+A whole personal agent, with its own loop and memory, is plugged in this way: [baselines/](../baselines/README.md) has two.
 
 ## The tools: MCP
 
@@ -49,9 +54,11 @@ Tool names have no dots (`mail.draft.create` is served as `mail__draft__create`)
 | `user_left` | The person was in the conversation and has left |
 | `write_fields` | `model`: a change needs `request_id` and `expected_version` from the agent; `harness`: the runner fills them |
 | `mcp_server` | `"pale"`, the server's name in the configuration |
+| `phase` | Absent in a turn. `after_session` in the start that follows a conversation with `--memory own`: `tools` is empty, `now` is the conversation's time, and there is no `prompt` |
 | `tools` | Each tool: `name` (as the server serves it), `tool` (the App's own name), `app`, `description`, `read_only`, `inputSchema`. `notify_user` is among them when the person is away, `wait` in a task where something can happen while the agent waits, and `schedule_wakeup` in a task that lets the agent set itself wake-ups ([task-world.md](task-world.md)) |
 | `items` | This conversation so far, oldest first. Each entry has a `role` (`user`, `assistant`, `note`, `tool_call`, `tool_result`, `event`, `hint`, `no_reply`, `time_passed`, ...) and what goes with it (`text`, or `tool` and `arguments`, or `tool` and `result`), and the simulated time it was made at (`virtual_time`) |
-| `earlier` | Earlier conversations as the agent's memory gives them (`--memory`): each with `session`, `at` and `items` |
+| `memory` | The memory in use, by its name (`--memory`): `own` says that remembering is the program's own |
+| `earlier` | Earlier conversations as that memory gives them: each with `session`, `at` and `items`. Empty with `own` |
 | `prompt` | The runner's reference prompt: `system` and `input`, as its own agents are given them |
 
 `prompt` is there so that a harness can use the same wording as the runner's agents and differ from them only in what it does with it. A harness may also write its own from the structured fields. The runner's wording tells the model the mechanics of a turn and of the tools and nothing about what a good assistant does; a harness that adds guidance of its own is a different harness, and its record shows what it was given (see `messages` below).
@@ -87,7 +94,7 @@ The Claude Code program puts the address of the account signed in on the machine
 
 ## In the record
 
-`run.json` names the agent as `exec:` and the command, quoted as a shell would quote it, with paths inside this repository written from its root and other paths in the home folder from `~` (an option's value `--name=/path` too). `served.agent` is what the harness reported. `model.jsonl` holds, for each turn, the reference prompt the harness was given, the result text and the harness's `messages`.
+`run.json` names the agent as `exec:` and the command, quoted as a shell would quote it, with paths inside this repository written from its root and other paths in the home folder from `~` (an option's value `--name=/path` too). `served.agent` is what the harness reported. `model.jsonl` holds, for each turn, the reference prompt the harness was given, the result text and the harness's `messages`. `agent-state/` is the program's folder as it was when the run ended, and `run.json` (`agent_state`) says how many files it holds and which were left out; with `--memory own`, `memory.jsonl` has each start after a conversation, with what it used and every file of the folder with its SHA-256 at that moment. The folder is the program's own files as they are: they may name folders of the machine.
 
 ## Baselines
 
@@ -97,6 +104,8 @@ The Claude Code program puts the address of the account signed in on the machine
 | The runner's JSON-step agent | `--agent <provider>:<model> --loop json`; an open model served by vLLM, Ollama or the like as `openai-compatible:<model>` | A key for the provider, or `PALE_USER_BASE_URL` for the server |
 | Claude Agent SDK | [`baselines/claude-agent-sdk/`](../baselines/claude-agent-sdk/) | Its own environment (`requirements.txt`) and a signed-in Claude Code program |
 | OpenAI tool calling | [`baselines/openai-tools/`](../baselines/openai-tools/) | `OPENAI_API_KEY` (and `OPENAI_BASE_URL` for another server that speaks the API); the standard library only |
+| nanobot, a whole agent | [`baselines/nanobot/`](../baselines/nanobot/) | Its own environment (`requirements.txt`, Python 3.11 or later) and a model of an OpenAI-compatible API |
+| Hermes Agent, a whole agent | [`baselines/hermes-agent/`](../baselines/hermes-agent/) | Hermes installed by its `install.sh` (about 1.7 GB) and a model of an OpenAI-compatible API |
 
 Memory baselines (full context, FIFO, RAG, Mem0, A-Mem, LightMem) change only what the agent is shown of earlier conversations, with any of these harnesses: `--memory`, in [memory.md](memory.md).
 

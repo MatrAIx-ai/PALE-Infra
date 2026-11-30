@@ -34,7 +34,7 @@ from typing import Any, Dict, List, Optional, Sequence
 
 import yaml
 
-from pale_user.layout import LIFEPACK, SCHEMAS, Layout
+from pale_user.layout import LIFEPACK, SCHEMAS, Layout, read_yaml
 from pale_user.schema import DOMAINS, FormatError, load_task
 
 from pale_runner.grading import GRADE, evidence_problems, load_rubric, why_not_gradable
@@ -58,6 +58,8 @@ REFERENCE_RUN, GRADER_VALIDATION = "reference", "grader-validation"
 RUN_TYPES = (REFERENCE_RUN, "unhinted", "hinted", GRADER_VALIDATION)
 TASK_ID = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")  # "stable lowercase task IDs with hyphens"
 RUNTIME_SOURCE = "https://github.com/MatrAIx-ai/Personal-Agents-Last-Exam"
+HARBOR_SOURCE = "https://github.com/laude-institute/harbor"
+HARBOR_CHECKED = "0.27.0"  # the Harbor this runner's tasks were run through (docker/harbor-check.sh installs it)
 INFRA_SOURCE = "https://github.com/MatrAIx-ai/PALE-Infra"
 ENVIRONMENT_DEFINITIONS = ("environment/Dockerfile", "environment/docker-compose.yaml", "environment/docker-compose.yml")
 
@@ -188,7 +190,7 @@ def _with_openings(text: str, openings: Dict[str, str]) -> str:
     """timeline.yaml with each later session's `opening` written in under its
     `- id:` line, so that the author's comments stay. Checked by reading it
     back; if that does not give the same timeline, it is written anew."""
-    wanted = yaml.safe_load(text) or {}
+    wanted = read_yaml(text) or {}
     for entry in wanted.get("sessions") or []:
         if entry.get("id") in openings:
             entry["opening"] = openings[entry["id"]]
@@ -202,7 +204,7 @@ def _with_openings(text: str, openings: Dict[str, str]) -> str:
             out.append(f"{pad}opening: |-\n{body}")
     written = "".join(out)
     try:
-        if yaml.safe_load(written) == wanted:
+        if read_yaml(written) == wanted:
             return written
     except yaml.YAMLError:
         pass
@@ -249,7 +251,7 @@ def pack(draft: Any, package: Any, task_id: Optional[str] = None, runtime: Any =
         return (draft / name).read_bytes()
 
     def structured(name: str) -> Any:
-        return yaml.safe_load(read(name).decode("utf-8"))
+        return read_yaml(read(name).decode("utf-8"))
 
     toml_text = read("task.toml").decode("utf-8")
     raw_toml = tomllib.loads(toml_text)
@@ -552,10 +554,12 @@ Credentials, by variable name, as the chosen models need them: {", ".join(f"`{na
 
 
 def write_manifest(package: Any, runtime: Any, package_id: Optional[str] = None,
-                   package_version: Optional[str] = None) -> Dict[str, Any]:
+                   package_version: Optional[str] = None, harbor: Optional[str] = None) -> Dict[str, Any]:
     """Write `manifest.json`. Identity and what an author wrote into a task's
     entry (proposal_url, domains) are kept from the manifest there is; the
-    dependencies and the files are taken again from what is there now."""
+    dependencies and the files are taken again from what is there now.
+    `harbor` is the version of Harbor the package's runs went through, which
+    only the author can say: given once, it is kept."""
     package = Path(package)
     path = package / MANIFEST
     old = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
@@ -575,12 +579,17 @@ def write_manifest(package: Any, runtime: Any, package_id: Optional[str] = None,
             apps[task] = []  # `check` reports it
 
     dependencies = resolved_dependencies(runtime, sorted({app for listed in apps.values() for app in listed}))
+    harbor = harbor or next((d.get("version") for d in old.get("dependencies") or []
+                             if isinstance(d, dict) and d.get("kind") == "harbor"), None)
+    if harbor:
+        dependencies.append({"id": "harbor", "kind": "harbor", "version": harbor, "source": HARBOR_SOURCE})
     if not (package / "README.md").is_file():
         write_readme(package, ident, dependencies)
     kept = {entry["id"]: entry for entry in old.get("tasks") or [] if isinstance(entry, dict)}
     tasks = []
     for task in task_ids:
-        entry = _task_entry(package, task, ["pale-infra", "pale-runtime"] + [f"app-{app}" for app in apps[task]])
+        entry = _task_entry(package, task, ["pale-infra", "pale-runtime"] + (["harbor"] if harbor else [])
+                            + [f"app-{app}" for app in apps[task]])
         for key in ("proposal_url", "primary_domain", "secondary_domains"):
             if kept.get(task, {}).get(key) and not entry[key]:
                 entry[key] = kept[task][key]
@@ -672,7 +681,8 @@ def check_package(package: Any) -> Report:
             problems.append(f"{where}: '{dependency['id']}' was modified from its revision when the manifest "
                             "was written, so the revision does not say what it was")
     if not any(isinstance(d, dict) and d.get("kind") == "harbor" for d in manifest.get("dependencies") or []):
-        missing.append(f"{MANIFEST}: no Harbor version; the package has not been run through Harbor")
+        missing.append(f"{MANIFEST}: no Harbor version; the package has not been run through Harbor "
+                       f"(`lifepack manifest --harbor VERSION` once it has; {HARBOR_CHECKED} is the one checked here)")
 
     # The tasks.
     app_versions = {d["id"][len("app-"):]: d.get("version") for d in manifest.get("dependencies") or []

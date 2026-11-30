@@ -19,6 +19,7 @@ runner/pale-run run tasks/reschedule --agent claude-code:claude-sonnet-5-5 --use
 | `mem0` | Facts Mem0 extracted and kept up to date, the `k` most similar (default 30) | `k`, `batch`, `retriever` | a model; an embedder or `retriever=bm25` |
 | `a-mem` | A-Mem's notes, the `k` most similar (default 10) and the notes they link to | `k`, `units`, `query`, `refresh`, `retriever` | the same |
 | `lightmem` | LightMem's facts, without its sensory module, the `k` most similar (default 10) | `k`, `messages`, `threshold`, `retriever` | the same |
+| `own` | Nothing from the runner: the agent's own program remembers. It is told when a conversation has ended, and what it keeps is put in the record | | an agent given as `exec:` |
 
 A **unit** is one entry of a conversation: a message of the person or the agent, a note, an event, the hint, or a tool call together with its result. `fifo` and `rag` show units unchanged, in their conversations and in their order, so what is shown reads like the conversations it came from, with gaps.
 
@@ -62,4 +63,4 @@ Not implemented: Mem0's graph variant, LightMem's sensory module, and the system
 
 ## Another memory
 
-A memory implements two methods (`runner/src/pale_runner/memory/__init__.py`): `remember(session)` when a conversation has ended, and `recall(now)` before every turn, returning what to show. To be named on the command line it is added to `KINDS` and `make_memory`. A memory that is part of an agent's own program, rather than a part the runner swaps, belongs to that agent's harness instead ([agent-interface.md](agent-interface.md)); the runner then shows it everything with `--memory full` or nothing with `--memory none`.
+A memory implements two methods (`runner/src/pale_runner/memory/__init__.py`): `remember(session)` when a conversation has ended, and `recall(now)` before every turn, returning what to show. To be named on the command line it is added to `KINDS` and `make_memory`. A memory that is part of an agent's own program, rather than a part the runner swaps, belongs to that agent's harness instead ([agent-interface.md](agent-interface.md)): `--memory own`. The program keeps its memory in the folder the runner gives it for the run, and the runner starts it once more after each conversation, those from before the task included, so that it can write what it keeps. The whole agents in [baselines/](../baselines/README.md) keep nothing of their own when they are run with another memory, which sets an agent's loop apart from its memory: `own` against `none`, and against the memories above.

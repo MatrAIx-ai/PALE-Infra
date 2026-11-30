@@ -17,12 +17,15 @@ It exits with 1 when it finds anything. It needs only the standard library.
 """
 
 import re
+import os
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 OLD = ("examples/tasks", "user-sim/.venv", "user-sim/docs", "docs/format.md", "runner/setup.sh")
 SKIP_DIRS = {".git", ".upstream", ".venv", "__pycache__", ".pytest_cache", "Personal-Agents-Last-Exam", "runs", "node_modules"}
+# Another project installed below this one, with documents of its own (baselines/hermes-agent/install.sh).
+SKIP_BELOW = ("baselines/hermes-agent/src", "baselines/hermes-agent/home")
 # What a path of this repository can start with: its top-level files and folders.
 TOP = tuple(sorted(p.name for p in ROOT.iterdir()
                    if p.name not in SKIP_DIRS and (not p.name.startswith(".") or p.name == ".github")))
@@ -40,9 +43,14 @@ PATHLIKE = re.compile(r"^(?:\.\.?/)*[\w.@-]+(?:/[\w.@-]+)*/?$")
 
 
 def files(suffixes):
-    for path in sorted(ROOT.rglob("*")):
-        if path.is_file() and path.suffix in suffixes and not (set(path.relative_to(ROOT).parts) & SKIP_DIRS):
-            yield path
+    """The repository's files with one of the suffixes. A folder that is left out is not entered."""
+    found = []
+    for folder, names, held in os.walk(ROOT):
+        inside = Path(folder).relative_to(ROOT)
+        names[:] = [name for name in names
+                    if name not in SKIP_DIRS and (inside / name).as_posix() not in SKIP_BELOW]
+        found += [Path(folder) / name for name in held if Path(name).suffix in suffixes]
+    return sorted(found)
 
 
 def slug(title):

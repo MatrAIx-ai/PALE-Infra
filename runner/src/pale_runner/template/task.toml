@@ -9,6 +9,7 @@ description = "The user asks the assistant to tell a friend they will be late; h
 
 [metadata.pale]
 format = "lifepack-1.0"
+timezone = "America/New_York"  # the IANA zone of its times, for `pale-run lifepack coverage`
 primary_domain = "Social & communities"
 provenance = "the template of pale-run new; replace with where the task comes from"
 apps = ["messages"]

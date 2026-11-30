@@ -23,7 +23,7 @@ ln -sfn /tests "$task/tests"
 ln -sfn /solution "$task/solution"
 
 for path in /pale/.git /pale/tasks /pale/fixtures /pale/demo /pale/runner/tests /pale/runner/examples \
-            /pale/runner/src/pale_runner/template /pale/user-sim/tests /pale/user-sim/examples; do
+            /pale/runner/src/pale_runner/template /pale/user-sim/tests /pale/user-sim/examples /pale/baselines/tests; do
   [ ! -e "$path" ] || chmod -R go-rwx "$path"
 done
 

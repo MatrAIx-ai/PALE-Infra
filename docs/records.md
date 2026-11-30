@@ -13,6 +13,7 @@
 | `grade.json` | For a task with a rubric: the run graded (see [grading.md](grading.md)); each item with its `evaluator`, when the rubric says it, and what its check read (`read`) |
 | `replay.json` | For a replayed solution: what was played and what did not go as written |
 | `snapshots/<session>/<app>.json` | Each App's whole state after the session, as Core holds it: data, clock, receipts and Core's audit of the calls. `snapshots/_loaded/` is the state before any session, `snapshots/_end/` the state when the run closed, whatever its status |
+| `agent-state/` | For an `exec:` agent that kept files of its own: its folder for the run (`PALE_AGENT_STATE`) as it was at the end, less any file that held a key ([agent-interface.md](agent-interface.md)) |
 
 Entries of `conversation.jsonl` carry the simulated time and the real time in separate fields.
 

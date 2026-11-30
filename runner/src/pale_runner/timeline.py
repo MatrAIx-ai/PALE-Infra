@@ -43,7 +43,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 import yaml
 
 from pale_user.interfaces import EnvironmentView
-from pale_user.layout import Layout
+from pale_user.layout import Layout, read_yaml
 from pale_user.schema import FormatError, UserTask
 
 from pale_runner.course import Change, Ending, read_changes, read_endings
@@ -186,7 +186,7 @@ _TIMESTAMP = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{
 
 def _when(text: Any, where: str, problems: List[str]) -> Optional[Any]:
     if not isinstance(text, str):
-        problems.append(f"{where}: the time must be written in quotes, as text; got {text!r}")
+        problems.append(f"{where}: the time must be a timestamp, as text; got {text!r}")
         return None
     if not _TIMESTAMP.match(text.strip()):
         problems.append(
@@ -349,7 +349,7 @@ def _lifepack_apps(layout: Layout, problems: List[str],
     path = layout.path("permissions")
     if path.is_file():
         try:
-            raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+            raw = read_yaml(path.read_text(encoding="utf-8")) or {}
         except (OSError, yaml.YAMLError) as exc:
             problems.append(f"{path}: cannot be read ({exc.__class__.__name__})")
             raw = {}
@@ -400,7 +400,7 @@ def load_world(root: Any, task: UserTask) -> WorldSpec:
 
     path = root / TIMELINE
     try:
-        raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        raw = read_yaml(path.read_text(encoding="utf-8")) or {}
     except (OSError, yaml.YAMLError) as exc:
         raise FormatError(problems + [f"{path}: cannot be read ({exc.__class__.__name__})"]) from exc
     if not isinstance(raw, dict):

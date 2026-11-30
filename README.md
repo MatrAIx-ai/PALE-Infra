@@ -47,6 +47,7 @@ runner/pale-run new tasks/<name>
 user-sim/pale-user check tasks/<name> && user-sim/pale-user selftest tasks/<name>   # the user's side
 runner/pale-run check tasks/<name>      # the Apps and the timeline
 runner/pale-run validate tasks/<name>   # the rubric against the solutions
+runner/pale-run check tasks/<name> --all   # all four at once, and which files to fix
 ```
 
 [docs/first-task.md](docs/first-task.md) goes from there to runs with models and a LifePack package. Tasks are proposed and handed in at the [project's repository](https://github.com/MatrAIx-ai/Personal-Agents-Last-Exam).
@@ -111,7 +112,7 @@ The agent is given neither the user's private facts nor the rubric. In a task's 
 | `runner/pale-run` | What it does |
 | :--- | :--- |
 | `new` | a new task from the template, in LifePack |
-| `check` | load a task into the Apps and walk its timeline, with no agent |
+| `check` | load a task into the Apps and walk its timeline, with no agent (`--all`: every check of the task) |
 | `validate` | replay the solutions and controls, and grade them |
 | `replay` | replay one solution |
 | `run` | run a task with a model or a harness as the agent |
@@ -122,6 +123,7 @@ The agent is given neither the user's private facts nor the rubric. In a task's 
 | `judge sheet`, `judge agreement` | measure the judge against people |
 | `report`, `verify`, `export` | read a run (`--markdown`: as a document), check it against the Apps' audit, write rollouts |
 | `lifepack pack`, `manifest`, `evidence`, `check` | make and check task packages |
+| `lifepack coverage` | count a task's history: its distinct dates before the first session, by source |
 
 | `user-sim/pale-user` | What it does |
 | :--- | :--- |
@@ -166,8 +168,9 @@ Add `--help` after any command to see its options.
 **Agent under test**
 - [x] A reference harness: native tool calling for Claude models, and a step-by-step loop for any model
 - [x] Any harness plugged in as a program: tools through MCP, one JSON turn in and one out (`--agent exec:`); baselines with the Claude Agent SDK and with the OpenAI API's tool calling
-- [x] Memory between sessions, and a budget for a run. Memory baselines: full context, transcripts, none, FIFO, RAG, Mem0, A-Mem, and LightMem without its sensory module
+- [x] Memory between sessions, and a budget for a run. Memory baselines: full context, transcripts, none, FIFO, RAG, Mem0, A-Mem, LightMem without its sensory module, and the agent's own
 - [x] Runs with Claude and GPT models (first runs, a few per task) and with a Gemini model (single runs)
+- [x] Whole personal agents plugged in with their own memory (`--memory own`): nanobot and Hermes Agent (whole runs with a scripted model as tests, first runs with real models, and runs through Harbor in a task's image)
 - [ ] Advanced harness methods plugged in for comparison
 
 **Simulated user**
@@ -189,7 +192,7 @@ Add `--help` after any command to see its options.
 - [x] Tasks in LifePack 1.0: read, packed, checked, given their evidence, and rewarded as Harbor reads it (first version)
 - [x] A run's record checked against Core's own audit; rollouts for analysis and training; a run written as a document to read
 - [x] Batches, resume, and tests on every push
-- [ ] Runs through Harbor that keep the answers from the agent: built (the runner as Harbor's agent, and each task's environment definition), not yet run where Docker is
+- [x] Runs through Harbor that keep the answers from the agent: the runner as Harbor's agent, and each task's environment definition, run with Harbor 0.27.0 and Docker
 - [ ] The model's reasoning in the record
 - [ ] A first accepted PALE task run from package to score
 
