@@ -26,8 +26,27 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import yaml
+
 DRAFT = "pale-draft"
 LIFEPACK = "lifepack-1.0"
+
+
+class _TimesAsWritten(yaml.SafeLoader):
+    """YAML without its own reading of times: a time is the text that was written."""
+
+
+_TimesAsWritten.yaml_implicit_resolvers = {
+    first: [(tag, pattern) for tag, pattern in resolvers if tag != "tag:yaml.org,2002:timestamp"]
+    for first, resolvers in yaml.SafeLoader.yaml_implicit_resolvers.items()}
+
+
+def read_yaml(text: str) -> Any:
+    """A task's YAML. A time is read as its text whether or not it is in quotes
+    (`at: 2027-03-11T10:00:00-05:00` and `at: "2027-03-11T10:00:00-05:00"` are
+    the same), so that its offset and its spelling are the author's: YAML's own
+    reading makes an unquoted one a date object, and drops both."""
+    return yaml.load(text, Loader=_TimesAsWritten)
 
 
 @dataclass(frozen=True)

@@ -37,7 +37,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import yaml
 
-from pale_user.layout import Layout
+from pale_user.layout import Layout, read_yaml
 from pale_user.schema import FormatError, UserTask
 
 HINT = "hint.yaml"
@@ -64,7 +64,7 @@ def _front_matter(text: str, path: Path) -> Dict[str, Any]:
                            "and the hint's text follows them"])
     end = 1 + [line.strip() for line in lines[1:]].index("---")
     try:
-        settings = yaml.safe_load("\n".join(lines[1:end])) or {}
+        settings = read_yaml("\n".join(lines[1:end])) or {}
     except yaml.YAMLError as exc:
         raise FormatError([f"{path}: the settings cannot be read ({exc.__class__.__name__})"]) from exc
     if not isinstance(settings, dict):
@@ -81,7 +81,7 @@ def load_hint(root: Any, task: UserTask) -> Optional[Hint]:
         return None
     try:
         text = path.read_text(encoding="utf-8")
-        raw = _front_matter(text, path) if path.suffix == ".md" else yaml.safe_load(text)
+        raw = _front_matter(text, path) if path.suffix == ".md" else read_yaml(text)
     except (OSError, yaml.YAMLError) as exc:
         raise FormatError([f"{path}: cannot be read ({exc.__class__.__name__})"]) from exc
     problems: List[str] = []

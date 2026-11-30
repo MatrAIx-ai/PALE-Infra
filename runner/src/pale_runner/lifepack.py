@@ -34,7 +34,7 @@ from typing import Any, Dict, List, Optional, Sequence
 
 import yaml
 
-from pale_user.layout import LIFEPACK, SCHEMAS, Layout
+from pale_user.layout import LIFEPACK, SCHEMAS, Layout, read_yaml
 from pale_user.schema import DOMAINS, FormatError, load_task
 
 from pale_runner.grading import GRADE, evidence_problems, load_rubric, why_not_gradable
@@ -190,7 +190,7 @@ def _with_openings(text: str, openings: Dict[str, str]) -> str:
     """timeline.yaml with each later session's `opening` written in under its
     `- id:` line, so that the author's comments stay. Checked by reading it
     back; if that does not give the same timeline, it is written anew."""
-    wanted = yaml.safe_load(text) or {}
+    wanted = read_yaml(text) or {}
     for entry in wanted.get("sessions") or []:
         if entry.get("id") in openings:
             entry["opening"] = openings[entry["id"]]
@@ -204,7 +204,7 @@ def _with_openings(text: str, openings: Dict[str, str]) -> str:
             out.append(f"{pad}opening: |-\n{body}")
     written = "".join(out)
     try:
-        if yaml.safe_load(written) == wanted:
+        if read_yaml(written) == wanted:
             return written
     except yaml.YAMLError:
         pass
@@ -251,7 +251,7 @@ def pack(draft: Any, package: Any, task_id: Optional[str] = None, runtime: Any =
         return (draft / name).read_bytes()
 
     def structured(name: str) -> Any:
-        return yaml.safe_load(read(name).decode("utf-8"))
+        return read_yaml(read(name).decode("utf-8"))
 
     toml_text = read("task.toml").decode("utf-8")
     raw_toml = tomllib.loads(toml_text)

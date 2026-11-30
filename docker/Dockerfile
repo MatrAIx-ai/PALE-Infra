@@ -19,8 +19,9 @@ COPY . /pale
 # The Python environment, the runtime at the commit in runner/runtime.lock.json,
 # and a load of every sample task into the real Apps. The only step that needs
 # the network. The chmod first: a checkout made with a narrow umask would
-# otherwise be readable by root only, in the image as well.
-RUN chmod -R a+rX /pale && ./setup.sh
+# otherwise be readable by root only, in the image as well, and one made with
+# a wide one writable by every user, the agent's harness among them.
+RUN chmod -R a+rX,go-w /pale && ./setup.sh
 
 ENV PALE_RUNTIME=/pale/.upstream/runtime \
     PATH=/pale/runner:/pale/user-sim:$PATH

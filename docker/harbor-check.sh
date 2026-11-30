@@ -76,7 +76,9 @@ harbor="$out/venv/bin/harbor"
 run world-image docker build -f docker/Dockerfile -t pale-world .
 
 # 2. The task's image, built as Harbor builds it (the task's directory as the
-# context), and what the harness's user can read in it.
+# context), and what the harness's user can do in it, started as the runner
+# starts it: read no file of the task, become no one else, change nothing the
+# runner or the verifier reads, see no other turn; and still start a harness.
 isolation() {
   docker build -f "$task/environment/Dockerfile" -t pale-harbor-task "$task" || return 1
   docker run --rm pale-harbor-task sh -c '[ -r /task/context/user/script.json ] && echo "root reads the task"' || return 1
@@ -88,7 +90,14 @@ isolation() {
     found=$(find / \( -path /proc -o -path /sys \) -prune -o \( -name rubrics.yaml -o -name reference.yaml \
       -o -name test_outcomes.py -o -name script.json -o -name timeline.yaml -o -name hints.md \) -readable -print 2>/dev/null)
     echo "task files the harness user can read: ${found:-none}"
-    [ -z "$found" ] && [ -z "$bad" ]'
+    if command -v sudo >/dev/null 2>&1 || su root -c true </dev/null >/dev/null 2>&1; then
+      echo "the harness user has a way to root"; bad=1; else echo "refused: becoming root"; fi
+    written=$(find /pale /task /tests /solution /logs /root /usr /etc /opt ! -type l -writable -print 2>/dev/null | head -n 20)
+    echo "what the harness user can change of the runner, the task and the system: ${written:-nothing}"
+    if ls /tmp/pale-turns >/dev/null 2>&1; then echo "the harness user lists the turns"; bad=1; else echo "refused: listing /tmp/pale-turns"; fi
+    if python3 -c "import sys" && [ -r /pale/baselines/openai-tools/harness.py ]; then echo "the harness can start"
+    else echo "the harness user cannot start a harness"; bad=1; fi
+    [ -z "$found" ] && [ -z "$written" ] && [ -z "$bad" ]'
 }
 run task-image-isolation isolation
 

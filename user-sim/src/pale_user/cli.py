@@ -27,7 +27,7 @@ from typing import List, Optional
 
 from pale_user.llm import LLMError, check_model, make_llm
 from pale_user.interfaces import EVENT_KINDS, EVENT_MESSAGE, RESULT_MESSAGE, AgentEvent, FixedClock
-from pale_user.layout import Layout
+from pale_user.layout import Layout, read_yaml
 from pale_user.render import style_violations
 from pale_user.review import read_run, record_opening, record_turn, render, review_run
 from pale_user.roleplay import GUIDELINES, RolePlayer, scenario
@@ -336,9 +336,7 @@ def cmd_replay(args: argparse.Namespace) -> int:
     task = _load(args.task)
     if task is None:
         return 1
-    import yaml
-
-    script = yaml.safe_load(Path(args.script).read_text(encoding="utf-8")) or {}
+    script = read_yaml(Path(args.script).read_text(encoding="utf-8")) or {}
     if script.get("schema") != "pale.user.replay/0.1" or not isinstance(script.get("sessions"), list):
         print(f"{args.script}: expected schema pale.user.replay/0.1 with a 'sessions' list", file=sys.stderr)
         return 1

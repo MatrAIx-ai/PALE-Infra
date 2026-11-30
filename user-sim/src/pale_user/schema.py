@@ -13,9 +13,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-import yaml
-
-from pale_user.layout import SCHEMAS, Layout
+from pale_user.layout import SCHEMAS, Layout, read_yaml
 
 try:  # Python 3.11+
     import tomllib
@@ -456,7 +454,7 @@ def _read_structured(path: Path, problems: List[str]) -> Any:
             return json.loads(text)
         if path.suffix == ".toml":
             return tomllib.loads(text)
-        return yaml.safe_load(text)
+        return read_yaml(text)
     except Exception as exc:  # parser errors differ per format
         problems.append(f"{path.name}: cannot parse ({exc})")
         return None

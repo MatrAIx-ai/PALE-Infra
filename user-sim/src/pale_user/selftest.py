@@ -14,10 +14,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-import yaml
-
 from pale_user.interfaces import EVENT_KINDS, EVENT_MESSAGE, AgentEvent
-from pale_user.layout import Layout
+from pale_user.layout import Layout, read_yaml
 from pale_user.schema import FormatError, UserTask
 from pale_user.simulator import SimState, Simulator
 
@@ -59,7 +57,7 @@ def load_cases(task: UserTask) -> List[Dict[str, Any]]:
     if not path.is_file():
         return []
     label = path.name
-    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    data = read_yaml(path.read_text(encoding="utf-8")) or {}
     problems: List[str] = []
     if data.get("schema") != SCHEMA:
         problems.append(f"{label}: schema must be '{SCHEMA}'")

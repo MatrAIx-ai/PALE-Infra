@@ -68,6 +68,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence
 
 import yaml
 
+from pale_user.layout import read_yaml
 from pale_user.schema import FormatError, UserTask
 from pale_user.simulator import Simulator
 
@@ -107,7 +108,7 @@ class Reference:
 
 def _read(path: Path, task: UserTask, problems: List[str]) -> Optional[Reference]:
     try:
-        raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+        raw = read_yaml(path.read_text(encoding="utf-8"))
     except (OSError, yaml.YAMLError) as exc:
         problems.append(f"{path}: cannot be read ({exc.__class__.__name__})")
         return None

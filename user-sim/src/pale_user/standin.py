@@ -27,6 +27,7 @@ from pale_user.interfaces import (
     EVENT_MESSAGE, EVENT_NOTIFICATION, RESULT_END, RESULT_MESSAGE, RESULT_SILENCE, AgentEvent,
     FixedClock,
 )
+from pale_user.layout import read_yaml
 from pale_user.llm import LLM, LLMError, complete_json
 from pale_user.review import record_opening, record_turn
 from pale_user.schema import FormatError, UserTask, parse_time
@@ -104,7 +105,7 @@ def load_brief(path: Any, task: UserTask) -> Brief:
     import yaml
 
     try:
-        data = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
+        data = read_yaml(Path(path).read_text(encoding="utf-8")) or {}
     except (OSError, yaml.YAMLError) as exc:
         raise FormatError([f"{path}: cannot be read ({exc.__class__.__name__})"]) from exc
     if not isinstance(data, dict):

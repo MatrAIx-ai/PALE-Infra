@@ -50,7 +50,7 @@ events:
     payload: { ... }
 ```
 
-- Every time is written in quotes with seconds and a UTC offset. Sessions are in time order and every session has an `at`.
+- Every time is written with seconds and a UTC offset. Quotes are the habit here and are not needed: a time is read as the text that was written. Sessions are in time order and every session has an `at`.
 - `start` is the time every App starts at. Left out, it is the earliest time on the timeline.
 - An event names its App and is otherwise the runtime's event envelope.
 - An event before `start`, or after the last session, is reported as a problem.
