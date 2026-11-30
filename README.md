@@ -17,6 +17,10 @@ The infrastructure of [Personal Agents' Last Exam](https://github.com/MatrAIx-ai
   - Events happen only if, or unless, the agent did something.
   - The user can interrupt the agent at work.
   - What the agent did can change a later session, or end the task early.
+- 🤖 **Any agent under test.**
+  - A model with the runner's own loop, or any harness run as a program: it reaches the task's tools through MCP, and nothing else of the task.
+  - Whole personal agents as their projects ship them: nanobot and Hermes Agent are plugged in, each with its own memory.
+  - What an agent keeps between sessions is chosen for the run: everything, nothing, retrieval, a memory system from the literature, or the agent's own.
 - 🧪 **Grading you can check.**
   - Forbidden and expected items are checked in code or by a judge model.
   - Reference solutions and controls are replayed on the real Apps.
@@ -59,13 +63,17 @@ runner/pale-run run tasks/shed --agent PROVIDER:MODEL --user PROVIDER:MODEL --ou
 runner/pale-run report runs/shed-1 --markdown --brief   # the whole run, written to be read
 ```
 
-Any harness can be the agent under test. It runs as a program, once per turn: it reads one JSON turn, reaches the task's tools through MCP, and answers with one JSON line (`--agent exec:<command>`). See [docs/agent-interface.md](docs/agent-interface.md) and the working harnesses in [baselines/](baselines/).
+Any harness can be the agent under test. It runs as a program, once per turn: it reads one JSON turn, reaches the task's tools through MCP, and answers with one JSON line (`--agent exec:<command>`). See [docs/agent-interface.md](docs/agent-interface.md) and the working harnesses in [baselines/](baselines/README.md):
+- two loops around a model's API (the Claude Agent SDK, and the OpenAI API's tool calling);
+- two whole personal agents, nanobot and Hermes Agent, each with its own memory (`--memory own`).
+
+`--memory` chooses what an agent is shown of earlier sessions ([docs/memory.md](docs/memory.md)).
 
 **🧩 Build an App.** Apps are built and verified in the [project's repository](https://github.com/MatrAIx-ai/Personal-Agents-Last-Exam/blob/main/docs/app-contribution.md). The runner starts whatever Apps a runtime lists in its registry. To try your App in a task, point `--runtime` at a runtime checkout that holds it ([runner/README.md](runner/README.md)).
 
 **🐳 Containers and Harbor.** Each of these checks a checkout with one command, on a machine with Docker ([docker/README.md](docker/README.md), [docs/harbor.md](docs/harbor.md)):
 - `docker/check.sh` covers the test suites, offline validation and isolated runs;
-- `docker/harbor-check.sh` runs a task through Harbor.
+- `docker/harbor-check.sh` runs a task through Harbor; with `AGENTS="nanobot hermes-agent"`, also with these agents installed in the image.
 
 ## 📚 Documentation
 
@@ -74,6 +82,7 @@ Any harness can be the agent under test. It runs as a program, once per turn: it
 | [concepts.md](docs/concepts.md) | The parts and the words, on one page |
 | [task-format.md](docs/task-format.md) | Every file of a task, and where each is described |
 | [running.md](docs/running.md), [grading.md](docs/grading.md) | Runs, batches and pass^k; rubrics, judges, solutions and thresholds |
+| [agent-interface.md](docs/agent-interface.md), [memory.md](docs/memory.md) | Plugging in an agent harness; what an agent keeps between sessions |
 | [records.md](docs/records.md) | What a run leaves behind, and how it is checked |
 | [lifepack.md](docs/lifepack.md), [harbor.md](docs/harbor.md) | Packages for delivery, and runs in Harbor |
 | [faq.md](docs/faq.md) | What goes wrong most often |
@@ -89,7 +98,7 @@ flowchart LR
     runner["🏃 Runner<br/>sessions · clock · record"]
     user["🙋 Simulated user<br/>model + code checks"]
     apps[("🗂️ Core + Apps<br/>the public runtime")]
-    agent["🤖 Agent under test<br/>model + harness"]
+    agent["🤖 Agent under test<br/>model + harness + memory"]
     grade["🧪 Grading<br/>checks · judge"]
     task --> runner
     runner <-->|turns| agent
@@ -115,7 +124,7 @@ The agent is given neither the user's private facts nor the rubric. In a task's 
 | `check` | load a task into the Apps and walk its timeline, with no agent (`--all`: every check of the task) |
 | `validate` | replay the solutions and controls, and grade them |
 | `replay` | replay one solution |
-| `run` | run a task with a model or a harness as the agent |
+| `run` | run a task with a model or a harness as the agent (`--memory`: what it keeps between sessions) |
 | `batch`, `summary` | many tasks × agents × runs, and their summary (pass rate, score, pass^k) |
 | `qualify` | compare batches with the project's difficulty thresholds |
 | `grade` | grade a run (`--judge` for a judge model, `--reward` for Harbor) |
@@ -143,7 +152,7 @@ Add `--help` after any command to see its options.
 | [user-sim/examples/user-side/](user-sim/examples/user-side/) | `family-dinner`: a sample with the user's side only, which the simulated user plays and the runner cannot run. |
 | [runner/](runner/) | The runner: the timeline, the Apps, the agent, the record, grading, batches and packages. |
 | [user-sim/](user-sim/) | The simulated user. |
-| [baselines/](baselines/) | Agent harnesses that run as the agent under test through `--agent exec:`. |
+| [baselines/](baselines/) | Agent harnesses that run as the agent under test through `--agent exec:`: two loops around a model's API, and two whole personal agents (nanobot, Hermes Agent). |
 | [harbor-agent/](harbor-agent/) | The runner as an agent of Harbor. |
 | [docker/](docker/) | The world image, a harness in a container of its own, and the two container checks. |
 | [docs/](docs/) | How tasks are written and runs are made. |
@@ -170,7 +179,7 @@ Add `--help` after any command to see its options.
 - [x] Any harness plugged in as a program: tools through MCP, one JSON turn in and one out (`--agent exec:`); baselines with the Claude Agent SDK and with the OpenAI API's tool calling
 - [x] Memory between sessions, and a budget for a run. Memory baselines: full context, transcripts, none, FIFO, RAG, Mem0, A-Mem, LightMem without its sensory module, and the agent's own
 - [x] Runs with Claude and GPT models (first runs, a few per task) and with a Gemini model (single runs)
-- [x] Whole personal agents plugged in with their own memory (`--memory own`): nanobot and Hermes Agent (whole runs with a scripted model as tests, first runs with real models, and runs through Harbor in a task's image)
+- [x] Whole personal agents plugged in as they ship, with their own memory (`--memory own`): nanobot and Hermes Agent, also through Harbor in a task's image (first runs)
 - [ ] Advanced harness methods plugged in for comparison
 
 **Simulated user**
