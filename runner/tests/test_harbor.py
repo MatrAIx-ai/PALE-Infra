@@ -126,11 +126,12 @@ def test_keys_come_as_a_file_read_and_removed_before_anything_runs(tmp_path, mon
         keys.write_text("OPENAI_API_KEY='unfinished\n")
         done = subprocess.run([shell, "-c", probe], check=False, capture_output=True)
         assert done.returncode != 0 and not keys.exists() and not (tmp_path / "seen").exists(), shell
-    for shell in ("bash", "sh"):  # nothing runs without the keys that were to come, in either shell
-        keys.write_text(text)
-        keys.chmod(0)
+    # Nothing runs without the keys that were to come, in either shell. The file is taken away, not made
+    # unreadable: the image's tests run as root, which reads a file whatever its mode.
+    for shell in ("bash", "sh"):
+        assert not keys.exists()
         done = subprocess.run([shell, "-c", probe], check=False, capture_output=True)
-        assert done.returncode == 1 and not keys.exists() and not (tmp_path / "seen").exists(), shell
+        assert done.returncode == 1 and not (tmp_path / "seen").exists(), shell
 
 
 def test_the_setup_check_takes_a_task_only_root_reads_and_owns():
