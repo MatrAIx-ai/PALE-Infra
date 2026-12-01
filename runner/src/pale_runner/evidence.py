@@ -50,8 +50,12 @@ class Evidence:
             if path.exists():
                 path.unlink()
         # Snapshots of an earlier run in the same directory would read as this run's.
-        shutil.rmtree(self.dir / "snapshots", ignore_errors=True)
-        shutil.rmtree(self.dir / "agent-state", ignore_errors=True)
+        for name in ("snapshots", "agent-state"):
+            old = self.dir / name
+            if old.is_symlink():
+                old.unlink()  # rmtree leaves a link, and what this run writes would go where it points
+            else:
+                shutil.rmtree(old, ignore_errors=True)
         self.user_log = self.dir / "user.jsonl"
         self._seq = 0
         self._written: Dict[str, int] = {}

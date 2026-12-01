@@ -54,7 +54,8 @@ TOOL_SECONDS = 600  # one tool call; notify_user waits for the person's answer
 def configuration(folder: Path, turn: Dict[str, Any], model: str, temperature: Optional[float] = None) -> Path:
     """nanobot's configuration for this turn, in `folder`. It holds no key:
     `${NAME}` is nanobot's own reference to the environment."""
-    entry = turns.server(turn)
+    after = turn.get("phase") == turns.AFTER_SESSION  # no tools then, and no server to read
+    entry = {} if after else turns.server(turn)
     config = {
         "providers": {"custom": {"apiKey": "${OPENAI_API_KEY}",
                                  "apiBase": "${OPENAI_BASE_URL}" if os.environ.get("OPENAI_BASE_URL")
@@ -62,7 +63,7 @@ def configuration(folder: Path, turn: Dict[str, Any], model: str, temperature: O
         "agents": {"defaults": {"model": model, "provider": "custom", "dream": {"enabled": False},
                                 **({} if temperature is None else {"temperature": temperature})}},
         "tools": {"web": {"enable": False}, "exec": {"enable": False}, "restrictToWorkspace": True,
-                  "mcpServers": {} if turn.get("phase") == turns.AFTER_SESSION else {
+                  "mcpServers": {} if after else {
                       SERVER: {"command": entry["command"], "args": entry.get("args", []), "env": entry.get("env", {}),
                                "toolTimeout": TOOL_SECONDS}}},
     }
@@ -129,6 +130,7 @@ async def main() -> int:
         return 0
     finally:
         await bot.aclose()
+        (folder / "config.json").unlink(missing_ok=True)  # this turn's wiring, not something nanobot kept
 
 
 if __name__ == "__main__":

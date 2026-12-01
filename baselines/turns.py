@@ -76,15 +76,17 @@ def new_items(turn: Dict[str, Any]) -> List[Dict[str, Any]]:
 
 def message(turn: Dict[str, Any]) -> str:
     """What to say to the agent in this turn. An agent that keeps the
-    conversation is told what is new, and at the start of a conversation
-    what the runner tells every agent about a turn and its tools. An agent
-    that keeps nothing is given the reference prompt whole."""
+    conversation is told the time, which may have moved since its last turn
+    (the person took a while to answer), and what is new; at the start of a
+    conversation also what the runner tells every agent about a turn and its
+    tools. An agent that keeps nothing is given the reference prompt whole."""
     prompt = turn["prompt"]
     if turn.get("memory") != OWN:
         return prompt["system"] + "\n\n" + prompt["input"]
     new = "\n".join(lines(new_items(turn), turn["owner"]))
     started = any(item.get("role") in _OWN_ROLES for item in turn["items"])
-    return new if started else f"{prompt['system']}\n\nIt is now {turn['now']}.\n\n{new}"
+    told = f"It is now {turn['now']}.\n\n{new}"
+    return told if started else f"{prompt['system']}\n\n{told}"
 
 
 def transcript(turn: Dict[str, Any]) -> str:

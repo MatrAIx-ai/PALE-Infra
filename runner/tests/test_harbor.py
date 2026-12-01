@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -114,11 +115,27 @@ def test_keys_come_as_a_file_read_and_removed_before_anything_runs(tmp_path, mon
     monkeypatch.setattr(commands, "TURNS", str(tmp_path / "turns"))
     script = commands.run_script("H", keys=True)
     first = script.splitlines()[1]
-    assert first == f"set -a; . {keys} || exit 1; set +a; rm -f {keys}"
+    assert first.startswith(f'keys="$(cat {keys})"; got=$?; rm -f {keys};')
     probe = script.replace("pale-run run", "printenv OPENAI_API_KEY > " + str(tmp_path / "seen") + "; true", 1)
     subprocess.run(["bash", "-c", probe], check=False)
     assert (tmp_path / "seen").read_text() == "sk-a'b c\n" and not keys.exists()
     assert "set -a" not in commands.run_script("H")  # no keys, nothing read
+    # A file that cannot be read as the shell reads it is removed all the same, and nothing runs.
+    (tmp_path / "seen").unlink()
+    for shell in ("bash", "sh"):
+        keys.write_text("OPENAI_API_KEY='unfinished\n")
+        done = subprocess.run([shell, "-c", probe], check=False, capture_output=True)
+        assert done.returncode != 0 and not keys.exists() and not (tmp_path / "seen").exists(), shell
+    for shell in ("bash", "sh"):  # nothing runs without the keys that were to come, in either shell
+        keys.write_text(text)
+        keys.chmod(0)
+        done = subprocess.run([shell, "-c", probe], check=False, capture_output=True)
+        assert done.returncode == 1 and not keys.exists() and not (tmp_path / "seen").exists(), shell
+
+
+def test_the_setup_check_takes_a_task_only_root_reads_and_owns():
+    # The mode alone would also pass a /task that is the harness user's own.
+    assert '[ "$(stat -c %u:%a /task)" = 0:700 ]' in commands.SETUP_CHECK
 
 
 def test_harbor_is_told_the_runs_tokens_and_how_it_ended():
@@ -161,3 +178,11 @@ def test_the_oracle_and_the_verifier_on_the_task_as_its_image_holds_it(tmp_path)
                                  "PALE_VERIFIER_DIR": str(verifier)})
     assert graded.returncode == 0, graded.stdout + graded.stderr
     assert json.loads((verifier / "reward.json").read_text()) == {"score": 1.0, "pass": 1}
+
+
+def test_more_options_are_words_of_the_runners_command_and_nothing_else():
+    # The line is read by root's shell in the task's environment.
+    script = commands.run_script("H", options="--memory own; cp /task/tests/rubrics.yaml /logs/artifacts/ #")
+    line = next(line for line in script.splitlines() if line.startswith("pale-run run"))
+    assert line.endswith("--memory 'own;' cp /task/tests/rubrics.yaml /logs/artifacts/ '#'")
+    assert shlex.split(line)[-5:] == ["own;", "cp", "/task/tests/rubrics.yaml", "/logs/artifacts/", "#"]

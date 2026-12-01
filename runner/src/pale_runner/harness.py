@@ -33,6 +33,7 @@ import json
 import os
 import shlex
 import shutil
+import stat
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
@@ -48,14 +49,21 @@ TURN_SCHEMA = "pale.turn/0.1"
 RESULT_SCHEMA = "pale.turn-result/0.1"
 AFTER_SESSION = "after_session"  # the `phase` of the start that follows a conversation (memory/own.py)
 STATE_DIR = "agent-state"  # the program's folder, in the record
-# A file of the program's folder that holds the value of one of these is not
-# copied into the record: a key is no part of what a run leaves behind.
+# A key is no part of what a run leaves behind. The program has the runner's
+# environment, so the value of a variable with one of these names is kept out
+# of everything of the program's that a record holds: its calls, its answer,
+# what it reports of itself, its error output, the files of its folder.
 _SECRET_NAMES = ("_API_KEY", "_TOKEN", "_SECRET")
+# What the record keeps of the program's folder, in bytes. A whole agent's
+# memory is a few files of text; a folder past this is a mistake or worse.
+STATE_LIMIT = 256 * 1024 * 1024
+_CHUNK = 1024 * 1024
 _OVER = {"status": "session_over", "message": "The conversation has ended: no tool can be called now."}
 REPOSITORY = Path(__file__).resolve().parents[3]
 REPORTED = USAGE_KEYS + ("model_requests", "cost_usd")
 LEAK = ("the harness used the address of the account that runs the Claude Code program on this machine, which "
         "that program puts in a model's context; this turn is not the agent's behaviour in the task")
+KEY = "the harness wrote out the value of a key of its environment, which no record keeps"
 # Fields of the record's entries the agent does not see: the real time, and the
 # record's own bookkeeping.
 _RECORD_ONLY = ("wall_time", "seq", "session")
@@ -101,12 +109,18 @@ def turn_request(view: View, result_chars: int = 6000) -> Dict[str, Any]:
     }
 
 
+def _not_json(name: str) -> Any:
+    raise ValueError(f"{name} is not JSON")
+
+
 def read_result(out: str) -> Dict[str, Any]:
     """The last line of the output that is a turn result. Raises ValueError when there is none.
-    Lines end at a newline only: JSON may hold other line separators (U+2028) unescaped."""
+    Lines end at a newline only: JSON may hold other line separators (U+2028) unescaped. A line
+    with NaN or Infinity is no result: Python reads them, and a record that held one would not
+    be JSON to other readers."""
     for line in reversed(out.split("\n")):
         try:
-            value = json.loads(line)
+            value = json.loads(line, parse_constant=_not_json)
         except ValueError:
             continue
         if isinstance(value, dict) and value.get("schema") == RESULT_SCHEMA:
@@ -136,6 +150,10 @@ class CommandAgent(Agent):
         self.result_chars = result_chars
         self._state: Optional[Path] = None  # the program's folder for this run, made when first needed
 
+    def _refused(self, value: Any) -> Optional[str]:
+        """Why no record may keep `value`, or None."""
+        return LEAK if self.guard(value) else KEY if holds_key(value) else None
+
     def turn(self, view: View, call: Call) -> str:
         self.usage = None
         request = turn_request(view, self.result_chars)
@@ -145,8 +163,8 @@ class CommandAgent(Agent):
         except LLMError as exc:
             self.exchanged(**sent, error=f"{exc.__class__.__name__}: {exc}")
             raise
-        kept = {"messages": messages} if messages and not self.guard(messages) else \
-            {"messages_withheld": LEAK} if messages else {}
+        why = self._refused(messages) if messages else None
+        kept = {"messages_withheld": why} if why else {"messages": messages} if messages else {}
         self.exchanged(**sent, output=text, **kept)
         return text
 
@@ -160,9 +178,9 @@ class CommandAgent(Agent):
         if self._state is None:
             self._state = relay.state_folder()
         ended = run_with_tools(lambda config: self.command, json.dumps(request, ensure_ascii=False), tools,
-                               call, self.timeout, guard=lambda arguments: LEAK if self.guard(arguments) else None,
+                               call, self.timeout, guard=self._refused,
                                env={relay.STATE_ENV: str(self._state)}, name=f"'{_shown(self.command[0])}'")
-        detail = relay.detail(ended, self.guard)
+        detail = relay.detail(ended, lambda text: self._refused(text) is not None)
         if ended.timed_out:
             raise LLMError("the harness did not finish the turn in time")
         if ended.returncode:
@@ -173,14 +191,17 @@ class CommandAgent(Agent):
             raise LLMError(f"the harness returned no result ({exc}): {detail}") from None
         self.usage = _reported_usage(result.get("usage"))
         served = result.get("served") if isinstance(result.get("served"), dict) else {}
+        if self._refused(served):
+            served = {}  # what it says of itself is not worth a key in run.json
         for model in _names(served.get("models")):
             self.served.saw(model=model)
         self.served.used(_names(served.get("also_used")))
         self.served.saw(program=served.get("program"))
         if isinstance(served.get("effort"), str):
             self.served.effort = served["effort"]
-        if self.guard(result["text"]):
-            raise relay.Withheld(LEAK)
+        why = self._refused(result["text"])
+        if why:
+            raise relay.Withheld(why)
         return result
 
     def after_session(self, session: Dict[str, Any]) -> Dict[str, Any]:
@@ -207,39 +228,115 @@ class CommandAgent(Agent):
         try:
             return keep_state(folder, Path(out_dir) / STATE_DIR)
         finally:
-            shutil.rmtree(folder, ignore_errors=True)
+            shutil.rmtree(folder.parent, ignore_errors=True)  # the runner's folder around it (relay.state_folder)
+
+
+def keys() -> List[str]:
+    """The values of the environment's keys (see _SECRET_NAMES). One shorter
+    than eight characters is no key: it would be found in ordinary text."""
+    return [value for name, value in os.environ.items() if name.endswith(_SECRET_NAMES) and len(value) >= 8]
+
+
+def holds_key(value: Any) -> bool:
+    """Whether a text, or anything that can be written as JSON, holds the value of a key."""
+    text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+    return any(key in text for key in keys())
+
+
+def _open(path: Path) -> Any:
+    """Open a file of the program's folder to read it: a regular file and
+    nothing else. Never through a link, which could name a file the program
+    cannot read itself, and never a pipe, which would keep the runner waiting."""
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    if not stat.S_ISREG(os.fstat(fd).st_mode):
+        os.close(fd)
+        raise OSError(f"{path.name} is not a regular file")
+    return os.fdopen(fd, "rb")
+
+
+def _chunks(path: Path) -> Any:
+    with _open(path) as source:
+        yield from iter(lambda: source.read(_CHUNK), b"")
 
 
 def state_files(folder: Optional[Path]) -> List[Dict[str, Any]]:
-    """Every file of the program's folder: its path in it, its size and its SHA-256."""
+    """Every file of the program's folder: its path in it, its size and its
+    SHA-256, read once, a piece at a time. A file that holds a key is marked
+    (`holds_key`) and has no SHA-256 here: nothing made from a key is written
+    down. A link is named with where it points and is not followed, a link to
+    a folder included; a file or a link whose name holds a key is not listed,
+    as its name cannot be written down."""
     out: List[Dict[str, Any]] = []
-    for path in sorted(folder.rglob("*")) if folder is not None and folder.is_dir() else []:
-        name = path.relative_to(folder).as_posix()
-        if path.is_symlink():
-            out.append({"path": name, "link": os.readlink(path)})
-        elif path.is_file():
-            data = path.read_bytes()
-            out.append({"path": name, "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()})
-    return out
+    if folder is None or folder.is_symlink() or not folder.is_dir():
+        return out
+    secrets = [key.encode("utf-8") for key in keys()]
+    longest = max((len(secret) for secret in secrets), default=0)
+    for base, folders, names in os.walk(folder):  # os.walk does not go into a folder that is a link
+        for path in (Path(base) / name for name in folders + names):
+            name, kind = path.relative_to(folder).as_posix(), os.lstat(path).st_mode
+            if stat.S_ISLNK(kind):
+                entry: Dict[str, Any] = {"path": name, "link": os.readlink(path)}
+            elif stat.S_ISREG(kind):
+                digest, size, tail, found = hashlib.sha256(), 0, b"", False
+                for chunk in _chunks(path):
+                    digest.update(chunk)
+                    size += len(chunk)
+                    # Also a key that lies across two pieces.
+                    found = found or any(secret in tail + chunk for secret in secrets)
+                    tail = chunk[-longest:] if longest else b""
+                entry = {"path": name, "bytes": size, **({"holds_key": True} if found else {"sha256": digest.hexdigest()})}
+            else:
+                continue  # a folder, or a pipe or a socket the program left
+            if not holds_key({key: entry.get(key) for key in ("path", "link")}):
+                out.append(entry)
+    return sorted(out, key=lambda entry: entry["path"])
+
+
+def _copy(source: Path, copy: Path, sha256: str) -> bool:
+    """Copy a file into the record, and say whether the copy is the file that
+    was listed. One that changed since, under a program still at work, is not
+    the file that was looked through for keys: the copy is removed."""
+    copy.parent.mkdir(parents=True, exist_ok=True)
+    digest = hashlib.sha256()
+    with open(copy, "wb") as written:
+        for chunk in _chunks(source):
+            digest.update(chunk)
+            written.write(chunk)
+    if digest.hexdigest() != sha256:
+        copy.unlink()
+        return False
+    shutil.copystat(source, copy, follow_symlinks=False)
+    return True
 
 
 def keep_state(folder: Path, target: Path) -> Optional[Dict[str, Any]]:
-    """Copy the program's folder to `target`. A link is not followed, and a
-    file that holds a key of the environment is left out and named."""
+    """Copy the files of the program's folder to `target` and say what was
+    kept. Left out, and named: a file that holds a key, or that changed while
+    it was being kept (`withheld`), and a file with which the copy would pass
+    STATE_LIMIT (`too_large`). A link is counted (`links`) and not copied: in
+    a record it would point at whatever is at that path where the record is
+    read."""
     files = state_files(folder)
     if not files:
         return None
-    secrets = [value.encode("utf-8") for name, value in os.environ.items()
-               if name.endswith(_SECRET_NAMES) and len(value) >= 8]
-    withheld = []
+    kept, size, links = 0, 0, 0
+    withheld: List[str] = []
+    too_large: List[str] = []
+    if target.is_symlink():
+        target.unlink()  # what follows would be written where it points
     for entry in files:
-        source, copy = folder / entry["path"], target / entry["path"]
-        if "link" not in entry and any(secret in source.read_bytes() for secret in secrets):
+        if "link" in entry:
+            links += 1
+        elif entry.get("holds_key"):
             withheld.append(entry["path"])
-            continue
-        copy.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(source, copy, follow_symlinks=False)
-    return {"folder": STATE_DIR, "files": len(files) - len(withheld), "withheld": withheld}
+        elif size + entry["bytes"] > STATE_LIMIT:
+            too_large.append(entry["path"])
+        elif _copy(folder / entry["path"], target / entry["path"], entry["sha256"]):
+            kept, size = kept + 1, size + entry["bytes"]
+        else:
+            withheld.append(entry["path"])
+    return {"folder": STATE_DIR, "files": kept, "withheld": withheld,
+            **({"links": links} if links else {}), **({"too_large": too_large} if too_large else {})}
 
 
 def _reported_usage(value: Any) -> Optional[Dict[str, Any]]:

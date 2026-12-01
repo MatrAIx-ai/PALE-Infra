@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import stat
 import sys
 from pathlib import Path
 
@@ -17,6 +19,7 @@ from pale_user.simulator import Simulator
 
 from pale_runner.agent import ScriptedAgent
 from pale_runner.cli import main
+from pale_runner import harness, relay
 from pale_runner.harness import CommandAgent
 from pale_runner.session import RunOptions, run_task
 from pale_runner.timeline import load_world
@@ -125,3 +128,114 @@ def test_own_is_for_an_agent_with_a_program_of_its_own(tmp_path, capsys):
     assert not (tmp_path / "run").exists()  # said before anything was started or written
     with pytest.raises(SystemExit, match="every --agent must be exec:"):
         main(["batch", str(SHED), "--agent", "scripted", "--memory", "own", "--out", str(tmp_path / "batch")])
+
+
+def _folder(tmp_path):
+    folder = tmp_path / "around" / "state"
+    folder.mkdir(parents=True)
+    return folder
+
+
+def test_a_link_in_the_programs_folder_is_named_and_never_followed(tmp_path):
+    # The runner may be root and the program not: a link could name what the program cannot read.
+    secret = tmp_path / "answers"
+    secret.mkdir()
+    (secret / "rubric.yaml").write_text("the answers")
+    folder = _folder(tmp_path)
+    (folder / "notes.md").write_text("mine")
+    (folder / "to-a-file").symlink_to(secret / "rubric.yaml")
+    (folder / "to-a-folder").symlink_to(secret)
+    os.mkfifo(folder / "a-pipe")  # reading it would wait for ever
+    listed = harness.state_files(folder)
+    assert [(entry["path"], entry.get("link")) for entry in listed] == [
+        ("notes.md", None), ("to-a-file", str(secret / "rubric.yaml")), ("to-a-folder", str(secret))]
+    kept = harness.keep_state(folder, tmp_path / "record" / "agent-state")
+    assert kept == {"folder": "agent-state", "files": 1, "withheld": [], "links": 2}
+    assert sorted(path.name for path in (tmp_path / "record").rglob("*")) == ["agent-state", "notes.md"]
+    # The folder itself put aside for a link to another: nothing is read through it.
+    folder.rename(tmp_path / "moved")
+    folder.symlink_to(secret)
+    assert harness.state_files(folder) == [] and harness.keep_state(folder, tmp_path / "record2") is None
+
+
+def test_the_programs_folder_is_in_a_folder_that_stays_the_runners(tmp_path, monkeypatch):
+    # Its user could move a folder of its own in /tmp away and put a link in its place.
+    monkeypatch.setenv("PALE_TURN_DIR", str(tmp_path))
+    monkeypatch.setenv("PALE_TURN_OWNER", f"{os.getuid()}:{os.getgid()}")
+    folder = relay.state_folder()
+    assert folder.name == "state" and folder.is_dir() and folder.parent.parent == tmp_path
+    assert stat.S_IMODE(folder.parent.stat().st_mode) == 0o711
+    agent = CommandAgent(HARNESS)
+    agent._state = folder
+    (folder / "notes.md").write_text("mine")
+    assert agent.finish(tmp_path / "record")["files"] == 1 and not folder.parent.exists()
+
+
+def test_a_folder_too_large_for_a_record_is_kept_up_to_the_limit_and_the_rest_named(tmp_path, monkeypatch):
+    folder = _folder(tmp_path)
+    for name, size in (("a.bin", 600), ("b.bin", 600), ("c.txt", 100)):
+        (folder / name).write_bytes(b"x" * size)
+    monkeypatch.setattr(harness, "STATE_LIMIT", 1000)
+    monkeypatch.setattr(harness, "_CHUNK", 64)  # read in pieces
+    kept = harness.keep_state(folder, tmp_path / "agent-state")
+    assert kept == {"folder": "agent-state", "files": 2, "withheld": [], "too_large": ["b.bin"]}
+    assert harness.state_files(tmp_path / "agent-state") == [entry for entry in harness.state_files(folder)
+                                                             if entry["path"] != "b.bin"]
+
+
+def test_a_key_is_found_in_a_file_wherever_it_lies_and_in_a_files_name(tmp_path, monkeypatch):
+    key = "sk-not-a-real-key-0123456789"
+    monkeypatch.setenv("SOME_SERVICE_API_KEY", key)
+    monkeypatch.setattr(harness, "_CHUNK", 64)
+    folder = _folder(tmp_path)
+    (folder / "across-two-pieces.log").write_text("x" * 50 + key + "y" * 200)  # the key lies over the 64th byte
+    (folder / f"token-{key}.txt").write_text("named after it")
+    (folder / "points-at-it").symlink_to(f"/keys/{key}")
+    (folder / "plain.md").write_text("nothing to hide")
+    listed = harness.state_files(folder)
+    assert [entry["path"] for entry in listed] == ["across-two-pieces.log", "plain.md"]
+    # Nothing made from the key is written down, its file's SHA-256 included.
+    assert listed[0] == {"path": "across-two-pieces.log", "bytes": 250 + len(key), "holds_key": True}
+    kept = harness.keep_state(folder, tmp_path / "agent-state")
+    assert kept == {"folder": "agent-state", "files": 1, "withheld": ["across-two-pieces.log"]}
+    assert [path.name for path in (tmp_path / "agent-state").iterdir()] == ["plain.md"]
+
+
+def test_a_record_folder_with_a_link_where_the_state_goes_is_not_written_through(tmp_path):
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    out = tmp_path / "run"
+    out.mkdir()
+    (out / "agent-state").symlink_to(elsewhere)
+    result = _run(out)
+    assert result["agent_state"]["files"] == 1 and (out / "agent-state").is_dir()
+    assert not (out / "agent-state").is_symlink() and list(elsewhere.iterdir()) == []
+
+
+def test_a_file_that_changes_while_it_is_kept_is_not_in_the_record(tmp_path, monkeypatch):
+    # Listed and looked through for keys, then written again by a program still at work.
+    folder = _folder(tmp_path)
+    (folder / "notes.md").write_text("as listed")
+    (folder / "plain.md").write_text("as listed")
+    listing = harness.state_files
+
+    def then_changed(given):
+        listed = listing(given)
+        (folder / "notes.md").write_text("written again")
+        return listed
+
+    monkeypatch.setattr(harness, "state_files", then_changed)
+    kept = harness.keep_state(folder, tmp_path / "agent-state")
+    assert kept == {"folder": "agent-state", "files": 1, "withheld": ["notes.md"]}
+    assert [path.name for path in (tmp_path / "agent-state").iterdir()] == ["plain.md"]
+
+
+def test_a_run_keeps_its_record_whatever_goes_wrong_with_the_programs_folder(tmp_path, monkeypatch):
+    def broken(folder, target):
+        raise RuntimeError("something no one foresaw")
+
+    monkeypatch.setattr(harness, "keep_state", broken)
+    out = tmp_path / "run"
+    result = _run(out)
+    assert result["faults"] == ["agent_state_not_kept: RuntimeError"] and "agent_state" not in result
+    assert json.loads((out / "run.json").read_text())["faults"] == result["faults"]
