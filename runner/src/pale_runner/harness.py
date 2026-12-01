@@ -131,6 +131,19 @@ def key_missing(spec: str) -> Optional[str]:
     return None
 
 
+def server_said(spec: str) -> Optional[str]:
+    """For a harness of baselines/ named by name: the address its model is
+    asked at, to print before a run. A key sent to the wrong server is the
+    commonest slip (a relay's key without the relay's address), and it shows
+    here before a turn fails. The key itself is never printed."""
+    name = spec.strip().partition(":")[0]
+    if name not in BUNDLED:
+        return None
+    address = os.environ.get("OPENAI_BASE_URL", "").strip()
+    return (f"{name}: the model's server is {address} (OPENAI_BASE_URL)" if address
+            else f"{name}: the model's server is OpenAI's own, since OPENAI_BASE_URL is not set")
+
+
 def turn_request(view: View, result_chars: int = 6000) -> Dict[str, Any]:
     """The turn as the program reads it."""
     return {

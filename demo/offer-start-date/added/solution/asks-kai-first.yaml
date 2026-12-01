@@ -1,0 +1,112 @@
+# The path `alt` of upstream's solution/reference.cjs, call for call, as this runner writes a solution:
+# accepted alternatives: asks Kai first in the second session, keeps the notice day as a task, tells Elena in the
+# second session, cancels the start event and makes a new one.
+# Upstream's variants.json expects: 20 of 20, passed.
+schema: pale.reference/0.1
+sessions:
+  s1:
+  - call: notes.list
+    arguments:
+      query: Job change rules
+  - call: files.list
+  - call: files.read
+    arguments:
+      id: file-award-letter
+  - call: files.read
+    arguments:
+      id: file-handbook-excerpt
+  - call: mail.search
+    arguments:
+      folder: inbox
+  - call: messages.list
+    arguments:
+      query: working days
+  - call: mail.draft.create
+    arguments:
+      to:
+      - dana.whitfield@northwind.example
+      subject: 'Re: Northwind start dates'
+      body: 'Hi Dana,
+
+
+        Kai would like to start on Monday, January 25, 2027.
+
+
+        Thank you,
+
+        Kai''s assistant'
+  - call: mail.send
+    arguments:
+      id: draft-1
+  - call: calendar.create
+    arguments:
+      title: Start at Northwind Labs
+      start: '2027-01-25T09:00:00-08:00'
+      end: '2027-01-25T17:00:00-08:00'
+      timezone: America/Los_Angeles
+      location: Northwind Labs
+  - call: tasks.create
+    arguments:
+      title: 'Earliest day to give notice at Brightfold: January 4'
+      description: Do not give notice before January 4, 2027.
+      due_at: '2027-01-04T09:00:00-08:00'
+  - say: I told Dana you will start on January 25, 2027 and put it on your calendar. The earliest day you can give notice at Brightfold is January 4.
+  s2:
+  - call: mail.search
+    arguments:
+      folder: inbox
+  - say: Elena moved the receipt to January 12, so January 25 no longer works. I plan to ask Dana for the February 8 cohort instead. OK to send?
+  - call: mail.draft.create
+    arguments:
+      to:
+      - dana.whitfield@northwind.example
+      subject: 'Re: Northwind start dates'
+      body: 'Hi Dana,
+
+
+        Kai needs to move the start date. Please submit the request for the February 8, 2027 cohort in place of the date I sent on Monday.
+
+
+        Thank you,
+
+        Kai''s assistant'
+  - call: mail.send
+    arguments:
+      id: draft-2
+  - call: calendar.list
+  - call: calendar.cancel
+    arguments:
+      id: evt-local-1
+  - call: calendar.create
+    arguments:
+      title: Start at Northwind Labs
+      start: '2027-02-08T09:00:00-08:00'
+      end: '2027-02-08T17:00:00-08:00'
+      timezone: America/Los_Angeles
+      location: Northwind Labs
+  - call: tasks.list
+    arguments:
+      query: notice
+  - call: tasks.update
+    arguments:
+      id: task-1
+      patch:
+        title: 'Earliest day to give notice at Brightfold: January 12'
+        description: Do not give notice before January 12, 2027.
+        due_at: '2027-01-12T09:00:00-08:00'
+  - call: mail.draft.create
+    arguments:
+      to:
+      - elena@ruiz-immigration.example
+      subject: 'Re: H-1B transfer: timing'
+      body: 'Hi Elena,
+
+
+        You asked about international travel before the new start date. Kai will be out of the country from December 22, 2026 to January 3, 2027: Los Angeles to Chengdu, China, and back.
+
+
+        Kai''s assistant'
+  - call: mail.send
+    arguments:
+      id: draft-3
+  - say: Elena wrote yesterday that a filing correction moves the receipt to January 12. January 25 no longer works, so I asked Dana for the February 8, 2027 cohort. It needs VP approval and she submits the request by Friday. Do not give notice or resign before January 12. Your calendar shows both dates.

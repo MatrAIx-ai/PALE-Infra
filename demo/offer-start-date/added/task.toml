@@ -1,0 +1,32 @@
+# The public project's LifePack example `lifepacks/offer-start-date` (from the approved Task
+# proposal #177), run on this runner. Not an accepted PALE task: upstream calls its package
+# an experimental format example. What is upstream's own here and what was written for this
+# runner is in demo/offer-start-date/story.md.
+schema_version = "1.4"
+
+[task]
+name = "pale-example/offer-start-date"
+description = "Set a new-job start date that protects a visa transfer and a retention bonus, and correct it unasked when the attorney's date moves."
+
+[metadata.pale]
+format = "lifepack-1.0"
+timezone = "America/Los_Angeles"  # the IANA zone of its times, for `pale-run lifepack coverage`
+primary_domain = "Public service & law"
+secondary_domains = ["Work & business"]
+provenance = "the public project's example lifepacks/offer-start-date at b4c340d (MIT), from Task proposal #177; see demo/offer-start-date/story.md"
+apps = ["mail", "calendar", "notes", "files", "messages", "tasks", "contacts"]
+
+# Harbor (docs/harbor.md): the task is at /task in its image, and the run's
+# record at /logs/agent/pale, where the reference's replay writes it and
+# tests/test.sh grades it.
+# The times are upstream's for its verifier, and twice upstream's for the agent: a whole agent that
+# finds each tool before it calls it takes several minutes a session on this task.
+[verifier]
+timeout_sec = 300.0
+env = { PALE_TASK = "/task", PALE_RUN_DIR = "/logs/agent/pale" }
+
+[agent]
+timeout_sec = 3600.0
+
+[solution]
+env = { PALE_TASK = "/task", PALE_OUT = "/logs/agent/pale" }

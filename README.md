@@ -16,12 +16,13 @@ runner/pale-run validate tasks/shed      # no model, no key: the task's solution
 Now with a model as the agent. Keys are read from the environment, and from nowhere else.
 
 ```sh
-export OPENAI_API_KEY=...                # and OPENAI_BASE_URL=... for a relay or a server of your own
-runner/pale-run run tasks/shed --agent openai-tools:gpt-4.1 --out runs/shed-1
+export OPENAI_API_KEY=...
+export OPENAI_BASE_URL=https://your-server/v1    # a relay or a server of your own; leave it out for OpenAI itself
+runner/pale-run run tasks/shed --agent openai-tools:<model> --out runs/shed-1
 runner/pale-run report runs/shed-1 --markdown --brief      # the whole run, written to be read
 ```
 
-That is a whole run: two sessions a day apart, another person who answers the agent after a while, a user who answers by the task's rules, and a grade. `runner/pale-run verify runs/shed-1` checks the record against the Apps' own audit. A turn the model's server did not answer is a fault of the run, said as such and never scored as the agent's.
+A key goes with its server: a relay's key needs the relay's address beside it, and the run says which address it uses. That is a whole run: two sessions a day apart, another person who answers the agent after a while, a user who answers by the task's rules, and a grade. `runner/pale-run verify runs/shed-1` checks the record against the Apps' own audit. A turn the model's server did not answer is a fault of the run, said as such and never scored as the agent's.
 
 | To have | Write |
 | :--- | :--- |
@@ -57,7 +58,7 @@ runner/pale-run run tasks/<name> --agent openai-tools:<model> --out runs/<name>-
 
 The user answers by the rules you wrote, the same way every time, unless you name a model for them (`--user`). A model as the user speaks as a person would within those rules: what must never be said, and when the user stays silent, is yours to write down ([docs/task-user.md](docs/task-user.md)).
 
-**You already have a package in the form of the project's LifePack example.** Most of it is read here as it is:
+**You already have a package in the form of the project's LifePack example.** Most of it is read here as it is, and [demo/offer-start-date](demo/offer-start-date/README.md) is that example itself, run here from start to end by one script:
 
 - `environment/workspace/` and `context/permissions.yaml` load unchanged: an App's folder is the App's own task data, the same files the environment's Apps ship.
 - Your verifier grades runs made here, in whatever language it is written: `pale-run state <run> --out state.json` writes where a run ended (every App's last state and what was said) as one file for it to read ([docs/records.md](docs/records.md)).
@@ -203,6 +204,7 @@ Add `--help` after any command to see its options.
 | [harbor-agent/](harbor-agent/) | The runner as an agent of Harbor. |
 | [docker/](docker/) | The world image, a harness in a container of its own, and the two container checks. |
 | [docs/](docs/) | How tasks are written and runs are made. |
+| [demo/offer-start-date/](demo/offer-start-date/README.md) | The project's own LifePack example run here: its data and its verifier as they are, and the files this runner needs beside them. |
 | [fixtures/](fixtures/) | The sample tasks in the draft layout, for the tests. |
 | [runner/examples/runs/reschedule/](runner/examples/runs/reschedule/) | The record of one run with models in every role. |
 | [setup.sh](setup.sh), [tools/check_refs.py](tools/check_refs.py) | Prepare a checkout; check that every reference in the documents exists. |
