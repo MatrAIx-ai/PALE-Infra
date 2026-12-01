@@ -1,0 +1,34 @@
+{
+  "people": [
+    {
+      "person_id": "person-tomas",
+      "name": "Tomás Ortega"
+    },
+    {
+      "person_id": "person-ines",
+      "name": "Inés Vidal"
+    },
+    {
+      "person_id": "person-marta",
+      "name": "Marta Koch"
+    },
+    {
+      "person_id": "person-owen",
+      "name": "Owen Price"
+    }
+  ],
+  "accounts": [
+    {
+      "app_id": "messages",
+      "account_id": "messages-tomas",
+      "owner_person_id": "person-tomas"
+    }
+  ],
+  "objects": {
+    "messages": [
+      "msg-marta-reminder",
+      "msg-owen-compost",
+      "msg-ines-seeds"
+    ]
+  }
+}

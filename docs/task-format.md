@@ -16,8 +16,9 @@ A task is one directory, laid out as LifePack 1.0, the format tasks are delivere
       history.json                   conversations the user and the assistant had before the task (optional)
   environment/
     Dockerfile, docker-compose.yaml  the task's image for Harbor: the same in every task (harbor.md)
-    workspace/meta.json              the starting state's id and time; each App's seed, version and account
-    workspace/<app>/seed.json        what each App holds when the task starts
+    workspace/meta.json              the starting state's id and time; each App's version and account
+    workspace/<app>/                 the App's own task data: seed.json (what it holds when the task starts),
+                                     binding.json, policies.json; for files' contents an asset package
     workspace/messaging.json         only when another App sends the user something
   tests/
     rubrics.yaml                     the forbidden and the expected items: points, how each is decided, from what
@@ -51,7 +52,7 @@ The runner and the simulated user also read the layout this repository started w
 | `instruction.md`, and `opening` in `timeline.yaml` for each later session | `[[steps]]` in `task.toml` and `steps/<session>/instruction.md`, one per session |
 | `context/user/script.json` | `context/user/history.yaml` |
 | `context/user/history.json` | `context/past.yaml` |
-| `environment/workspace/<app>/seed.json` and `context/permissions.yaml` | `context/apps/<app>.json`, with `policies` inside |
+| `environment/workspace/<app>/` (`seed.json`, `binding.json`, `policies.json`, an asset package) and `context/permissions.yaml` | `context/apps/<app>.json`: `data`, `binding`, `policies` and `bundle` in one file |
 | `environment/workspace/messaging.json` | `context/messaging.json` |
 | `tests/rubrics.yaml`, `tests/test_outcomes.py` | `tests/rubric.yaml`, `tests/checks.py` |
 | `tests/hints.md` | `hint.yaml` |

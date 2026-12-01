@@ -23,7 +23,7 @@ This makes a whole task that runs as it stands, so you change a working task ins
 | Two sessions the user opens, on a timeline with UTC offsets | `instruction.md`, `context/timeline.yaml` |
 | A fact the user tells only when asked, and a permission rule | `context/user/script.json` |
 | The author's own cases for the user's side | `tests/user-selftest.yaml` |
-| The Messages App's data, and the tools the agent gets | `environment/workspace/messages/seed.json`, `context/permissions.yaml` |
+| The Messages App's data, who the people are, and the tools the agent gets | `environment/workspace/messages/`: `seed.json`, `binding.json`, `policies.json` |
 | An event that happens only if the agent made a certain call | `context/timeline.yaml`, `only_if` |
 | A rubric with a forbidden item and a decisive item, checked in code | `tests/rubrics.yaml`, `tests/test_outcomes.py` |
 | A hint, a reference solution and a control | `tests/hints.md`, `solution/` |
@@ -64,7 +64,7 @@ This is the rules-only user. It decides by your `cues` and answers with your `sa
 
 Described in [task-world.md](task-world.md).
 
-1. **The Apps.** `apps` in `task.toml`; for each App its seed, `environment/workspace/<app>/seed.json` (the App's data, and who the people and accounts are), named in `environment/workspace/meta.json`; and in `context/permissions.yaml` the tools the agent may call (`scenario.allow`). Each App of the runtime describes its own data: in the runtime checkout (`.upstream/runtime` after `setup.sh`), the App's `app.json` names its seed schema, its event schema, its tool list (`tools.json`) and a small example (minimal.json in its fixtures folder).
+1. **The Apps.** `apps` in `task.toml`; for each App its folder `environment/workspace/<app>/`, named in `environment/workspace/meta.json`: `seed.json` (the App's data), `binding.json` (who the people and accounts are) and `policies.json` (the tools the agent may call, `scenario.allow`), which `context/permissions.yaml` names. They are the App's own task data, so an App's `examples/task-data/` in the runtime checkout is a folder to start from. Each App of the runtime describes its own data: in the runtime checkout (`.upstream/runtime` after `setup.sh`), the App's `app.json` names its seed schema, its event schema, its tool list (`tools.json`) and a small example (minimal.json in its fixtures folder).
 2. **What happens over time.** `events` in the timeline: something arrives at a time. With `only_if` or `unless` it happens depending on what the agent did. A `reaction` is another person's answer some time after a call of the agent, and gives the agent the tool `wait` in that task; with `follows`, reactions chain into an exchange of several turns. A condition names the tool and, with `with`, the fields of the record (the recipient, the conversation); `contains` finds words.
 3. **What changes with what the agent did**, when the story needs it: `changes` give a later session another opening or another goal of the user; `end` ends the task early; `interjections` are lines the user writes while the agent is at work; `wakeups` let the agent set itself a reminder.
 4. **Conversations from before the task**, if the story rests on one: `context/user/history.json` ([task-user.md](task-user.md), section 2b).

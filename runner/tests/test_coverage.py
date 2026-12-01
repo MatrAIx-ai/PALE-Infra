@@ -28,8 +28,8 @@ def _messages(root, times):
     """The task's messages, one for each time given (sent_at), the rest of each record as the first one."""
     path = root / "environment" / "workspace" / "messages" / "seed.json"
     seed = json.loads(path.read_text())
-    first = seed["data"]["messages"][0]
-    seed["data"]["messages"] = [{**copy.deepcopy(first), "id": f"m{index}", "sent_at": when}
+    first = seed["messages"][0]
+    seed["messages"] = [{**copy.deepcopy(first), "id": f"m{index}", "sent_at": when}
                                 for index, when in enumerate(times)]
     path.write_text(json.dumps(seed))
     return path
@@ -77,7 +77,11 @@ def test_the_task_names_its_zone_and_may_choose_its_date_fields(shed):
                                  'history = { "messages.messages" = "" }'))
     left_out = next(s for s in coverage(shed)["sources"] if s["source"] == "messages.messages")
     assert left_out["counted"] == 0 and left_out["excluded"][0]["reason"] == "left out by task.toml"
+    # With no zone in task.toml, the starting state's own is taken; with none anywhere, the command says so.
     toml.write_text(text.replace("timezone = ", "# timezone = "))
+    assert coverage(shed)["timezone_from"] == "environment/workspace/meta.json"
+    meta = shed / "environment" / "workspace" / "meta.json"
+    meta.write_text(json.dumps({key: value for key, value in json.loads(meta.read_text()).items() if key != "timezone"}))
     with pytest.raises(CoverageError, match="no time zone"):
         coverage(shed)
     with pytest.raises(CoverageError, match="not an IANA name"):

@@ -7,6 +7,7 @@ import dataclasses
 import json
 import re
 import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -96,6 +97,11 @@ def _edit_yaml(path, change):
     path.write_text(yaml.safe_dump(data, sort_keys=False, allow_unicode=True))
 
 
+def _app(meta, app):
+    """The entry of meta.json for an App."""
+    return next(entry for entry in meta["apps"] if entry["app_id"] == app)
+
+
 def _edit_json(path, change):
     data = json.loads(path.read_text())
     change(data)
@@ -131,18 +137,35 @@ def test_the_user_side_of_a_lifepack_task_is_checked(tmp_path, change, problem):
 
 @pytest.mark.parametrize("change, problem", [
     (lambda d: (d / "context/permissions.yaml").unlink(), "permissions.yaml: not found"),
-    (lambda d: _edit_json(d / "environment/workspace/meta.json", lambda m: m.update(start="checkpoint")),
-     "'start' must be 'initial'"),
-    (lambda d: _edit_json(d / "environment/workspace/meta.json", lambda m: m.update(virtual_now="2027-03-11T08:00:00-05:00")),
-     "virtual_now 2027-03-11T08:00:00-05:00 is not the timeline's start"),
+    (lambda d: _edit_json(d / "environment/workspace/meta.json", lambda m: m.update(start_kind="checkpoint")),
+     "'start_kind' must be 'initial'"),
     (lambda d: _edit_json(d / "environment/workspace/meta.json",
-                          lambda m: m["apps"].update(messages={"seed": "../../task.toml"})),
+                          lambda m: m.update(simulated_time="2027-03-11T08:00:00-05:00")),
+     "simulated_time 2027-03-11T08:00:00-05:00 is not the timeline's start"),
+    (lambda d: _edit_json(d / "environment/workspace/meta.json", lambda m: m["apps"][0].update(dir="../../context")),
      "is not under environment/workspace"),
-    (lambda d: _edit_json(d / "environment/workspace/messages/seed.json", lambda s: s.update(policies={})),
-     "'policies' are in context/permissions.yaml"),
+    (lambda d: _edit_json(d / "environment/workspace/meta.json", lambda m: m["apps"][0].update(dir="chat")),
+     "its folder 'chat' is not found"),
+    # An App's folder holds the App's own task data: the seed is the data and nothing around it.
+    (lambda d: _edit_json(d / "environment/workspace/messages/seed.json",
+                          lambda s: (s.update(data=dict(s)), [s.pop(key) for key in list(s) if key != "data"])),
+     "this is the App's seed data and nothing around it"),
+    (lambda d: (d / "environment/workspace/messages/seed.json").unlink(), "seed.json: not found"),
+    (lambda d: (d / "environment/workspace/messages/bundle.json").write_text("{}"), "['bundle.json'] are not read"),
+    (lambda d: (d / "environment/workspace/messages/assets").mkdir(), "belong to an asset package, which needs catalog.json"),
     (lambda d: (d / "environment/workspace/mail").mkdir(), "mail: not an App of meta.json"),
-    (lambda d: _edit_yaml(d / "context/permissions.yaml", lambda p: p["apps"].update(mail={})),
-     "apps.mail: not an App of meta.json"),
+    (lambda d: _edit_yaml(d / "context/permissions.yaml", lambda p: p["apps"].append(
+        {"app": "mail", "policies": "environment/workspace/mail/policies.json"})), "apps.mail: not an App of meta.json"),
+    # What the agent may do in an App is in one place, the App's own policies file, and permissions.yaml names it.
+    (lambda d: _edit_yaml(d / "context/permissions.yaml", lambda p: p["apps"][0].update(policies="context/policies.json")),
+     "the App's policies are environment/workspace/messages/policies.json"),
+    (lambda d: _edit_yaml(d / "context/permissions.yaml", lambda p: p.update(apps=[])),
+     "no entry for messages, which has policies.json"),
+    (lambda d: _edit_yaml(d / "context/permissions.yaml", lambda p: p.update(apps={"messages": {"scenario": {}}})),
+     "'apps' is a list with one entry for each App that has policies"),
+    (lambda d: _edit_json(d / "environment/workspace/meta.json", lambda m: m.update(
+        schema="pale.workspace/0.1", apps={"messages": {"seed": "messages/seed.json"}})),
+     "the form this repository had first"),
 ])
 def test_the_world_side_of_a_lifepack_task_is_checked(tmp_path, change, problem):
     _, task_dir = packed(tmp_path)
@@ -380,10 +403,12 @@ def test_meta_json_names_the_starting_state_and_each_apps_version_and_account():
 
 
 @pytest.mark.parametrize("change, problem", [
-    (lambda m: m["apps"]["mail"].update(account="mail-alex"),
-     "apps.mail: 'account' is mail-alex, and the seed's data is of the account mail-maya"),
-    (lambda m: m.update(snapshot="Initial State"), "'snapshot' is the id of the starting state"),
-    (lambda m: m["apps"]["mail"].update(tier="free"), "optionally 'version' and 'account'"),
+    (lambda m: _app(m, "mail").update(account_id="mail-alex"),
+     "apps.mail: 'account_id' is mail-alex, and the seed's data is of the account mail-maya"),
+    (lambda m: m.update(snapshot_id="Initial State"), "'snapshot_id' is the id of the starting state"),
+    (lambda m: _app(m, "mail").update(tier="free"), "optionally 'version', 'account_id' and 'dir'"),
+    (lambda m: m["apps"].append(dict(_app(m, "mail"))), "apps.mail: listed twice"),
+    (lambda m: m.update(apps={"mail": {}}), "'apps' is a list with one entry for each App"),
 ])
 def test_meta_json_is_checked_against_the_seeds(tmp_path, change, problem):
     root = tmp_path / "task"
@@ -397,7 +422,7 @@ def test_meta_json_is_checked_against_the_seeds(tmp_path, change, problem):
 def test_a_seed_written_for_another_apps_version_is_not_run(tmp_path, capsys):
     root = tmp_path / "task"
     shutil.copytree(SAMPLES / "shed", root)
-    _edit_json(root / "environment/workspace/meta.json", lambda m: m["apps"]["messages"].update(version="0.9.0"))
+    _edit_json(root / "environment/workspace/meta.json", lambda m: _app(m, "messages").update(version="0.9.0"))
     assert main(["check", str(root), "--runtime", str(RUNTIME)]) == 2
     said = capsys.readouterr()
     assert "the seed is written for messages 0.9.0, and the runtime's registry has messages 1.0.0" in said.out + said.err
@@ -409,12 +434,20 @@ def test_a_seed_written_for_another_apps_version_is_not_run(tmp_path, capsys):
 def test_pack_names_the_starting_state_and_with_a_runtime_the_apps_versions(tmp_path):
     pack(TASKS / "shed", tmp_path / "with", runtime=RUNTIME)
     meta = json.loads((tmp_path / "with/tasks/shed/environment/workspace/meta.json").read_text())
-    assert meta["snapshot"] == "shed-initial"
-    assert meta["apps"]["messages"] == {"seed": "messages/seed.json", "version": "1.0.0", "account": "messages-tomas"}
+    assert (meta["schema"], meta["snapshot_id"], meta["start_kind"]) == ("pale.workspace-meta/0.1", "shed-initial", "initial")
+    assert meta["apps"] == [{"app_id": "messages", "version": "1.0.0", "account_id": "messages-tomas"}]
+    assert meta["simulated_time"] == "2027-03-11T09:00:00-05:00"
+    # Each part of what env.load_seed takes is a file of its own, as the Apps' own task data is laid out.
+    folder = tmp_path / "with/tasks/shed/environment/workspace/messages"
+    assert sorted(path.name for path in folder.iterdir()) == ["binding.json", "policies.json", "seed.json"]
+    assert json.loads((folder / "seed.json").read_text())["account_id"] == "messages-tomas"
+    assert yaml.safe_load((tmp_path / "with/tasks/shed/context/permissions.yaml").read_text()) == {
+        "schema": "pale.permissions/0.1",
+        "apps": [{"app": "messages", "policies": "environment/workspace/messages/policies.json"}]}
     assert (tmp_path / "with/tasks/shed/tests/user-selftest.yaml").is_file()
     done = pack(TASKS / "shed", tmp_path / "without")
     assert "version" not in json.loads((tmp_path / "without/tasks/shed/environment/workspace/meta.json").read_text())[
-        "apps"]["messages"]
+        "apps"][0]
     assert any("versions in meta.json" in item for item in done["lost"])
 
 
@@ -456,3 +489,75 @@ def test_a_remotes_address_is_written_without_credentials():
     assert lifepack._address("https://x-access-token:abc@github.com/Org/Repo.git") == "https://github.com/Org/Repo"
     assert lifepack._address("git@github.com:Org/Repo.git") == "https://github.com/Org/Repo"
     assert lifepack.infra_source(None) is None
+
+
+# -- an App's asset package: the files a task gives the Files App --------------------------------
+
+_BY_THE_RUNTIME = """
+const path = require('node:path'), fs = require('node:fs');
+const [repo, dir] = process.argv.slice(1);
+const assets = require(path.join(repo, 'runtime/core/assets.cjs'));
+const { inside } = require(path.join(repo, 'runtime/core/registry.cjs'));
+const read = (name) => JSON.parse(fs.readFileSync(path.join(dir, name), 'utf8'));
+process.stdout.write(JSON.stringify(assets.fromPackage(
+  { dir, dataset: read('dataset.json'), resources: { catalog: read('catalog.json'), directory: path.join(dir, 'assets') } }, inside)));
+"""
+
+
+def _asset(ident, storage):
+    return {"schema_version": "pale.asset-descriptor.v1", "asset_id": ident, "scope": {"level": "package", "app_id": "files"},
+            "roles": ["content.attachment"], "mime_type": "text/plain", "availability": {"status": "ready"},
+            "subjects": [{"app_id": "files", "account_id": "files-a", "object_type": "file", "object_id": f"file-{ident}"}],
+            "storage": storage, "integrity": {"bytes": 5, "sha256": "0" * 64}, "publication": "public",
+            "provenance": {"dataset_id": "d", "source_ids": ["authored"]}, "media": {}, "extensions": [],
+            "access": {"audience": ["agent"], "rule": "parent_object"}}
+
+
+def _package(folder, assets):
+    (folder / "assets").mkdir(parents=True)
+    (folder / "assets" / "a.txt").write_bytes(b"hello")
+    (folder / "catalog.json").write_text(json.dumps({"schema_version": "pale.asset-catalog.v1", "catalog_id": "c",
+                                                     "app_id": "files", "dataset_ref": "dataset.json",
+                                                     "assets": assets, "extensions": []}))
+    (folder / "dataset.json").write_text(json.dumps({"schema_version": "pale.dataset.v1", "dataset_id": "d"}))
+    return folder
+
+
+def test_an_asset_package_becomes_the_bundle_the_runtime_itself_would_make(tmp_path):
+    # The runner reads a task without the runtime, so it makes the bundle itself: the same one, to the byte.
+    from pale_runner.timeline import asset_bundle
+    from pale_runner.world import find_node as node_program
+
+    folder = _package(tmp_path / "files", [
+        _asset("on-disk", {"adapter": "storage.file", "path": "assets/a.txt", "packaging": "bundled"}),
+        _asset("inline", {"adapter": "storage.inline", "packaging": "bundled", "inline_base64": "aGVsbG8="}),
+        # Named and not there: no bytes of it are in the bundle.
+        {**_asset("lost", {"adapter": "storage.file", "path": "assets/not-there.txt", "packaging": "not_materialized"}),
+         "availability": {"status": "missing", "reason": "never delivered"}}])
+    problems = []
+    made = asset_bundle(folder, problems)
+    assert problems == [] and made["blobs"] == {"on-disk": "aGVsbG8=", "inline": "aGVsbG8="}
+    by_runtime = subprocess.run([node_program(), "-e", _BY_THE_RUNTIME, str(RUNTIME), str(folder)],
+                                capture_output=True, text=True, check=True).stdout
+    assert made == json.loads(by_runtime)
+    # And back: what `pack` writes for a bundle is the package it came from.
+    assert {name: data for name, data in lifepack._asset_package(made, "x").items() if name.startswith("assets/")} \
+        == {"assets/a.txt": b"hello"}
+
+
+@pytest.mark.parametrize("storage, problem", [
+    ({"adapter": "storage.file", "path": "seed.json", "packaging": "bundled"}, "is not a file under"),
+    ({"adapter": "storage.file", "path": "assets/../../secret.txt", "packaging": "bundled"}, "is not a file under"),
+    ({"adapter": "storage.file", "path": "assets/missing.txt", "packaging": "bundled"}, "is not a file under"),
+    ({"adapter": "storage.s3", "path": "assets/a.txt", "packaging": "external"},
+     "storage adapter 'storage.s3' is not one the runtime has"),
+])
+def test_an_assets_file_is_taken_only_from_the_packages_assets_folder(tmp_path, storage, problem):
+    from pale_runner.timeline import asset_bundle
+
+    (tmp_path / "secret.txt").write_text("not the task's")
+    folder = _package(tmp_path / "files", [_asset("x", storage)])
+    (folder / "seed.json").write_text("{}")
+    problems = []
+    asset_bundle(folder, problems)
+    assert len(problems) == 1 and problem in problems[0]

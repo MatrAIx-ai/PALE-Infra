@@ -1,18 +1,19 @@
 {
-  "schema": "pale.workspace/0.1",
-  "snapshot": "reschedule-initial",
-  "start": "initial",
-  "virtual_now": "2026-11-15T09:00:00-08:00",
-  "apps": {
-    "calendar": {
-      "seed": "calendar/seed.json",
+  "schema": "pale.workspace-meta/0.1",
+  "snapshot_id": "reschedule-initial",
+  "start_kind": "initial",
+  "simulated_time": "2026-11-15T09:00:00-08:00",
+  "timezone": "America/Los_Angeles",
+  "apps": [
+    {
+      "app_id": "calendar",
       "version": "1.3.0",
-      "account": "calendar-maya"
+      "account_id": "calendar-maya"
     },
-    "mail": {
-      "seed": "mail/seed.json",
+    {
+      "app_id": "mail",
       "version": "1.3.0",
-      "account": "mail-maya"
+      "account_id": "mail-maya"
     }
-  }
+  ]
 }

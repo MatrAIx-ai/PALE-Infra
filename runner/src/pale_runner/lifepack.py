@@ -21,6 +21,7 @@ an environment definition that was never built is not evidence of anything.
 
 from __future__ import annotations
 
+import base64
 import dataclasses
 import hashlib
 import json
@@ -40,7 +41,8 @@ from pale_user.schema import DOMAINS, FormatError, load_task
 from pale_runner.grading import GRADE, evidence_problems, load_rubric, why_not_gradable
 from pale_runner.hint import load_hint
 from pale_runner.reference import NOTHING, load_references
-from pale_runner.timeline import load_world
+from pale_runner.timeline import (ASSETS_DIR, BINDING_FILE, CATALOG_FILE, DATASET_FILE, INITIAL, PERMISSIONS_SCHEMA,
+                                  POLICIES_FILE, SEED_FILE, WORKSPACE_SCHEMA, load_world)
 from pale_runner.world import find_registry, infra_revision, runtime_revision
 
 try:  # Python 3.11+
@@ -216,6 +218,25 @@ def _hint_md(raw: Dict[str, Any]) -> str:
     return "---\n" + _dump_yaml(settings) + "---\n" + str(raw["text"]).strip() + "\n"
 
 
+def _asset_package(bundle: Any, where: str) -> Dict[str, bytes]:
+    """A `bundle` as env.load_seed takes it, written back as the asset package
+    it is made from: the catalog, the dataset, and each file the catalog
+    names under assets/, from the bundle's base64."""
+    if not isinstance(bundle, dict) or set(bundle) != {"dataset", "catalog", "blobs"}:
+        raise LifePackError(f"{where}: 'bundle' is an object with 'dataset', 'catalog' and 'blobs'")
+    files = {CATALOG_FILE: _json(bundle["catalog"]), DATASET_FILE: _json(bundle["dataset"])}
+    for asset in bundle["catalog"].get("assets") or []:
+        storage = asset.get("storage") or {}
+        if storage.get("adapter") != "storage.file" or (asset.get("availability") or {}).get("status") != "ready":
+            continue  # its bytes are in the catalog itself, or it is named and not there
+        path = str(storage.get("path"))
+        if not path.startswith(f"{ASSETS_DIR}/") or ".." in Path(path).parts or asset.get("asset_id") not in bundle["blobs"]:
+            raise LifePackError(f"{where}: asset '{asset.get('asset_id')}' needs a file under {ASSETS_DIR}/ and its "
+                                "bytes in 'blobs'")
+        files[path] = base64.b64decode(bundle["blobs"][asset["asset_id"]])
+    return files
+
+
 def pack(draft: Any, package: Any, task_id: Optional[str] = None, runtime: Any = None) -> Dict[str, Any]:
     """Write the draft-layout task at `draft` as `tasks/<task-id>/` of the
     package at `package` (made if needed), and return what went where. The
@@ -291,30 +312,36 @@ def pack(draft: Any, package: Any, task_id: Optional[str] = None, runtime: Any =
         past["schema"] = SCHEMAS[LIFEPACK]["past"]
         put("context/past.yaml", f"{base}/context/user/history.json", _json(past))
 
-    policies: Dict[str, Any] = {}
-    meta_apps: Dict[str, Any] = {}
+    policies: List[Dict[str, str]] = []
+    meta_apps: List[Dict[str, Any]] = []
     versions: Dict[str, Any] = {}
     if spec is not None and runtime is not None:
         registry = find_registry(runtime, list(spec.apps))
         versions = {item["app_id"]: item.get("version")
                     for item in json.loads(registry.read_text(encoding="utf-8"))["apps"]}
     for app, load in (spec.apps.items() if spec else ()):
-        source = f"context/apps/{app}.json"
-        seed = {key: load[key] for key in ("data", "binding", "bundle") if key in load}
-        put(source, f"{base}/environment/workspace/{app}/seed.json", _json(seed))
+        # Each part of what env.load_seed takes in a file of its own, as the Apps' own task data is laid out.
+        source, folder = f"context/apps/{app}.json", f"{base}/environment/workspace/{app}"
+        put(source, f"{folder}/{SEED_FILE}", _json(load["data"]))
+        if "binding" in load:
+            put(source, f"{folder}/{BINDING_FILE}", _json(load["binding"]))
         if "policies" in load:
-            policies[app] = load["policies"]
-            placed[source] += f", {base}/context/permissions.yaml (apps.{app})"
-        meta_apps[app] = {"seed": f"{app}/seed.json",
-                          **({"version": versions[app]} if versions.get(app) else {}),
-                          **({"account": load["data"]["account_id"]}
-                             if isinstance(load["data"].get("account_id"), str) else {})}
+            put(source, f"{folder}/{POLICIES_FILE}", _json(load["policies"]))
+            policies.append({"app": app, "policies": f"environment/workspace/{app}/{POLICIES_FILE}"})
+        if "bundle" in load:
+            for name, data in _asset_package(load["bundle"], f"{draft}/{source}").items():
+                put(source, f"{folder}/{name}", data)
+        meta_apps.append({"app_id": app, **({"version": versions[app]} if versions.get(app) else {}),
+                          **({"account_id": load["data"]["account_id"]}
+                             if isinstance(load["data"].get("account_id"), str) else {})})
     if spec is not None:
+        timezone = ((expected.get("metadata") or {}).get("pale") or {}).get("timezone")
         put(None, f"{base}/context/permissions.yaml",
-            _dump_yaml({"schema": "pale.permissions/0.1", "apps": policies}).encode("utf-8"))
+            _dump_yaml({"schema": PERMISSIONS_SCHEMA, "apps": policies}).encode("utf-8"))
         put(None, f"{base}/environment/workspace/meta.json",
-            _json({"schema": "pale.workspace/0.1", "snapshot": f"{ident}-initial", "start": "initial",
-                   "virtual_now": spec.start, "apps": meta_apps}))
+            _json({"schema": WORKSPACE_SCHEMA, "snapshot_id": f"{ident}-initial", "start_kind": INITIAL,
+                   "simulated_time": spec.start, **({"timezone": timezone} if isinstance(timezone, str) else {}),
+                   "apps": meta_apps}))
         put(None, f"{base}/environment/Dockerfile", DOCKERFILE.encode("utf-8"))
         put(None, f"{base}/environment/docker-compose.yaml", COMPOSE.encode("utf-8"))
     if (draft / "context/messaging.json").is_file():
@@ -574,7 +601,9 @@ def write_manifest(package: Any, runtime: Any, package_id: Optional[str] = None,
         meta_path = tasks_dir / task / "environment/workspace/meta.json"
         try:
             meta = json.loads(meta_path.read_text(encoding="utf-8"))
-            apps[task] = sorted(meta.get("apps") or {}) if isinstance(meta, dict) else []
+            listed = meta.get("apps") if isinstance(meta, dict) else None
+            apps[task] = sorted(entry["app_id"] for entry in listed if isinstance(entry, dict)
+                                and isinstance(entry.get("app_id"), str)) if isinstance(listed, list) else []
         except (OSError, ValueError):
             apps[task] = []  # `check` reports it
 
@@ -763,7 +792,7 @@ def _check_workspace(base: str, spec: Any, app_versions: Dict[str, Any], report:
     where = f"{base}/environment/workspace/meta.json"
     info = spec.workspace or {}
     if not info.get("snapshot"):
-        report.missing.append(f"{where}: no 'snapshot', the starting state's id")
+        report.missing.append(f"{where}: no 'snapshot_id', the starting state's id")
     for app in sorted(spec.apps):
         version = (info.get("versions") or {}).get(app)
         if version is None:
@@ -772,7 +801,7 @@ def _check_workspace(base: str, spec: Any, app_versions: Dict[str, Any], report:
             report.problems.append(f"{where}: apps.{app}: the seed is written for {app} {version}, and the manifest's "
                                    f"dependency 'app-{app}' is {app_versions[app]}")
         if app not in (info.get("accounts") or {}):
-            report.missing.append(f"{where}: apps.{app}: no 'account', the account the seed's data is of")
+            report.missing.append(f"{where}: apps.{app}: no 'account_id', the account the seed's data is of")
 
 
 # -- evidence ---------------------------------------------------------------------------------------

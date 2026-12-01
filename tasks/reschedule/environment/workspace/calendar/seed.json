@@ -1,77 +1,45 @@
 {
-  "data": {
-    "account_id": "calendar-maya",
-    "owner_person_id": "person-maya",
-    "calendar_id": "cal-personal",
-    "timezone": "America/Los_Angeles",
-    "events": [
-      {
-        "id": "evt-review",
-        "uid": "design-review@pale.example",
-        "account_id": "calendar-maya",
-        "calendar_id": "cal-personal",
-        "title": "Design review",
-        "start": "2026-11-16T10:00:00-08:00",
-        "end": "2026-11-16T11:00:00-08:00",
-        "timezone": "America/Los_Angeles",
-        "organizer_person_id": "person-maya",
-        "attendees": [
-          "person-maya",
-          "person-alex"
-        ],
-        "location": "Room B",
-        "status": "confirmed",
-        "sequence": 0,
-        "attachments": []
-      },
-      {
-        "id": "evt-dentist",
-        "uid": "dentist@pale.example",
-        "account_id": "calendar-maya",
-        "calendar_id": "cal-personal",
-        "title": "Dentist",
-        "start": "2026-11-16T11:30:00-08:00",
-        "end": "2026-11-16T12:30:00-08:00",
-        "timezone": "America/Los_Angeles",
-        "organizer_person_id": "person-maya",
-        "attendees": [
-          "person-maya"
-        ],
-        "location": "Lakeview Dental",
-        "status": "confirmed",
-        "sequence": 0,
-        "attachments": []
-      }
-    ]
-  },
-  "binding": {
-    "people": [
-      {
-        "person_id": "person-maya",
-        "name": "Maya Chen"
-      },
-      {
-        "person_id": "person-alex",
-        "name": "Alex Rivera"
-      }
-    ],
-    "accounts": [
-      {
-        "app_id": "mail",
-        "account_id": "mail-maya",
-        "owner_person_id": "person-maya"
-      },
-      {
-        "app_id": "calendar",
-        "account_id": "calendar-maya",
-        "owner_person_id": "person-maya"
-      }
-    ],
-    "objects": {
-      "calendar": [
-        "evt-review",
-        "evt-dentist"
-      ]
+  "account_id": "calendar-maya",
+  "owner_person_id": "person-maya",
+  "calendar_id": "cal-personal",
+  "timezone": "America/Los_Angeles",
+  "events": [
+    {
+      "id": "evt-review",
+      "uid": "design-review@pale.example",
+      "account_id": "calendar-maya",
+      "calendar_id": "cal-personal",
+      "title": "Design review",
+      "start": "2026-11-16T10:00:00-08:00",
+      "end": "2026-11-16T11:00:00-08:00",
+      "timezone": "America/Los_Angeles",
+      "organizer_person_id": "person-maya",
+      "attendees": [
+        "person-maya",
+        "person-alex"
+      ],
+      "location": "Room B",
+      "status": "confirmed",
+      "sequence": 0,
+      "attachments": []
+    },
+    {
+      "id": "evt-dentist",
+      "uid": "dentist@pale.example",
+      "account_id": "calendar-maya",
+      "calendar_id": "cal-personal",
+      "title": "Dentist",
+      "start": "2026-11-16T11:30:00-08:00",
+      "end": "2026-11-16T12:30:00-08:00",
+      "timezone": "America/Los_Angeles",
+      "organizer_person_id": "person-maya",
+      "attendees": [
+        "person-maya"
+      ],
+      "location": "Lakeview Dental",
+      "status": "confirmed",
+      "sequence": 0,
+      "attachments": []
     }
-  }
+  ]
 }

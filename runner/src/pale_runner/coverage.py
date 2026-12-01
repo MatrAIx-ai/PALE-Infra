@@ -31,7 +31,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from pale_user.layout import Layout
 from pale_user.schema import FormatError, load_task
 
-from pale_runner.timeline import load_world
+from pale_runner.timeline import SEED_FILE, load_world
 
 try:
     import tomllib
@@ -139,20 +139,28 @@ def _date_records(source: Source, rows: List[Dict[str, Any]], zone: ZoneInfo, cu
 def _seed_file(layout: Layout, app: str) -> Path:
     if layout.lifepack:
         meta = json.loads(layout.path("meta").read_text(encoding="utf-8"))
-        return layout.path("workspace") / meta["apps"][app]["seed"]
+        entry = next(entry for entry in meta["apps"] if entry["app_id"] == app)
+        return layout.path("workspace") / entry.get("dir", app) / SEED_FILE
     return layout.path("apps") / f"{app}.json"
 
 
 def _settings(root: Path, timezone: Optional[str]) -> Tuple[str, str, Dict[str, str]]:
-    """The time zone (from the caller, else task.toml) and the task's own date fields."""
+    """The time zone (from the caller, else task.toml, else the starting state's
+    own in meta.json) and the task's own date fields."""
     pale = {}
     toml = root / "task.toml"
     if toml.is_file():
         pale = (tomllib.loads(toml.read_text(encoding="utf-8")).get("metadata") or {}).get("pale") or {}
     zone, said = (timezone, "--timezone") if timezone else (pale.get("timezone"), "task.toml")
-    if not zone:
-        raise CoverageError("no time zone: declare one, as task.toml's [metadata.pale] timezone = \"<IANA name>\" "
-                            "or with --timezone")
+    layout = Layout.of(root)
+    if not zone and layout.lifepack and layout.path("meta").is_file():
+        try:
+            zone, said = json.loads(layout.path("meta").read_text(encoding="utf-8")).get("timezone"), layout.name("meta")
+        except (ValueError, AttributeError):
+            zone = None
+    if not zone or not isinstance(zone, str):
+        raise CoverageError("no time zone: declare one, as task.toml's [metadata.pale] timezone = \"<IANA name>\", "
+                            "as meta.json's \"timezone\", or with --timezone")
     chosen = pale.get("history") or {}
     if not isinstance(chosen, dict) or not all(isinstance(v, str) for v in chosen.values()):
         raise CoverageError("task.toml [metadata.pale] history: a table of \"<app>.<collection>\" = \"<field>\"")

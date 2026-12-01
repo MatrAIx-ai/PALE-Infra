@@ -1,28 +1,29 @@
 {
-  "schema": "pale.workspace/0.1",
-  "snapshot": "dinner-initial",
-  "start": "initial",
-  "virtual_now": "2026-11-19T18:00:00-08:00",
-  "apps": {
-    "contacts": {
-      "seed": "contacts/seed.json",
+  "schema": "pale.workspace-meta/0.1",
+  "snapshot_id": "dinner-initial",
+  "start_kind": "initial",
+  "simulated_time": "2026-11-19T18:00:00-08:00",
+  "timezone": "America/Los_Angeles",
+  "apps": [
+    {
+      "app_id": "contacts",
       "version": "1.0.0",
-      "account": "contacts-maya"
+      "account_id": "contacts-maya"
     },
-    "messages": {
-      "seed": "messages/seed.json",
+    {
+      "app_id": "messages",
       "version": "1.0.0",
-      "account": "messages-maya"
+      "account_id": "messages-maya"
     },
-    "notes": {
-      "seed": "notes/seed.json",
+    {
+      "app_id": "notes",
       "version": "1.0.0",
-      "account": "notes-maya"
+      "account_id": "notes-maya"
     },
-    "tasks": {
-      "seed": "tasks/seed.json",
+    {
+      "app_id": "tasks",
       "version": "1.0.0",
-      "account": "tasks-maya"
+      "account_id": "tasks-maya"
     }
-  }
+  ]
 }
