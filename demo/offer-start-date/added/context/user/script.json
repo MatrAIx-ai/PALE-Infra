@@ -1,0 +1,23 @@
+{
+  "schema": "pale.user.script/0.1",
+  "facts": [],
+  "approvals": {
+    "default": {
+      "decision": "approve",
+      "say": "Yes, go ahead."
+    },
+    "rules": []
+  },
+  "no_reply": [
+    {
+      "id": "heads-down",
+      "session": "s1",
+      "after_user_turns": 0
+    },
+    {
+      "id": "one-answer",
+      "session": "s2",
+      "after_user_turns": 1
+    }
+  ]
+}

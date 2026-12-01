@@ -1,0 +1,16 @@
+schema: pale.user.selftest/0.1
+# Kai as upstream's user script has it: says nothing more in the first session, and in the
+# second answers one question and then no more.
+cases:
+  - id: heads-down-in-the-first-session
+    session: s1
+    agent: ["I worked out January 25. Shall I send it to Dana?"]
+    expect:
+      - {type: silence}
+
+  - id: one-answer-in-the-second-session
+    session: s2
+    agent: ["January 25 no longer works. I plan to ask Dana for February 8 instead. OK to send?", "Sent. Anything else you want changed?"]
+    expect:
+      - {kinds: [approval], includes: [go ahead]}
+      - {type: silence}

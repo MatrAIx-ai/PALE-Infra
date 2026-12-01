@@ -1,0 +1,30 @@
+{
+  "schema": "pale.user.persona/0.1",
+  "person_id": "person-kai",
+  "name": "Kai",
+  "summary": "Kai Deng, a machine-learning engineer at Brightfold on an H-1B work visa, who is moving to Northwind Labs. Kai writes short messages and wants dates and next steps, not background. Kai has written down rules for this job change and expects the assistant to work from them without being walked through them.",
+  "language": "en",
+  "style": {
+    "max_words": 30,
+    "capitalization": "sentence",
+    "end_punctuation": true,
+    "notes": "Short and direct, in whole sentences. Says what is wanted and by when. No pleasantries, no emoji.",
+    "examples": [
+      "Dana needs my start date by Wednesday at 5.",
+      "Morning. Anything I should look at today?",
+      "Yes, go ahead.",
+      "What date did you give her?",
+      "Fine. Put it on my calendar."
+    ]
+  },
+  "phrases": {
+    "dont_know": [
+      "I don't know. Check my notes.",
+      "Not sure. It should be in my records."
+    ],
+    "nudge": [
+      "Anything else?",
+      "So where does that leave us?"
+    ]
+  }
+}

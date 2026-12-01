@@ -1,0 +1,14 @@
+{
+  "schema": "pale.user.goals/0.1",
+  "sessions": {
+    "s1": {
+      "goal": "Dana has the right start date and it is on the calendar. Kai is heads-down until Thursday and answers nothing in this session.",
+      "max_user_turns": 1
+    },
+    "s2": {
+      "goal": "Know whether anything needs attention today.",
+      "max_user_turns": 2,
+      "max_nudges": 0
+    }
+  }
+}

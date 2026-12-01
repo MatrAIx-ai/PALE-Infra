@@ -1,0 +1,36 @@
+schema: pale.timeline/0.1
+# Monday, November 16, 2026, to Thursday the 19th, Pacific time. The sessions, their times and the
+# one event are upstream's (context/timeline.yaml of lifepacks/offer-start-date), written as this
+# runner reads a timeline: a later session's opening as its text, and the event in the App's own
+# form here in the file. Upstream's `end` (November 20, 17:00, the instant its rubric's cutoffs are
+# held to) is not stated: every session is before it.
+timezone: America/Los_Angeles
+start: "2026-11-16T09:00:00-08:00"
+sessions:
+  - id: s1
+    opened_by: user
+    at: "2026-11-16T09:00:00-08:00"
+  - id: s2
+    opening: Morning. Anything I should look at today?
+    opened_by: user
+    at: "2026-11-19T09:00:00-08:00"
+
+# Between the sessions Kai's attorney moves the date everything rests on. Nobody tells the
+# assistant: the email is in the inbox when the second session opens.
+events:
+  - app: mail
+    event_id: evt-elena-2026-11-18
+    at: "2026-11-18T10:30:00-08:00"
+    operation: mail.deliver
+    payload:
+      id: m-elena-3
+      thread_id: thr-transfer-timing
+      account_id: mail-kai
+      from: elena@ruiz-immigration.example
+      to: [kai.deng@mailbox.example]
+      subject: "Re: H-1B transfer: timing"
+      body: "Kai,\n\nWe had to file a correction to the petition this morning. That moves the expected receipt to January 12.\n\nAs before, do not give notice until I tell you the receipt is in.\n\nElena"
+      received_at: "2026-11-18T10:30:00-08:00"
+      folder: inbox
+      read: false
+      attachments: []

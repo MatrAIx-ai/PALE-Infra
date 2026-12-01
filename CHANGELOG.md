@@ -15,6 +15,7 @@ This infrastructure has one version number. A release is the tag `vX.Y.Z` on `ma
 - The bundled harnesses by name: `--agent openai-tools:<model>`, `hermes-agent:<model>`, `nanobot:<model>`.
 - An easier first run: a missing key is said at once, one server needs one pair of variables, and `pale-run run --help` lists the models and their keys.
 - The version, in every `run.json` and every package's manifest.
+- [demo/offer-start-date](demo/offer-start-date/README.md): the project's LifePack example, run here with one command.
 
 **Fixed**
 

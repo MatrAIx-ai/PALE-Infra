@@ -65,7 +65,7 @@ from pale_user.simulator import make_simulator
 from pale_runner.agent import (WRITE_FIELDS_HARNESS, WRITE_FIELDS_MODEL, AccountGuard, Agent, ClaudeCodeAgent,
                                JsonLoopAgent, claude_program)
 from pale_runner import __version__
-from pale_runner.harness import BUNDLED, EXEC, CommandAgent, expand, key_missing, parse_exec
+from pale_runner.harness import BUNDLED, EXEC, CommandAgent, expand, key_missing, parse_exec, server_said
 from pale_runner.batch import SUMMARY, Job, plan, run_batch, summarize
 from pale_runner.batch import render as batch_render
 from pale_runner.rollout import export
@@ -1015,6 +1015,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         missing = next((said for said in map(key_missing, named) if said), None)
         if missing:
             raise SystemExit(missing)
+        for said in filter(None, map(server_said, dict.fromkeys(named))):
+            print(said)
     try:
         return args.run(args)
     except FormatError as exc:

@@ -26,6 +26,8 @@ OLD = ("examples/tasks", "user-sim/.venv", "user-sim/docs", "docs/format.md", "r
 SKIP_DIRS = {".git", ".upstream", ".venv", "__pycache__", ".pytest_cache", "Personal-Agents-Last-Exam", "runs", "node_modules"}
 # Another project installed below this one, with documents of its own (baselines/hermes-agent/install.sh).
 SKIP_BELOW = ("baselines/hermes-agent/src", "baselines/hermes-agent/home")
+# Paths a script of this repository makes, which the documents name in commands that come after it.
+MADE = ("tasks/offer-start-date",)  # demo/offer-start-date/assemble.sh
 # What a path of this repository can start with: its top-level files and folders.
 TOP = tuple(sorted(p.name for p in ROOT.iterdir()
                    if p.name not in SKIP_DIRS and (not p.name.startswith(".") or p.name == ".github")))
@@ -83,6 +85,8 @@ def in_repo(token):
         return False
     if any(part in (".venv", ".upstream") for part in token.split("/")):
         return False  # made by setup.sh or a baseline's install, not in a fresh checkout
+    if any(token == made or token.startswith(made + "/") for made in MADE):
+        return False  # made by a script of this repository, not in a fresh checkout
     first = [part for part in token.split("/") if part not in ("..", ".")][:1]
     return bool(first) and first[0] in TOP and (token.startswith("..") or "/" in token or first[0] in ("setup.sh",))
 

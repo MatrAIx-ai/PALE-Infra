@@ -393,6 +393,14 @@ def test_a_harness_of_this_repository_is_named_by_its_name(tmp_path, monkeypatch
     with pytest.raises(SystemExit, match="openai-tools reads its key from OPENAI_API_KEY, which is not set"):
         main(["run", str(TASK), "--agent", "openai-tools:gpt-x", "--out", str(tmp_path / "run")])
     assert not (tmp_path / "run").exists() and not (tmp_path / "batch").exists()
+    # Where its model is asked is said before the run, and the key never is.
+    from pale_runner.harness import server_said
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-not-a-real-key-0123456789")
+    monkeypatch.setenv("OPENAI_BASE_URL", "https://relay.example/v1")
+    assert server_said("openai-tools:gpt-x") == "openai-tools: the model's server is https://relay.example/v1 (OPENAI_BASE_URL)"
+    monkeypatch.delenv("OPENAI_BASE_URL")
+    assert server_said("hermes-agent:m") == "hermes-agent: the model's server is OpenAI's own, since OPENAI_BASE_URL is not set"
+    assert server_said("exec:python h.py") is None and server_said("openai:gpt-x") is None
     # With an installed one, the folder named by its variable is where its interpreter is.
     python = tmp_path / "there" / ".venv" / "bin" / "python"
     python.parent.mkdir(parents=True)
