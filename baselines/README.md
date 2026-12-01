@@ -9,6 +9,8 @@ Harnesses run as the agent under test through `--agent exec:<command>` ([docs/ag
 | [nanobot/](nanobot/) | [nanobot](https://github.com/HKUDS/nanobot) 0.4.2, a lightweight personal agent, with its own memory | The same |
 | [hermes-agent/](hermes-agent/) | [Hermes Agent](https://github.com/NousResearch/hermes-agent) at a pinned commit, with its own memory | The same |
 
+Three of them can be named by name alone, with the model after a colon: `--agent openai-tools:<model>`, `--agent hermes-agent:<model>` and `--agent nanobot:<model>` stand for the `exec:` commands written out below (the two whole agents once installed), and the runner says at once when the key they read, `OPENAI_API_KEY`, is not set. A harness that needs an option of its own (`--max-tokens`, `--temperature`) is written out with `exec:`.
+
 The runner's own agents (`claude-code:<model>`, and `<provider>:<model> --loop json`) are baselines too and need nothing here.
 
 ## claude-agent-sdk

@@ -6,33 +6,49 @@ The part of a task the runner reads. The user's side is in [task-user.md](task-u
 
 The user's side of a task is described in [task-user.md](task-user.md). The runner reads three more things from the same task directory, and a fourth for tasks with messages from other Apps. All are in the runtime's own shapes, so nothing is translated on the way to an App. (File names are LifePack's; [task-format.md](task-format.md) has where a draft-layout task keeps them.)
 
-`environment/workspace/meta.json` names the task's Apps and the seed of each; `environment/workspace/<app>/seed.json` is what Infra gives that App through `env.load_seed`, but for its policies:
+**An App's folder is the App's own task data.** `environment/workspace/<app>/` holds what Infra gives that App through `env.load_seed`, each part in a file of its own and with nothing of this runner's around it. It is the layout the environment's Apps ship their own examples in (`examples/task-data/` of each App in the runtime), so a folder can be copied from there, checked against the App's own schemas, and read by any other tool of the project:
 
-```json
-{"schema": "pale.workspace/0.1", "start": "initial", "virtual_now": "2026-11-15T09:00:00-08:00",
- "apps": {"mail": {"seed": "mail/seed.json"}, "calendar": {"seed": "calendar/seed.json"}}}
+```text
+environment/workspace/
+  meta.json            the starting state: its id, its time, each App with its version and account
+  mail/
+    seed.json          the App's data, by the App's seed schema     -> env.load_seed `data`
+    binding.json       the people, the accounts, the objects          -> `binding`
+    policies.json      what the agent may do in the App               -> `policies`
+  files/
+    seed.json, binding.json, policies.json
+    catalog.json       the App's asset package: which file is which   -> `bundle`
+    dataset.json       where the files come from
+    assets/            the files themselves
 ```
 
 ```json
-{
-  "data":     { "account_id": "mail-maya", "messages": [ ... ] },
-  "binding":  { "people": [ ... ], "accounts": [ ... ], "objects": { ... } }
-}
+{"schema": "pale.workspace-meta/0.1", "snapshot_id": "reschedule-initial", "start_kind": "initial",
+ "simulated_time": "2026-11-15T09:00:00-08:00", "timezone": "America/Los_Angeles",
+ "apps": [{"app_id": "mail", "version": "1.3.0", "account_id": "mail-maya"},
+          {"app_id": "calendar", "version": "1.3.0", "account_id": "calendar-maya"}]}
 ```
 
-`context/permissions.yaml` holds each App's `policies`, what the agent may do in it:
+`context/permissions.yaml` names each App's policies file, so that what the agent may do is written in one place:
 
 ```yaml
 schema: pale.permissions/0.1
 apps:
-  mail:
-    scenario: {allow: [mail.search, mail.get], constraints: {}}
-    sandbox:  {allow: [mail.search, mail.get], constraints: {}}
+  - app: mail
+    policies: environment/workspace/mail/policies.json
 ```
 
-- `data` is required and must pass the App's seed schema. `binding` and `bundle` are optional; a seed holds no `policies`.
-- `start` is `initial`: every run starts from the seeds (a checkpoint start is not supported). `virtual_now`, if given, must be the timeline's start.
+```json
+{"scenario": {"allow": ["mail.search", "mail.get"], "constraints": {}},
+ "sandbox":  {"allow": ["mail.search", "mail.get"], "constraints": {}}}
+```
+
+- `seed.json` is required and must pass the App's seed schema. `binding.json` and `policies.json` are read when they are there. Any other file in an App's folder is a problem, so that nothing is taken for read that is not.
+- An asset package is `catalog.json`, `dataset.json` and `assets/`. The runner makes the `bundle` from it as the runtime's own `assets.fromPackage` does (a test holds the two to the same result): each asset the catalog calls ready is read from `assets/`, and from nowhere else.
+- `start_kind` is `initial`: every run starts from the seeds (a checkpoint start is not supported). `simulated_time`, if given, must be the timeline's start. `timezone`, `runtime`, `agent_state` and `restore` may be stated; `timezone` is where `lifepack coverage` takes the zone from when `task.toml` names none, and the others are for people.
+- An App's folder is named after the App, or by `dir` in its entry of `meta.json`.
 - The agent's tools are the `allow` list of the profile named `scenario`. Core requires a `sandbox` profile to be present as well; a task that grants nothing more repeats the `scenario` profile there.
+- `permissions.yaml` may also state `principal`, `system_instructions`, `standing_permissions`, `confirmation_required` and `changes`, as the public project's example does. The runner reads none of them: every session starts with the runner's own text, the same for every task, and what the person allows is in the user's script ([task-user.md](task-user.md)).
 - The Apps of `meta.json` must be the Apps declared in `task.toml`, and every folder under `environment/workspace/` is one of them (or `agent/`, which the runner does not read yet).
 
 `context/timeline.yaml`: the sessions (also read by the user simulator), a `start`, and `events`.

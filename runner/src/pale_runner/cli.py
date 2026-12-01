@@ -21,6 +21,10 @@
     pale-run verify <run directory>
         Check the record against itself and against Core's own audit.
 
+    pale-run state <run directory> --out FILE
+        Write where the run ended as one file: every App's last state and what
+        was said. A verifier that grades from a state snapshot reads it.
+
     pale-run grade <run directory> [--judge PROVIDER:MODEL] [--judge-votes N]
         Grade the record against the task's rubric. `run` and `batch` do this
         themselves for a task that has one.
@@ -60,7 +64,7 @@ from pale_user.simulator import make_simulator
 
 from pale_runner.agent import (WRITE_FIELDS_HARNESS, WRITE_FIELDS_MODEL, AccountGuard, Agent, ClaudeCodeAgent,
                                JsonLoopAgent, claude_program)
-from pale_runner.harness import EXEC, CommandAgent, parse_exec
+from pale_runner.harness import BUNDLED, EXEC, CommandAgent, expand, key_missing, parse_exec
 from pale_runner.batch import SUMMARY, Job, plan, run_batch, summarize
 from pale_runner.batch import render as batch_render
 from pale_runner.rollout import export
@@ -84,6 +88,7 @@ from pale_runner.qualify import render as qualify_render
 from pale_runner.reference import NOTHING, REFERENCE, load_references, replay, unknown_tools, validate
 from pale_runner.report import render, render_markdown
 from pale_runner.scaffold import new_task
+from pale_runner.state import StateError, write_state
 from pale_runner.verify import render as verify_render
 from pale_runner.memory import KINDS as MEMORY_KINDS
 from pale_runner.memory import OWN as MEMORY_OWN
@@ -728,10 +733,42 @@ def cmd_new(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_state(args: argparse.Namespace) -> int:
+    try:
+        made = write_state(args.run_dir, args.out)
+    except StateError as exc:
+        raise SystemExit(str(exc)) from None
+    print(f"{args.out}: the state of {', '.join(made['apps'])} at the end of the run, and "
+          f"{len(made['chat']['messages'])} messages of the conversation")
+    return 0
+
+
 def cmd_verify(args: argparse.Namespace) -> int:
     text, verified = verify_render(args.run_dir)
     print(text)
     return 0 if verified else 1
+
+
+AGENT_HELP = ("the agent under test: a harness of baselines/ by name (" + ", ".join(f"{name}:<model>" for name in BUNDLED)
+              + "), a model with the runner's own loop (PROVIDER:<model>), or exec:<command> for any harness run as "
+              "a program each turn")
+MODELS_HELP = """\
+models and keys (keys are read from the environment, and from nowhere else):
+
+  openai-tools:<model>        the OpenAI API's tool calling        OPENAI_API_KEY; OPENAI_BASE_URL for a
+                              (any server that speaks it)          relay or a server of your own
+  anthropic:<model>           Claude                               ANTHROPIC_API_KEY
+  openai:<model>              OpenAI                               OPENAI_API_KEY
+  gemini:<model>              Gemini                               GEMINI_API_KEY
+  openai-compatible:<model>   a relay or a server of your own      OPENAI_BASE_URL and OPENAI_API_KEY, or
+                                                                   PALE_USER_BASE_URL and PALE_USER_API_KEY
+  claude-code:<model>         Claude, through a signed-in          no key
+                              Claude Code program
+
+--agent takes any of these, a whole agent (hermes-agent:<model>, nanobot:<model>; baselines/README.md) or
+exec:<command>. --user and --judge take the five below openai-tools; without --user the user answers by the
+task's rules alone and needs no model. Try a key first:  user-sim/pale-user model-check --model PROVIDER:MODEL
+"""
 
 
 def main(argv: Optional[List[str]] = None) -> int:
@@ -862,18 +899,18 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     p = sub.add_parser("run", help="run the task with a model as the agent")
     common(p)
-    p.add_argument("--agent", required=True, metavar="PROVIDER:MODEL",
-                   help="the model under test, or exec:<command> for a harness run as a program each turn")
+    p.add_argument("--agent", required=True, metavar="NAME:MODEL", help=AGENT_HELP)
     p.add_argument("--out", required=True, help="directory for the run's record")
     running(p)
+    p.epilog, p.formatter_class = MODELS_HELP, argparse.RawDescriptionHelpFormatter
     p.set_defaults(run=cmd_run)
 
     p = sub.add_parser("batch", help="run several tasks with several agents, each several times, and summarize")
     p.add_argument("tasks", nargs="+", metavar="task", help="paths of task directories")
     p.add_argument("--runtime", help="checkout of the public repository; default PALE_RUNTIME")
     p.add_argument("--registry", help="registry file to use")
-    p.add_argument("--agent", required=True, action="append", metavar="PROVIDER:MODEL",
-                   help="a model under test, or exec:<command> for a harness; repeat for several")
+    p.add_argument("--agent", required=True, action="append", metavar="NAME:MODEL",
+                   help=AGENT_HELP + "; repeat for several")
     p.add_argument("--runs", type=int, default=1, help="runs of each task with each agent (default 1)")
     p.add_argument("--jobs", type=int, default=1, help="runs made at the same time (default 1)")
     p.add_argument("--out", required=True, help="directory for the batch: <out>/<task>/<agent>/<number>/")
@@ -912,6 +949,12 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--brief", action="store_true", help="with --markdown: each tool result on one line, shortened")
     p.set_defaults(run=lambda a: print(render_markdown(a.run_dir, brief=a.brief) if a.markdown else render(a.run_dir),
                                        end="" if a.markdown else "\n") or 0)
+
+    p = sub.add_parser("state", help="write where a run ended as one file, for a verifier that grades from a "
+                                     "state snapshot: every App's last state and what was said")
+    p.add_argument("run_dir", help="a run's directory")
+    p.add_argument("--out", required=True, metavar="FILE", help="the file to write (JSON)")
+    p.set_defaults(run=cmd_state)
 
     p = sub.add_parser("verify", help="check a run's record against itself and against Core's audit")
     p.add_argument("run_dir", help="the directory a run was written to")
@@ -960,6 +1003,16 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.set_defaults(run=cmd_replay)
 
     args = parser.parse_args(argv)
+    if getattr(args, "agent", None):
+        # A harness of baselines/ may be named by its name alone (harness.expand).
+        named = args.agent if isinstance(args.agent, list) else [args.agent]
+        try:
+            args.agent = [expand(spec) for spec in args.agent] if isinstance(args.agent, list) else expand(args.agent)
+        except ValueError as exc:
+            raise SystemExit(str(exc)) from None
+        missing = next((said for said in map(key_missing, named) if said), None)
+        if missing:
+            raise SystemExit(missing)
     try:
         return args.run(args)
     except FormatError as exc:

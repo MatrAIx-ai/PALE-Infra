@@ -1014,7 +1014,7 @@ def run_task(
     # What the agent's own program kept during the run (harness.py), into the record.
     try:
         agent_state = agent.finish(evidence.dir)
-    except OSError as exc:
+    except Exception as exc:  # whatever a program left in its folder, the run that is over keeps its record
         agent_state = None
         faults.append(f"agent_state_not_kept: {exc.__class__.__name__}")
     if status == "failed":

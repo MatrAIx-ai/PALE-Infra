@@ -81,8 +81,9 @@ def detail(outcome: "Outcome", guard: Callable[[Any], bool], last: bool = True) 
     """What the program wrote, for an error message: 300 characters of its
     error output (or of its output), withheld when the guard objects."""
     text = (outcome.err or outcome.out).strip().replace("\n", " ")
-    text = text[-300:] if last else text[:300]
-    return WITHHELD if guard(text) else text
+    if guard(text):  # all of it: the 300 characters could begin in the middle of what is guarded
+        return WITHHELD
+    return text[-300:] if last else text[:300]
 
 
 def _stop(process: "subprocess.Popen[str]") -> None:
@@ -159,11 +160,17 @@ def turn_owner() -> Optional[tuple]:
 def state_folder() -> Path:
     """A new folder for what the program keeps from one turn to the next,
     beside the turns' folders, and its user's own when PALE_TURN_OWNER names
-    one. It lasts as long as the run; whoever asked for it removes it."""
-    folder = Path(tempfile.mkdtemp(prefix="pale-agent-state-", dir=turn_folder_parent()))
+    one. It is `state` in a folder that stays the runner's: the user of a
+    folder in /tmp could move it away and put a link to another in its place,
+    which the runner would then read as that user's files. It lasts as long
+    as the run; whoever asked for it removes the folder around it."""
+    around = Path(tempfile.mkdtemp(prefix="pale-agent-state-", dir=turn_folder_parent()))
+    folder = around / "state"
+    folder.mkdir()
     owner = turn_owner()
     if owner is not None:
         try:
+            os.chmod(around, 0o711)  # passed through, not listed and not written to
             os.chown(folder, *owner)
         except OSError as exc:
             from pale_runner.agent import RunnerFailure

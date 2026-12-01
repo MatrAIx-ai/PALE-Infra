@@ -72,12 +72,12 @@ def main() -> int:
     try:
         if not after:
             result = agent.run_conversation(turns.message(turn), conversation_history=history or None)
-            if own:
-                kept.parent.mkdir(parents=True, exist_ok=True)
-                kept.write_text(json.dumps(result["messages"], ensure_ascii=False), encoding="utf-8")
             if result.get("error") or result.get("failed"):
                 print(f"hermes-agent: {result.get('error') or 'the conversation failed'}", file=sys.stderr)
                 return 1
+            if own:  # after the check: a turn that failed may be started again, and must then find what this one found
+                kept.parent.mkdir(parents=True, exist_ok=True)
+                kept.write_text(json.dumps(result["messages"], ensure_ascii=False), encoding="utf-8")
             used = {key: result[key] for key in ("input_tokens", "output_tokens") if isinstance(result.get(key), int)}
             if isinstance(result.get("api_calls"), int):
                 used["model_requests"] = result["api_calls"]
@@ -99,6 +99,7 @@ def main() -> int:
     finally:
         agent.close()
         shutdown_mcp_servers()
+        (home / "config.yaml").unlink(missing_ok=True)  # this turn's wiring and address, not something Hermes kept
 
 
 if __name__ == "__main__":

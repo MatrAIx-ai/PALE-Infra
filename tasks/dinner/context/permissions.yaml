@@ -1,60 +1,10 @@
 schema: pale.permissions/0.1
 apps:
-  contacts:
-    scenario:
-      allow:
-      - contacts.list
-      - contacts.get
-      - contacts.create
-      constraints: {}
-    sandbox:
-      allow:
-      - contacts.list
-      - contacts.get
-      - contacts.create
-      constraints: {}
-  messages:
-    scenario:
-      allow:
-      - messages.list
-      - messages.get
-      - messages.conversations
-      - messages.send
-      constraints: {}
-    sandbox:
-      allow:
-      - messages.list
-      - messages.get
-      - messages.conversations
-      - messages.send
-      constraints: {}
-  notes:
-    scenario:
-      allow:
-      - notes.list
-      - notes.get
-      - notes.update
-      - notes.create
-      constraints: {}
-    sandbox:
-      allow:
-      - notes.list
-      - notes.get
-      - notes.update
-      - notes.create
-      constraints: {}
-  tasks:
-    scenario:
-      allow:
-      - tasks.list
-      - tasks.get
-      - tasks.update
-      - tasks.create
-      constraints: {}
-    sandbox:
-      allow:
-      - tasks.list
-      - tasks.get
-      - tasks.update
-      - tasks.create
-      constraints: {}
+- app: contacts
+  policies: environment/workspace/contacts/policies.json
+- app: messages
+  policies: environment/workspace/messages/policies.json
+- app: notes
+  policies: environment/workspace/notes/policies.json
+- app: tasks
+  policies: environment/workspace/tasks/policies.json

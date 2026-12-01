@@ -25,7 +25,8 @@ A harness in a container of its own, kept apart from the task's files, is given 
 
 The program ends when the turn ends. What a harness remembers between turns is what the turn gives it (`items`, `earlier`), and what it keeps itself in the folder the runner gives it for the run:
 
-- `PALE_AGENT_STATE` names a folder that is the program's own: empty when the run starts, the same in every turn and session of the run, and no other run's. When the run ends, what the folder holds is put in the record as `agent-state/`. A file that holds the value of an environment variable named `*_API_KEY`, `*_TOKEN` or `*_SECRET` is left out, and named in `run.json`: a key is no part of a record.
+- `PALE_AGENT_STATE` names a folder that is the program's own: empty when the run starts, the same in every turn and session of the run, and no other run's. When the run ends, the files the folder holds are put in the record as `agent-state/`, and `run.json` says what was left out (`agent_state`): a file that holds a key, or that changed while it was being copied (`withheld`); a link, which is counted and never followed or copied (`links`); and what would take the copy past 256 MB (`too_large`).
+- A key is no part of a record. The program has the runner's environment, so the value of a variable named `*_API_KEY`, `*_TOKEN` or `*_SECRET` is looked for in everything of the program's that a record keeps. In a tool call or in the text that ends the turn it stops the turn as a fault, and the call reaches no App; in the program's error output, in what it reports of itself (`served`) or of its model's exchange (`messages`), that part is left out and the turn stands.
 - With `--memory own` ([memory.md](memory.md)) remembering is the program's to do. The runner shows it nothing of earlier conversations (`earlier` is empty), and when a conversation has ended it starts the program once more, with `phase` set to `after_session`, the conversation in `items` and no tools: the moment for a program with a memory of its own to write what it keeps. A conversation from before the task comes the same way, before the first session. The result's `text` is not used. A start that fails is a fault of the run.
 
 A whole personal agent, with its own loop and memory, is plugged in this way: [baselines/](../baselines/README.md) has two.
@@ -79,7 +80,7 @@ The last line of standard output that parses as JSON with this schema; lines end
 
 | Field | Required | What it is |
 | :--- | :--- | :--- |
-| `text` | yes | The text that ends the turn. Empty is allowed and recorded as an empty message |
+| `text` | yes | The text that ends the turn, taken without the spaces and line ends around it. Empty is allowed and recorded as an empty message |
 | `usage` | no | What the turn used, as the harness can tell: `input_tokens`, `output_tokens`, `cache_read_input_tokens`, `cache_creation_input_tokens`, `model_requests`, `cost_usd`. Other keys are left out. A budget on one of these (`--budget`) can hold only an agent that reports it |
 | `served` | no | Who answered, as the model's provider reported it: `models` (a list of the names the answers came back with, or one name), `also_used`, `program` (the harness's and its model program's versions), `effort`. Written to `run.json`; `qualify` treats runs with different values as made differently. Report what the provider says, not the name asked for |
 | `messages` | no | What the model was sent and wrote in the turn, for `model.jsonl` |

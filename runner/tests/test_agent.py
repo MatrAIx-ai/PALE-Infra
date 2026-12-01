@@ -322,12 +322,13 @@ def test_a_turn_that_times_out_leaves_no_call_running(native):
 
     def call(name, arguments):
         events.append("call started")
-        time.sleep(2.0)
+        time.sleep(4.0)
         events.append("call finished")
         return {"status": "ok"}
 
+    # Three seconds for the program to start and reach its call: enough on a busy machine too.
     with pytest.raises(LLMError, match="in time"):
-        native([["list"], ["call", "mail__search", {}], ["say", "late"]], call, timeout=0.8)
+        native([["list"], ["call", "mail__search", {}], ["say", "late"]], call, timeout=3.0)
     # `turn` did not return while the call was still running.
     assert events == ["call started", "call finished"]
 

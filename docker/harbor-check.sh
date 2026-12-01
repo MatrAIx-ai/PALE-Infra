@@ -7,6 +7,11 @@
 #     MODEL=claude-haiku-4-5-20251001 docker/harbor-check.sh
 #     AGENTS="nanobot hermes-agent" docker/harbor-check.sh  # also: the image with these whole agents in it,
 #                                                         # and a run with each (baselines/README.md)
+#     TASK=tasks/dinner USER_MODEL=openai-compatible:gpt-4.1 docker/harbor-check.sh
+#                                                         # another task; a model as the simulated user in the
+#                                                         # runs with a model (its key: PALE_USER_API_KEY, and
+#                                                         # PALE_USER_BASE_URL; docs/running.md)
+#     BASELINE=0 AGENTS=hermes-agent docker/harbor-check.sh # without the run through the OpenAI baseline harness
 #
 # The run with a model happens only when OPENAI_API_KEY and OPENAI_BASE_URL are
 # set (SKIP otherwise); Harbor's process passes them to the runner by name, and
@@ -20,6 +25,9 @@ cd "$repo"
 task="${TASK:-tasks/shed}"
 model="${MODEL:-gpt-4.1}"
 agents="${AGENTS:-}"  # whole agents to install in the world image and run: nanobot, hermes-agent
+user_model="${USER_MODEL:-}"  # the simulated user's model in the runs with a model; without it, the rules-only user
+user_option=()
+[ -z "$user_model" ] || user_option=(--ak "user=$user_model")
 harbor_version="${HARBOR_VERSION:-0.27.0}"
 stamp="$(date -u +%Y%m%d-%H%M%S)"
 out="${OUT:-/tmp/pale-harbor-check-$stamp}"  # on a local disk: Harbor's containers write to it
@@ -49,8 +57,8 @@ skip() { results+=("$1: SKIP ($2)"); say "" "### $1: SKIP ($2)"; }
 
 say "# Harbor check of PALE-Infra, $stamp UTC" ""
 say "- commit: $(git rev-parse --short HEAD 2>/dev/null || echo unknown) ($(git status --porcelain 2>/dev/null | wc -l | tr -d ' ') files changed since)"
-say "- host: $(uname -srm); $(docker --version 2>&1); task: $task; model: $model; Harbor $harbor_version; whole agents: ${agents:-none}"
-for name in OPENAI_API_KEY OPENAI_BASE_URL; do
+say "- host: $(uname -srm); $(docker --version 2>&1); task: $task; model: $model; Harbor $harbor_version; whole agents: ${agents:-none}; the user: ${user_model:-by rules alone}"
+for name in OPENAI_API_KEY OPENAI_BASE_URL ${user_model:+PALE_USER_API_KEY PALE_USER_BASE_URL}; do
   if [ -n "$(printenv "$name")" ]; then say "- $name: set"; else say "- $name: not set"; fi
 done
 docker info >/dev/null 2>&1 || { say "" "Docker does not answer for this user (docker info failed). Nothing else was tried."; exit 1; }
@@ -121,7 +129,7 @@ run harbor-oracle oracle
 # OpenAI baseline harness, run as the harness's user in the task's environment.
 agent() {
   PYTHONPATH="$repo/harbor-agent" "$harbor" run -p "$task" -a pale_harbor.agent:PaleAgent -m "$model" \
-    -o "$out/jobs" --job-name agent -n 1 -y -q
+    ${user_option[@]+"${user_option[@]}"} -o "$out/jobs" --job-name agent -n 1 -y -q
   local found trial; found="$(reward_of agent)"
   [ -n "$found" ] || { echo "no reward.json: the run was not graded"; find "$out/jobs/agent" -name exception.txt -exec tail -n 20 {} \;; return 1; }
   trial="$(dirname "$(dirname "$found")")"
@@ -129,7 +137,9 @@ agent() {
   echo "runner's output: $trial/agent/pale-run.txt"
   docker run --rm -v "$trial/agent/pale:/record" pale-world pale-run verify /record
 }
-if [ -n "$(printenv OPENAI_API_KEY)" ] && [ -n "$(printenv OPENAI_BASE_URL)" ]; then
+if [ "${BASELINE:-1}" = 0 ]; then
+  skip harbor-agent "BASELINE=0"
+elif [ -n "$(printenv OPENAI_API_KEY)" ] && [ -n "$(printenv OPENAI_BASE_URL)" ]; then
   run harbor-agent agent
 else
   skip harbor-agent "OPENAI_API_KEY or OPENAI_BASE_URL not set"
@@ -143,7 +153,8 @@ whole_agent() {
   docker run --rm pale-world test -d "/home/pale-agent/agents/$name" \
     || { echo "the world image holds no $name: it was not built with it (see world-image above)"; return 1; }
   PYTHONPATH="$repo/harbor-agent" "$harbor" run -p "$task" -a pale_harbor.agent:PaleAgent -m "$model" \
-    --ak "harness=$name" --ak "runner_options=--memory own" -o "$out/jobs" --job-name "agent-$name" -n 1 -y -q
+    --ak "harness=$name" --ak "runner_options=--memory own" ${user_option[@]+"${user_option[@]}"} \
+    -o "$out/jobs" --job-name "agent-$name" -n 1 -y -q
   found="$(reward_of "agent-$name")"
   [ -n "$found" ] || { echo "no reward.json: the run was not graded"; find "$out/jobs/agent-$name" -name exception.txt -exec tail -n 20 {} \;
                        find "$out/jobs/agent-$name" -name pale-run.txt -exec tail -n 30 {} \;; return 1; }

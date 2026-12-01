@@ -50,7 +50,7 @@ SETUP_CHECK = " && ".join([
     "command -v pale-run >/dev/null",
     "command -v setpriv >/dev/null",
     f'[ "$(id -u {AGENT_USER})" = {AGENT_UID} ]',
-    f'[ "$(stat -c %a {TASK})" = 700 ]',
+    f'[ "$(stat -c %u:%a {TASK})" = 0:700 ]',  # root's alone; stat does not follow a link
     f"[ -f {TASK}/instruction.md ]",
 ])
 
@@ -98,10 +98,14 @@ def run_script(harness: str, user: Optional[str] = None, hint: bool = False, see
         words.append("--hint")
     if seed is not None:
         words += ["--seed", str(int(seed))]
-    line = " ".join(shlex.quote(word) for word in words) + (f" {options.strip()}" if options.strip() else "")
+    # More options are words of the runner's command line and nothing else: root's shell reads this line.
+    line = " ".join(shlex.quote(word) for word in [*words, *shlex.split(options)])
     return "\n".join([
         "set -u",
-        *([f"set -a; . {KEYS} || exit 1; set +a; rm -f {KEYS}"] if keys else []),
+        # Read into the shell, removed, and only then taken as settings: the file is gone before anything
+        # else runs, also when it cannot be read as a shell reads it (a shell may end at once on that).
+        *([f'keys="$(cat {KEYS})"; got=$?; rm -f {KEYS}; [ $got -eq 0 ] && [ ! -e {KEYS} ] || exit 1; '
+           'set -a; eval "$keys" || exit 1; set +a; unset keys'] if keys else []),
         f"for dir in {' '.join(LOGS)}; do [ ! -d \"$dir\" ] || chmod 0755 \"$dir\" || exit 1; done",
         f"install -d -m 0711 {TURNS} || exit 1",
         "umask 077",

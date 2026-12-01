@@ -13,7 +13,7 @@
 | `grade.json` | For a task with a rubric: the run graded (see [grading.md](grading.md)); each item with its `evaluator`, when the rubric says it, and what its check read (`read`) |
 | `replay.json` | For a replayed solution: what was played and what did not go as written |
 | `snapshots/<session>/<app>.json` | Each App's whole state after the session, as Core holds it: data, clock, receipts and Core's audit of the calls. `snapshots/_loaded/` is the state before any session, `snapshots/_end/` the state when the run closed, whatever its status |
-| `agent-state/` | For an `exec:` agent that kept files of its own: its folder for the run (`PALE_AGENT_STATE`) as it was at the end, less any file that held a key ([agent-interface.md](agent-interface.md)) |
+| `agent-state/` | For an `exec:` agent that kept files of its own: the files of its folder for the run (`PALE_AGENT_STATE`) as they were at the end, less any that held a key, with no links, and up to 256 MB; `run.json` names what was left out (`agent_state`) ([agent-interface.md](agent-interface.md)) |
 
 Entries of `conversation.jsonl` carry the simulated time and the real time in separate fields.
 
@@ -54,6 +54,24 @@ A run leaves two accounts of what happened in the Apps, written by two programs:
 - After each session's preparation every App stood at the session's time.
 
 It judges nothing about the agent. It answers one question: is this record what happened. A record that fails must not be graded. What it cannot see is a model that tried to act somewhere other than through the runner and reached nothing; that case is caught where it happens (see "Agents").
+
+## Where a run ended, as one file: `state`
+
+A verifier need not be this runner's. One that grades a run from where it ended, in any language, reads a single file: every App's last state and what was said. The public project's LifePack example grades so (its `tests/test_outcomes.cjs` reads the file its own adapter writes), and `pale-run state` writes that file from a record:
+
+```bash
+runner/pale-run state runs/shed-1 --out state.json
+node <package>/tasks/<task>/tests/test_outcomes.cjs state.json out/     # the task's own verifier, as it is
+```
+
+| In the file | What it is |
+| :--- | :--- |
+| `apps.<app>` | The App's snapshot as Core gave it when the run closed: `data`, `virtual_now`, the receipts, and `audit`, Core's own list of the calls made to it |
+| `chat.messages` | What the user and the agent said to each other, in order: `id`, `session`, `at` (simulated time), `role` (`user` or `assistant`), `text`. `how: notify` marks a message sent with `notify_user` while the user was away, `how: during_turn` a line the user wrote while the agent was at work |
+| `session` | The last session that ran (`id`) and all that ran, in order (`opened`) |
+| `schema`, `task_id` | `pale.state/0.1`, and the task's folder name |
+
+It holds less than the record: not the calls in the order they were made across Apps with the results the agent saw, not the time that passed inside a session, not what the simulated user's side noted of each message. A check that needs one of those is written against the record ([grading.md](grading.md)). Tried on that example (2026-11-30): its reference, replayed here on its own environment files, scored 20 of 20 with its own verifier, and doing nothing 0.
 
 ## What the model was sent: `model.jsonl`
 

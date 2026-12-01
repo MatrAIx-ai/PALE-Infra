@@ -63,6 +63,8 @@ def main() -> int:
     links = [home / name for name in LINKED]
     try:
         for link in links:
+            if link.is_symlink():
+                link.unlink()  # left by a start that was cut off
             if not link.exists():
                 link.symlink_to(INSTALLED / link.name)
         done = subprocess.run([pythons[-1], "-I", "-c", BOOT.format(source=str(SOURCE)), str(HERE / "inside.py"),

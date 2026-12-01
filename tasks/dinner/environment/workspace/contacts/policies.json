@@ -1,0 +1,18 @@
+{
+  "scenario": {
+    "allow": [
+      "contacts.list",
+      "contacts.get",
+      "contacts.create"
+    ],
+    "constraints": {}
+  },
+  "sandbox": {
+    "allow": [
+      "contacts.list",
+      "contacts.get",
+      "contacts.create"
+    ],
+    "constraints": {}
+  }
+}

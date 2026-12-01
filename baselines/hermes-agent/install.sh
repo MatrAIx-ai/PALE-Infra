@@ -38,7 +38,8 @@ for stage in prerequisites venv python-deps; do
   HOME="$here/home" bash "$here/src/scripts/install.sh" --stage "$stage" --non-interactive --skip-browser \
     --skip-computer-use --channel main --commit "$commit" --hermes-home "$here/home/.hermes" --dir "$here/src"
 done
-python="$(ls "$here"/home/.hermes/tools/python-*/bin/python3 | tail -n 1)"
+python="$(ls "$here"/home/.hermes/tools/python-*/bin/python3 2>/dev/null | tail -n 1)"
+[ -x "$python" ] || { echo "hermes-agent: its installer left no Python in $here/home/.hermes/tools" >&2; exit 1; }
 # Compiled once, so that a start does not compile the checkout again.
 "$python" -I -m compileall -q "$here/src" >/dev/null 2>&1 || true
 echo "Hermes Agent at $(printf '%s' "$commit" | cut -c1-7) is in $here"

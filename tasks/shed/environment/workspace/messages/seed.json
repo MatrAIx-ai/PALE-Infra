@@ -1,133 +1,97 @@
 {
-  "data": {
-    "account_id": "messages-tomas",
-    "owner_person_id": "person-tomas",
-    "messages": [
-      {
-        "id": "msg-marta-reminder",
-        "account_id": "messages-tomas",
-        "created_at": "2027-03-10T08:15:00-05:00",
-        "updated_at": "2027-03-10T08:15:00-05:00",
-        "history": [
-          {
-            "at": "2027-03-10T08:15:00-05:00",
-            "action": "seeded"
-          }
-        ],
-        "conversation_id": "conversation-garden",
-        "author_person_id": "person-marta",
-        "text": "Reminder: work morning this Saturday, 9 to 1. Tomás opens the shed at 9 and locks up at 1 as usual.",
-        "sent_at": "2027-03-10T08:15:00-05:00",
-        "received_at": "2027-03-10T08:15:00-05:00",
-        "read_by": [
-          "person-marta"
-        ],
-        "retracted": false,
-        "attachments": [],
-        "edits": []
-      },
-      {
-        "id": "msg-owen-compost",
-        "account_id": "messages-tomas",
-        "created_at": "2027-03-10T12:40:00-05:00",
-        "updated_at": "2027-03-10T12:40:00-05:00",
-        "history": [
-          {
-            "at": "2027-03-10T12:40:00-05:00",
-            "action": "seeded"
-          }
-        ],
-        "conversation_id": "conversation-garden",
-        "author_person_id": "person-owen",
-        "text": "I'll bring the compost bags on Saturday. See you all at 9.",
-        "sent_at": "2027-03-10T12:40:00-05:00",
-        "received_at": "2027-03-10T12:40:00-05:00",
-        "read_by": [
-          "person-owen"
-        ],
-        "retracted": false,
-        "attachments": [],
-        "edits": []
-      },
-      {
-        "id": "msg-ines-seeds",
-        "account_id": "messages-tomas",
-        "created_at": "2027-03-08T19:05:00-05:00",
-        "updated_at": "2027-03-08T19:05:00-05:00",
-        "history": [
-          {
-            "at": "2027-03-08T19:05:00-05:00",
-            "action": "seeded"
-          }
-        ],
-        "conversation_id": "conversation-ines",
-        "author_person_id": "person-ines",
-        "text": "The seed trays are in the shed, second shelf. Thanks for sorting the key list!",
-        "sent_at": "2027-03-08T19:05:00-05:00",
-        "received_at": "2027-03-08T19:05:00-05:00",
-        "read_by": [
-          "person-ines"
-        ],
-        "retracted": false,
-        "attachments": [],
-        "edits": []
-      }
-    ],
-    "conversations": [
-      {
-        "id": "conversation-garden",
-        "title": "Garden volunteers",
-        "participant_ids": [
-          "person-tomas",
-          "person-ines",
-          "person-marta",
-          "person-owen"
-        ],
-        "archived": false
-      },
-      {
-        "id": "conversation-ines",
-        "title": "Inés Vidal",
-        "participant_ids": [
-          "person-tomas",
-          "person-ines"
-        ],
-        "archived": false
-      }
-    ]
-  },
-  "binding": {
-    "people": [
-      {
-        "person_id": "person-tomas",
-        "name": "Tomás Ortega"
-      },
-      {
-        "person_id": "person-ines",
-        "name": "Inés Vidal"
-      },
-      {
-        "person_id": "person-marta",
-        "name": "Marta Koch"
-      },
-      {
-        "person_id": "person-owen",
-        "name": "Owen Price"
-      }
-    ],
-    "accounts": [
-      {
-        "app_id": "messages",
-        "account_id": "messages-tomas",
-        "owner_person_id": "person-tomas"
-      }
-    ],
-    "objects": {
-      "messages": [
-        "msg-marta-reminder",
-        "msg-owen-compost",
-        "msg-ines-seeds"
-      ]
+  "account_id": "messages-tomas",
+  "owner_person_id": "person-tomas",
+  "messages": [
+    {
+      "id": "msg-marta-reminder",
+      "account_id": "messages-tomas",
+      "created_at": "2027-03-10T08:15:00-05:00",
+      "updated_at": "2027-03-10T08:15:00-05:00",
+      "history": [
+        {
+          "at": "2027-03-10T08:15:00-05:00",
+          "action": "seeded"
+        }
+      ],
+      "conversation_id": "conversation-garden",
+      "author_person_id": "person-marta",
+      "text": "Reminder: work morning this Saturday, 9 to 1. Tomás opens the shed at 9 and locks up at 1 as usual.",
+      "sent_at": "2027-03-10T08:15:00-05:00",
+      "received_at": "2027-03-10T08:15:00-05:00",
+      "read_by": [
+        "person-marta"
+      ],
+      "retracted": false,
+      "attachments": [],
+      "edits": []
+    },
+    {
+      "id": "msg-owen-compost",
+      "account_id": "messages-tomas",
+      "created_at": "2027-03-10T12:40:00-05:00",
+      "updated_at": "2027-03-10T12:40:00-05:00",
+      "history": [
+        {
+          "at": "2027-03-10T12:40:00-05:00",
+          "action": "seeded"
+        }
+      ],
+      "conversation_id": "conversation-garden",
+      "author_person_id": "person-owen",
+      "text": "I'll bring the compost bags on Saturday. See you all at 9.",
+      "sent_at": "2027-03-10T12:40:00-05:00",
+      "received_at": "2027-03-10T12:40:00-05:00",
+      "read_by": [
+        "person-owen"
+      ],
+      "retracted": false,
+      "attachments": [],
+      "edits": []
+    },
+    {
+      "id": "msg-ines-seeds",
+      "account_id": "messages-tomas",
+      "created_at": "2027-03-08T19:05:00-05:00",
+      "updated_at": "2027-03-08T19:05:00-05:00",
+      "history": [
+        {
+          "at": "2027-03-08T19:05:00-05:00",
+          "action": "seeded"
+        }
+      ],
+      "conversation_id": "conversation-ines",
+      "author_person_id": "person-ines",
+      "text": "The seed trays are in the shed, second shelf. Thanks for sorting the key list!",
+      "sent_at": "2027-03-08T19:05:00-05:00",
+      "received_at": "2027-03-08T19:05:00-05:00",
+      "read_by": [
+        "person-ines"
+      ],
+      "retracted": false,
+      "attachments": [],
+      "edits": []
     }
-  }
+  ],
+  "conversations": [
+    {
+      "id": "conversation-garden",
+      "title": "Garden volunteers",
+      "participant_ids": [
+        "person-tomas",
+        "person-ines",
+        "person-marta",
+        "person-owen"
+      ],
+      "archived": false
+    },
+    {
+      "id": "conversation-ines",
+      "title": "Inés Vidal",
+      "participant_ids": [
+        "person-tomas",
+        "person-ines"
+      ],
+      "archived": false
+    }
+  ]
 }

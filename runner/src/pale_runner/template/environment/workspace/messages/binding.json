@@ -1,0 +1,30 @@
+{
+  "people": [
+    {
+      "person_id": "person-jordan",
+      "name": "Jordan Park"
+    },
+    {
+      "person_id": "person-leah",
+      "name": "Leah Moreau"
+    },
+    {
+      "person_id": "person-ade",
+      "name": "Ade Bello"
+    }
+  ],
+  "accounts": [
+    {
+      "app_id": "messages",
+      "account_id": "messages-jordan",
+      "owner_person_id": "person-jordan"
+    }
+  ],
+  "objects": {
+    "messages": [
+      "msg-leah-tomorrow",
+      "msg-jordan-yes",
+      "msg-club-saturday"
+    ]
+  }
+}

@@ -7,9 +7,12 @@ never from task files or command-line arguments.
     anthropic:<model>           Claude, official SDK         ANTHROPIC_API_KEY
     openai:<model>              OpenAI Chat Completions      OPENAI_API_KEY
     gemini:<model>              Gemini Interactions API      GEMINI_API_KEY
-    openai-compatible:<model>   a self-hosted server that    PALE_USER_BASE_URL
-                                speaks Chat Completions      (PALE_USER_API_KEY if
-                                (vLLM, Ollama, llama.cpp)    the server wants one)
+    openai-compatible:<model>   a server of one's own or a   PALE_USER_BASE_URL
+                                relay that speaks Chat       (PALE_USER_API_KEY if
+                                Completions (vLLM, Ollama,   the server wants one);
+                                llama.cpp)                   without them
+                                                             OPENAI_BASE_URL and
+                                                             OPENAI_API_KEY
     claude-code:<model>         Claude through a signed-in   no key; the `claude`
                                 Claude Code program, for     program on PATH or
                                 trying things locally        PALE_USER_CLAUDE_BIN
@@ -430,14 +433,19 @@ def resolve_settings(spec: Optional[str] = None, env: Optional[Mapping[str, str]
         if not settings.api_key:
             raise LLMError("GEMINI_API_KEY is not set")
     elif provider == COMPATIBLE:
-        settings.base_url = env.get(ENV_BASE_URL, "").strip() or None
-        settings.api_key = _key(env.get(ENV_API_KEY, ""), ENV_API_KEY)
+        # The server's address and key have names of their own. Without that address, the pair every
+        # OpenAI client reads is taken, so that one server needs one pair of variables whoever asks it.
+        # The two pairs are never mixed: a key goes only to the address it was named with.
+        address, key = (ENV_BASE_URL, ENV_API_KEY) if env.get(ENV_BASE_URL, "").strip() \
+            else ("OPENAI_BASE_URL", "OPENAI_API_KEY")
+        settings.base_url = env.get(address, "").strip() or None
+        settings.api_key = _key(env.get(key, ""), key)
         if not settings.base_url:
             raise LLMError(
-                f"{ENV_BASE_URL} is not set: give the server's address, "
+                f"{ENV_BASE_URL} is not set, nor OPENAI_BASE_URL: give the server's address, "
                 "for example http://localhost:8000/v1"
             )
-        _address(settings.base_url, ENV_BASE_URL)
+        _address(settings.base_url, address)
     elif provider == CLAUDE_CODE:
         # Reuses base_url to carry the path of the program.
         settings.base_url = env.get(ENV_CLAUDE_BIN, "").strip() or shutil.which("claude")

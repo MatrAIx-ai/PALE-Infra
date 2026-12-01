@@ -319,3 +319,83 @@ def test_a_turn_that_holds_the_account_address_is_a_fault_not_tried_again(tmp_pa
     first = result["sessions"][0]
     assert "agent_error" in first["faults"] and first["agent_retries"] == 0
     assert address not in (tmp_path / "run" / "model.jsonl").read_text()
+
+
+def test_a_key_of_the_environment_is_kept_out_of_everything_a_harness_leaves_in_a_record(monkeypatch):
+    # The program has the runner's environment, and an error of its HTTP client may print a key.
+    key = "sk-not-a-real-key-0123456789"
+    monkeypatch.setenv("SOME_SERVICE_API_KEY", key)
+    made = []
+
+    def run(steps):
+        monkeypatch.setenv("FAKE_STEPS", json.dumps(steps))
+        agent = CommandAgent([sys.executable, FAKE])
+        agent.kept = []
+        agent.exchanged = lambda **fields: agent.kept.append(fields)
+        try:
+            return agent, agent.turn(view(tools=[SEARCH]), lambda n, a: made.append(n) or {"status": "ok"})
+        finally:
+            assert key not in json.dumps(agent.kept) and key[-12:] not in json.dumps(agent.kept)
+
+    # In its output when it fails: also where the 300 characters shown would begin in the middle of it.
+    with pytest.raises(LLMError, match="withheld") as caught:
+        run([["raw", f"401 Unauthorized for Bearer {key}" + " retrying" * 32]])
+    assert key[-12:] not in str(caught.value)
+    # In a call, which then reaches no App, and in its answer: the turn is a fault.
+    with pytest.raises(LLMError, match="a key of its environment"):
+        run([["call", "mail__search", {"query": key}], ["say", "done"]])
+    assert made == []
+    with pytest.raises(LLMError, match="a key of its environment"):
+        run([["say", f"The key is {key}."]])
+    # In what it reports of itself and of its model's exchange: left out, and the turn stands.
+    agent, text = run([["say", "done", {"served": {"program": f"h --key {key}", "models": ["m-1"]},
+                                         "messages": [{"role": "assistant", "content": key}]}]])
+    assert text == "done" and "messages" not in agent.kept[0]
+    assert agent.served.to_dict() == {"models": [], "also_used": [], "program": None, "effort": None}
+    assert "a key of its environment" in agent.kept[0]["messages_withheld"]
+
+
+def test_a_result_with_a_number_that_is_not_json_is_no_result(harness):
+    # Python reads NaN and Infinity; run.json with one in it would not be JSON to another reader.
+    for constant in ("NaN", "Infinity", "-Infinity"):
+        line = '{"schema": "%s", "text": "done", "usage": {"cost_usd": %s}}' % (RESULT_SCHEMA, constant)
+        with pytest.raises(ValueError):
+            read_result(line)
+        with pytest.raises(LLMError, match="returned no result"):
+            harness([["raw", line]], lambda n, a: {})
+
+
+def test_a_harness_of_this_repository_is_named_by_its_name(tmp_path, monkeypatch, capsys):
+    from pale_runner.cli import main
+    from pale_runner.harness import BUNDLED, EXEC, expand
+
+    baselines = Path(__file__).resolve().parents[2] / "baselines"
+    assert set(BUNDLED) == {"openai-tools", "hermes-agent", "nanobot"}
+    # The short name is the `exec:` it stands for, and the agent is the same program.
+    agent = _agent(expand("openai-tools:gpt-x"), "auto")
+    assert isinstance(agent, CommandAgent)
+    assert agent.command == [sys.executable, str(baselines / "openai-tools" / "harness.py"), "--model", "gpt-x"]
+    assert agent.name.startswith(EXEC) and agent.name.endswith("baselines/openai-tools/harness.py --model gpt-x")
+    assert _agent(expand("hermes-agent:m"), "auto").command[1] == str(baselines / "hermes-agent" / "harness.py")
+    # Anything else is left as it is written.
+    for spec in ("exec:python h.py", "openai:gpt-x", "claude-code:claude-x", "nanobot"):
+        assert expand(spec) == spec
+    # A whole agent that is not installed says how to install it, before anything is started.
+    monkeypatch.setenv("PALE_NANOBOT", str(tmp_path / "nowhere"))
+    with pytest.raises(ValueError, match=r"nanobot is not installed in .*: run baselines/nanobot/install.sh"):
+        expand("nanobot:m")
+    with pytest.raises(SystemExit, match="nanobot is not installed"):
+        main(["run", str(TASK), "--agent", "nanobot:m", "--out", str(tmp_path / "run")])
+    with pytest.raises(SystemExit, match="needs a model's name"):
+        main(["batch", str(TASK), "--agent", "openai-tools:", "--out", str(tmp_path / "batch")])
+    # Its key not set is said at once, not found out turn after turn by a run that ends ungraded.
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    with pytest.raises(SystemExit, match="openai-tools reads its key from OPENAI_API_KEY, which is not set"):
+        main(["run", str(TASK), "--agent", "openai-tools:gpt-x", "--out", str(tmp_path / "run")])
+    assert not (tmp_path / "run").exists() and not (tmp_path / "batch").exists()
+    # With an installed one, the folder named by its variable is where its interpreter is.
+    python = tmp_path / "there" / ".venv" / "bin" / "python"
+    python.parent.mkdir(parents=True)
+    python.write_text("")
+    monkeypatch.setenv("PALE_NANOBOT", str(tmp_path / "there"))
+    assert _agent(expand("nanobot:m"), "auto").command[:2] == [str(python), str(baselines / "nanobot" / "harness.py")]

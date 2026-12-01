@@ -14,15 +14,16 @@ The sample tasks of [`../tasks/`](../tasks/) and the template of `pale-run new` 
     task.toml                       Harbor's configuration, and [metadata.pale]; no [[steps]]
     instruction.md                  what opens the first session
     context/
-      permissions.yaml              each App's policies
+      permissions.yaml              where each App's policies are
       timeline.yaml                 sessions (a later one with its `opening`), events, reactions, ...
       user/persona.json
       user/goals.json
       user/script.json              what the user knows, allows, objects to, asks and looks at
       user/history.json             conversations from before the task (optional)
     environment/
-      workspace/meta.json           the starting state's id, the start; each App's seed, version and account
-      workspace/<app>/seed.json     what the App holds when the task starts
+      workspace/meta.json           the starting state's id and time; each App's version and account
+      workspace/<app>/              the App's own task data: seed.json, binding.json, policies.json,
+                                    and for files' contents catalog.json, dataset.json, assets/
       workspace/messaging.json      only when another App sends the user something
     solution/
       solve.sh                      replays solution/reference.yaml and grades it
@@ -46,16 +47,17 @@ The sample tasks of [`../tasks/`](../tasks/) and the template of `pale-run new` 
 | `context/timeline.yaml` | As in the draft layout; each session after the first has `opening`, as its `steps/<session>/instruction.md` had | same file | [task-user.md](task-user.md), [task-world.md](task-world.md) |
 | `context/user/script.json` | The contents of `history.yaml`, with `"schema": "pale.user.script/0.1"` | `context/user/history.yaml` | [task-user.md](task-user.md) |
 | `context/user/history.json` | The contents of `past.yaml`, with `"schema": "pale.user.past/0.1"` | `context/past.yaml` | [task-user.md](task-user.md) |
-| `context/permissions.yaml` | `schema: pale.permissions/0.1`, and `apps`: each App's `policies` as `env.load_seed` takes them | `policies` in `context/apps/<app>.json` | [task-world.md](task-world.md) |
-| `environment/workspace/meta.json` | `schema: pale.workspace/0.1`; `snapshot`, the starting state's id; `start: initial`; `virtual_now`, the timeline's start (optional, checked); `apps`: each App's `{"seed": "<app>/seed.json", "version": "<the App's version>", "account": "<account id>"}` | none | below |
-| `environment/workspace/<app>/seed.json` | The App's `data`, and optionally `binding` and `bundle`, as `env.load_seed` takes them | the rest of `context/apps/<app>.json` | [task-world.md](task-world.md) |
+| `context/permissions.yaml` | `schema: pale.permissions/0.1`, and `apps`: a list of `{"app": "<app>", "policies": "environment/workspace/<app>/policies.json"}` | none | [task-world.md](task-world.md) |
+| `environment/workspace/meta.json` | `schema: pale.workspace-meta/0.1`; `snapshot_id`, the starting state's id; `start_kind: initial`; `simulated_time`, the timeline's start (optional, checked); `timezone` (optional); `apps`: a list of `{"app_id": "<app>", "version": "<the App's version>", "account_id": "<account id>"}` | none | below |
+| `environment/workspace/<app>/seed.json`, `binding.json`, `policies.json` | The App's `data`, `binding` and `policies`, each as `env.load_seed` takes it: the App's own task data, as the environment's Apps ship theirs | `data`, `binding` and `policies` of `context/apps/<app>.json` | [task-world.md](task-world.md) |
+| `environment/workspace/<app>/catalog.json`, `dataset.json`, `assets/` | The App's asset package, from which the `bundle` is made | `bundle` of `context/apps/<app>.json` | [task-world.md](task-world.md) |
 | `tests/rubrics.yaml`, `tests/test_outcomes.py` | As `tests/rubric.yaml` and `tests/checks.py` | those | [grading.md](grading.md) |
 | `tests/hints.md` | The settings of `hint.yaml` between two `---` lines, then the hint's text | `hint.yaml` | [grading.md](grading.md) |
 | `tests/user-selftest.yaml` | The author's cases for the user's side: tests of the task, which the simulated user does not read | `context/user/selftest.yaml` | [task-user.md](task-user.md) |
 
 LifePack asks the goals for "goal-change conditions", the timeline for "termination conditions", and the user script for approval and withdrawal. Here they are `changes` under a session of `goals.json`, `end` in `timeline.yaml`, and `sessions` on the approval rules of `script.json` ([task-world.md](task-world.md), [task-user.md](task-user.md) 5.3). It asks the history to keep "sources and visibility": a conversation of `history.json` may have `source` and `visibility` (`both`, or `user` for one the agent is never given). It asks each structured file to say what reads it: every file of a task has a `schema`, and a seed is named, with the App's `version` it is written for, in `meta.json`.
 
-A seed holds no `policies`, and an App's directory under `workspace/` must be named in `meta.json` (`agent/` aside: it is LifePack's place for what the agent starts with, which the runner does not read yet). `start` must be `initial`: a checkpoint start needs App state, clock, event cursor, user and agent state restored together, and Core has no operation that restores a snapshot. `snapshot`, `version` and `account` are what LifePack asks meta.json to identify (the starting state, the data's versions, the App and account bindings). The runner checks `account` against the seed's data when the task loads, and `version` against the runtime's registry before a run or a `check` starts the Apps: a seed written for another version of the App is not run. `run.json` names the `snapshot`. `lifepack check` lists any of the three that is missing, and a `version` that is not the manifest's.
+The files under `environment/` and `permissions.yaml` are in the form of the public project's own LifePack example (in its `lifepacks/` folder), which other packages in progress there share: its `environment/workspace/` and its `permissions.yaml` load here as they are. An App's directory under `workspace/` must be named in `meta.json` (`agent/` aside: it is LifePack's place for what the agent starts with, which the runner does not read yet). `start_kind` must be `initial`: a checkpoint start needs App state, clock, event cursor, user and agent state restored together, and Core has no operation that restores a snapshot. `snapshot_id`, `version` and `account_id` are what LifePack asks meta.json to identify (the starting state, the data's versions, the App and account bindings). The runner checks `account_id` against the seed's data when the task loads, and `version` against the runtime's registry before a run or a `check` starts the Apps: a seed written for another version of the App is not run. `run.json` names the starting state (`snapshot`). `lifepack check` lists any of the three that is missing, and a `version` that is not the manifest's.
 
 ## The reward
 

@@ -34,6 +34,7 @@ time, so the agent sees it from that session on.
 
 from __future__ import annotations
 
+import base64
 import json
 import re
 from dataclasses import dataclass, field
@@ -256,94 +257,191 @@ def _draft_apps(layout: Layout, problems: List[str]) -> Dict[str, Dict[str, Any]
     return apps
 
 
-WORKSPACE_SCHEMA = "pale.workspace/0.1"
+WORKSPACE_SCHEMA = "pale.workspace-meta/0.1"
+EARLIER_WORKSPACE_SCHEMA = "pale.workspace/0.1"  # this repository's own first form, read no longer
 SNAPSHOT_ID = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
 PERMISSIONS_SCHEMA = "pale.permissions/0.1"
 INITIAL = "initial"  # the one start this runner can make: from the task's own seeds
 AGENT_DIR = "agent"  # environment/workspace/agent/: what the agent starts with (memory.py)
+# An App's folder in environment/workspace/ holds the App's own task data, as
+# the environment's Apps ship theirs (examples/task-data/ of each App): the
+# three parts of what env.load_seed takes, one file each, with nothing of this
+# runner's around them. An App with files' contents also has its asset
+# package, which becomes the fourth part, `bundle`.
+SEED_FILE, BINDING_FILE, POLICIES_FILE = "seed.json", "binding.json", "policies.json"
+CATALOG_FILE, DATASET_FILE, ASSETS_DIR = "catalog.json", "dataset.json", "assets"
+_APP_FOLDER = {SEED_FILE, BINDING_FILE, POLICIES_FILE, CATALOG_FILE, DATASET_FILE, ASSETS_DIR}
+_META_KEYS = {"schema", "snapshot_id", "start_kind", "simulated_time", "timezone", "runtime", "apps", "agent_state",
+              "restore"}
+# What permissions.yaml may say besides where each App's policies are. They
+# are for people and for the project to give a meaning; this runner reads none.
+_PERMISSION_NOTES = ("principal", "system_instructions", "standing_permissions", "confirmation_required", "changes")
+
+
+def asset_bundle(folder: Path, problems: List[str]) -> Optional[Dict[str, Any]]:
+    """The `bundle` env.load_seed takes, made from an App's asset package in
+    `folder` as the runtime's own assets.fromPackage makes it: the dataset,
+    the catalog, and each ready asset's bytes in base64 under its id. A file
+    is taken only from the package's assets/ folder."""
+    catalog = _read_json(folder / CATALOG_FILE, problems)
+    if not (folder / DATASET_FILE).is_file():
+        problems.append(f"{folder / DATASET_FILE}: not found; an asset package is {CATALOG_FILE}, {DATASET_FILE} "
+                        f"and {ASSETS_DIR}/")
+        return None
+    dataset = _read_json(folder / DATASET_FILE, problems)
+    if catalog is None or dataset is None:
+        return None
+    assets = catalog.get("assets") if isinstance(catalog, dict) else None
+    if not isinstance(assets, list) or not all(isinstance(asset, dict) for asset in assets):
+        problems.append(f"{folder / CATALOG_FILE}: expected an object with 'assets', a list of asset descriptors")
+        return None
+    allowed = (folder / ASSETS_DIR).resolve()
+    blobs: Dict[str, str] = {}
+    for asset in assets:
+        ident, storage = asset.get("asset_id"), asset.get("storage")
+        where = f"{folder / CATALOG_FILE}: asset '{ident}'"
+        if (asset.get("availability") or {}).get("status") != "ready":
+            continue
+        if not isinstance(ident, str) or not isinstance(storage, dict):
+            problems.append(f"{where}: needs an 'asset_id' and a 'storage'")
+        elif storage.get("adapter") == "storage.inline":
+            blobs[ident] = storage.get("inline_base64")
+        elif storage.get("adapter") == "storage.file":
+            path = (folder / str(storage.get("path"))).resolve()
+            if allowed not in path.parents or not path.is_file():
+                problems.append(f"{where}: its file '{storage.get('path')}' is not a file under {folder / ASSETS_DIR}")
+            else:
+                blobs[ident] = base64.b64encode(path.read_bytes()).decode("ascii")
+        else:
+            problems.append(f"{where}: storage adapter {storage.get('adapter')!r} is not one the runtime has")
+    return {"dataset": dataset, "catalog": catalog, "blobs": blobs}
+
+
+def _app_folder(folder: Path, problems: List[str]) -> Optional[Dict[str, Any]]:
+    """One App's task data, as env.load_seed is given it: `data` from
+    seed.json, and `binding`, `policies` and `bundle` where their files are."""
+    if not (folder / SEED_FILE).is_file():
+        problems.append(f"{folder / SEED_FILE}: not found; it is the App's seed data")
+        return None
+    load: Dict[str, Any] = {}
+    for key, name in (("data", SEED_FILE), ("binding", BINDING_FILE), ("policies", POLICIES_FILE)):
+        if (folder / name).is_file():
+            value = _read_json(folder / name, problems)
+            if value is None:
+                continue
+            if not isinstance(value, dict):
+                problems.append(f"{folder / name}: expected an object")
+                continue
+            load[key] = value
+    if isinstance(load.get("data", {}).get("data"), dict) and "account_id" not in load["data"]:
+        problems.append(f"{folder / SEED_FILE}: this is the App's seed data and nothing around it; 'binding' is "
+                        f"{BINDING_FILE} and a bundle is {CATALOG_FILE}, {DATASET_FILE} and {ASSETS_DIR}/")
+    if (folder / CATALOG_FILE).is_file():
+        bundle = asset_bundle(folder, problems)
+        if bundle is not None:
+            load["bundle"] = bundle
+    elif (folder / DATASET_FILE).exists() or (folder / ASSETS_DIR).exists():
+        problems.append(f"{folder}: {DATASET_FILE} and {ASSETS_DIR}/ belong to an asset package, which needs {CATALOG_FILE}")
+    unknown = sorted(entry.name for entry in folder.iterdir() if entry.name not in _APP_FOLDER)
+    if unknown:
+        problems.append(f"{folder}: {unknown} are not read; an App's folder holds {SEED_FILE}, {BINDING_FILE}, "
+                        f"{POLICIES_FILE} and, for files' contents, {CATALOG_FILE}, {DATASET_FILE} and {ASSETS_DIR}/")
+    return load if "data" in load else None
 
 
 def _lifepack_apps(layout: Layout, problems: List[str],
                    workspace_info: Optional[Dict[str, Any]] = None) -> Tuple[Dict[str, Dict[str, Any]], Optional[str]]:
-    """LifePack: `environment/workspace/meta.json` names each App and its
-    seed (`data`, and optionally `binding` and `bundle`, as `env.load_seed`
-    takes them); `context/permissions.yaml` holds each App's `policies`.
-    Returns the Apps as `env.load_seed` is given them, and `virtual_now` of
-    meta.json when it states one. What meta.json says of the starting state
-    (`snapshot`, and each App's `version` and `account`) goes into
-    `workspace_info`."""
+    """LifePack: `environment/workspace/meta.json` names the starting state
+    and each App with its folder, and each folder holds the App's own task
+    data (see SEED_FILE). `context/permissions.yaml` says where each App's
+    policies are. Returns the Apps as `env.load_seed` is given them, and
+    meta.json's `simulated_time` when it states one. What meta.json says of
+    the starting state (`snapshot_id`, and each App's `version` and
+    `account_id`) goes into `workspace_info`."""
     info = workspace_info if workspace_info is not None else {}
     info.update(snapshot=None, versions={}, accounts={})
     workspace, meta_path = layout.path("workspace"), layout.path("meta")
     meta = _read_json(meta_path, problems) if meta_path.is_file() else None
     if meta is None:
         if not meta_path.is_file():
-            problems.append(f"{meta_path}: not found; it names the task's Apps and their seeds")
+            problems.append(f"{meta_path}: not found; it names the task's Apps and their folders")
         return {}, None
     if not isinstance(meta, dict):
-        problems.append(f"{meta_path}: expected an object with 'schema', 'start' and 'apps'")
+        problems.append(f"{meta_path}: expected an object with 'schema', 'start_kind' and 'apps'")
+        return {}, None
+    if meta.get("schema") == EARLIER_WORKSPACE_SCHEMA:
+        problems.append(f"{meta_path}: this is {EARLIER_WORKSPACE_SCHEMA}, the form this repository had first. The "
+                        f"Apps' data is now each App's own task data ({SEED_FILE}, {BINDING_FILE}, {POLICIES_FILE}) "
+                        f"under {WORKSPACE_SCHEMA}; docs/lifepack.md has the form")
         return {}, None
     if meta.get("schema") != WORKSPACE_SCHEMA:
         problems.append(f"{meta_path}: 'schema' must be {WORKSPACE_SCHEMA}")
-    unknown = sorted(set(meta) - {"schema", "snapshot", "start", "virtual_now", "apps"})
+    unknown = sorted(set(meta) - _META_KEYS)
     if unknown:
         problems.append(f"{meta_path}: unknown keys {unknown}")
-    if meta.get("start") != INITIAL:
-        problems.append(f"{meta_path}: 'start' must be '{INITIAL}'. A checkpoint start needs App state, clock, event "
-                        "cursor, user and agent state restored together, and Core has no operation that restores a "
-                        "snapshot; this runner starts every run from the task's seeds")
-    snapshot = meta.get("snapshot")
+    if meta.get("start_kind") != INITIAL:
+        problems.append(f"{meta_path}: 'start_kind' must be '{INITIAL}'. A checkpoint start needs App state, clock, "
+                        "event cursor, user and agent state restored together, and Core has no operation that "
+                        "restores a snapshot; this runner starts every run from the task's seeds")
+    snapshot = meta.get("snapshot_id")
     if snapshot is not None and (not isinstance(snapshot, str) or not SNAPSHOT_ID.match(snapshot)):
-        problems.append(f"{meta_path}: 'snapshot' is the id of the starting state: lowercase letters, digits, '-', "
-                        "'_' and '.'")
+        problems.append(f"{meta_path}: 'snapshot_id' is the id of the starting state: lowercase letters, digits, "
+                        "'-', '_' and '.'")
     elif snapshot is not None:
         info["snapshot"] = snapshot
+    for key in ("timezone", "restore"):
+        if meta.get(key) is not None and not isinstance(meta[key], str):
+            problems.append(f"{meta_path}: '{key}' is a text")
+    if meta.get("runtime") is not None and not isinstance(meta["runtime"], dict):
+        problems.append(f"{meta_path}: 'runtime' is a mapping (the release, Core's API, the registry)")
     listed = meta.get("apps")
     apps: Dict[str, Dict[str, Any]] = {}
-    if not isinstance(listed, dict) or not listed:
-        problems.append(f"{meta_path}: 'apps' maps each App id to {{\"seed\": \"<app>/seed.json\"}}")
-        listed = {}
+    folders: Dict[str, Path] = {}  # App id -> its folder
+    if not isinstance(listed, list) or not listed:
+        problems.append(f"{meta_path}: 'apps' is a list with one entry for each App: "
+                        '{"app_id": "<app>", "version": "<the App\'s version>", "account_id": "<account>"}')
+        listed = []
     root = workspace.resolve()
-    for app, entry in listed.items():
-        where = f"{meta_path}: apps.{app}"
-        if not isinstance(entry, dict) or not isinstance(entry.get("seed"), str) \
-                or set(entry) - {"seed", "version", "account"}:
-            problems.append(f"{where}: expected {{\"seed\": \"<path under environment/workspace>\"}}, and "
-                            "optionally 'version' and 'account'")
+    for index, entry in enumerate(listed):
+        where = f"{meta_path}: apps[{index}]"
+        if not isinstance(entry, dict) or not isinstance(entry.get("app_id"), str) or not entry["app_id"].strip() \
+                or set(entry) - {"app_id", "version", "account_id", "dir"}:
+            problems.append(f"{where}: expected {{\"app_id\": \"<app>\"}}, and optionally 'version', 'account_id' "
+                            "and 'dir' (the App's folder when it is not named after the App)")
             continue
-        for key in ("version", "account"):
+        app = entry["app_id"].strip()
+        where = f"{meta_path}: apps.{app}"
+        if app in folders:
+            problems.append(f"{where}: listed twice")
+            continue
+        for key in ("version", "account_id", "dir"):
             if key in entry and (not isinstance(entry[key], str) or not entry[key].strip()):
                 problems.append(f"{where}: '{key}' is a text")
         if isinstance(entry.get("version"), str) and entry["version"].strip():
             info["versions"][app] = entry["version"].strip()
-        path = (workspace / entry["seed"]).resolve()
-        if root not in path.parents:
-            problems.append(f"{where}: the seed '{entry['seed']}' is not under environment/workspace")
+        name = entry["dir"] if isinstance(entry.get("dir"), str) and entry["dir"].strip() else app
+        folder = workspace / name
+        folders[app] = folder
+        if root not in folder.resolve().parents:
+            problems.append(f"{where}: its folder '{name}' is not under environment/workspace")
             continue
-        if not path.is_file():
-            problems.append(f"{where}: the seed '{entry['seed']}' is not found")
+        if not folder.is_dir():
+            problems.append(f"{where}: its folder '{name}' is not found in environment/workspace")
             continue
-        seed = _read_json(path, problems)
-        if seed is None:
+        load = _app_folder(folder, problems)
+        if load is None:
             continue
-        if not isinstance(seed, dict) or not isinstance(seed.get("data"), dict):
-            problems.append(f"{path}: expected an object with 'data' (and optionally 'binding', 'bundle')")
-            continue
-        if "policies" in seed:
-            problems.append(f"{path}: 'policies' are in context/permissions.yaml, under apps.{app}")
-        unknown = sorted(set(seed) - {"data", "binding", "bundle", "policies"})
-        if unknown:
-            problems.append(f"{path}: unknown keys {unknown}")
-        apps[app] = {key: seed[key] for key in ("data", "binding", "bundle") if key in seed}
-        account = entry.get("account")
+        apps[app] = load
+        account = entry.get("account_id")
         if isinstance(account, str) and account.strip():
-            if seed["data"].get("account_id") != account:
-                problems.append(f"{where}: 'account' is {account}, and the seed's data is of the account "
-                                f"{seed['data'].get('account_id')}")
+            if load["data"].get("account_id") != account:
+                problems.append(f"{where}: 'account_id' is {account}, and the seed's data is of the account "
+                                f"{load['data'].get('account_id')}")
             else:
                 info["accounts"][app] = account
+    named = {folder.name for folder in folders.values()}
     for folder in sorted(p.name for p in workspace.iterdir() if p.is_dir()) if workspace.is_dir() else []:
-        if folder not in listed and folder != AGENT_DIR:
+        if folder not in named and folder != AGENT_DIR:
             problems.append(f"{workspace}/{folder}: not an App of meta.json (or '{AGENT_DIR}')")
 
     path = layout.path("permissions")
@@ -358,25 +456,37 @@ def _lifepack_apps(layout: Layout, problems: List[str],
             raw = {}
         if raw and raw.get("schema") != PERMISSIONS_SCHEMA:
             problems.append(f"{path}: 'schema' must be {PERMISSIONS_SCHEMA}")
-        unknown = sorted(set(raw) - {"schema", "apps"})
+        unknown = sorted(set(raw) - {"schema", "apps"} - set(_PERMISSION_NOTES))
         if unknown:
             problems.append(f"{path}: unknown keys {unknown}")
-        policies = raw.get("apps") or {}
-        if not isinstance(policies, dict):
-            problems.append(f"{path}: 'apps' maps each App id to its policies")
-            policies = {}
-        for app, policy in policies.items():
-            if app not in apps and app in listed:
-                continue  # its seed could not be read, which is reported above
-            if app not in listed:
+        given = raw.get("apps") or []
+        if not isinstance(given, list):
+            problems.append(f"{path}: 'apps' is a list with one entry for each App that has policies: "
+                            '{"app": "<app>", "policies": "environment/workspace/<app>/policies.json"}')
+            given = []
+        said = set()
+        for index, entry in enumerate(given):
+            where = f"{path}: apps[{index}]"
+            if not isinstance(entry, dict) or set(entry) != {"app", "policies"} \
+                    or not all(isinstance(entry[key], str) for key in ("app", "policies")):
+                problems.append(f"{where}: expected {{\"app\": \"<app>\", \"policies\": \"<the App's policies file>\"}}")
+                continue
+            app = entry["app"]
+            said.add(app)
+            if app not in folders:
                 problems.append(f"{path}: apps.{app}: not an App of {meta_path.name}")
-            elif not isinstance(policy, dict):
-                problems.append(f"{path}: apps.{app}: the App's policies, as env.load_seed takes them, are a mapping")
-            else:
-                apps[app]["policies"] = policy
+            elif (layout.root / entry["policies"]).resolve() != (folders[app] / POLICIES_FILE).resolve():
+                problems.append(f"{path}: apps.{app}: 'policies' names {entry['policies']}; the App's policies are "
+                                f"{(folders[app] / POLICIES_FILE).relative_to(layout.root)}")
+            elif not (folders[app] / POLICIES_FILE).is_file():
+                problems.append(f"{path}: apps.{app}: {entry['policies']} is not found")
+        for app in sorted(set(apps) - said):
+            if "policies" in apps[app]:
+                problems.append(f"{path}: apps: no entry for {app}, which has {POLICIES_FILE}; what the agent may "
+                                "do in an App is said here by naming that file")
     else:
         problems.append(f"{path}: not found; it says what the agent may do in each App (LifePack requires it)")
-    now = meta.get("virtual_now")
+    now = meta.get("simulated_time")
     return apps, now if isinstance(now, str) else None
 
 
@@ -518,9 +628,9 @@ def load_world(root: Any, task: UserTask) -> WorldSpec:
                 )
     if virtual_now is not None:
         # meta.json may state the time the seeds are at; it is the timeline's start.
-        stated = _when(virtual_now, f"{layout.name('meta')}: virtual_now", problems)
+        stated = _when(virtual_now, f"{layout.name('meta')}: simulated_time", problems)
         if stated is not None and begin is not None and stated != begin:
-            problems.append(f"{layout.name('meta')}: virtual_now {virtual_now} is not the timeline's start {start}")
+            problems.append(f"{layout.name('meta')}: simulated_time {virtual_now} is not the timeline's start {start}")
     if problems:
         raise FormatError(problems)
     return WorldSpec(apps=apps, start=start, events=events, publishers=publishers, reactions=reactions,
