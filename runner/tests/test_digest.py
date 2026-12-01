@@ -54,7 +54,7 @@ def test_check_points_out_a_task_that_starts_before_the_templates_bound_for_exte
 
 
 def test_the_infrastructure_has_one_version_number():
-    # The runner, the simulated user, their packages and the changelog's newest entry say the same.
+    # The runner, the simulated user, their packages, the changelog's newest entry and the README's badge say the same.
     import re
     from pathlib import Path
 
@@ -68,6 +68,7 @@ def test_the_infrastructure_has_one_version_number():
         "runner/pyproject.toml": re.search(r'^version = "(.+)"$', (root / "runner/pyproject.toml").read_text(), re.M).group(1),
         "user-sim/pyproject.toml": re.search(r'^version = "(.+)"$', (root / "user-sim/pyproject.toml").read_text(), re.M).group(1),
         "CHANGELOG.md": re.search(r"^## (\d+\.\d+\.\d+) ", (root / "CHANGELOG.md").read_text(), re.M).group(1),
+        "README.md": re.search(r"badge/version-(\d+\.\d+\.\d+)-", (root / "README.md").read_text()).group(1),
     }
     assert len(set(said.values())) == 1, said
     assert infra_revision()["version"] == pale_runner.__version__
