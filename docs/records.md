@@ -55,6 +55,24 @@ A run leaves two accounts of what happened in the Apps, written by two programs:
 
 It judges nothing about the agent. It answers one question: is this record what happened. A record that fails must not be graded. What it cannot see is a model that tried to act somewhere other than through the runner and reached nothing; that case is caught where it happens (see "Agents").
 
+## Where a run ended, as one file: `state`
+
+A verifier need not be this runner's. One that grades a run from where it ended, in any language, reads a single file: every App's last state and what was said. The public project's LifePack example grades so (its `tests/test_outcomes.cjs` reads the file its own adapter writes), and `pale-run state` writes that file from a record:
+
+```bash
+runner/pale-run state runs/shed-1 --out state.json
+node <package>/tasks/<task>/tests/test_outcomes.cjs state.json out/     # the task's own verifier, as it is
+```
+
+| In the file | What it is |
+| :--- | :--- |
+| `apps.<app>` | The App's snapshot as Core gave it when the run closed: `data`, `virtual_now`, the receipts, and `audit`, Core's own list of the calls made to it |
+| `chat.messages` | What the user and the agent said to each other, in order: `id`, `session`, `at` (simulated time), `role` (`user` or `assistant`), `text`. `how: notify` marks a message sent with `notify_user` while the user was away, `how: during_turn` a line the user wrote while the agent was at work |
+| `session` | The last session that ran (`id`) and all that ran, in order (`opened`) |
+| `schema`, `task_id` | `pale.state/0.1`, and the task's folder name |
+
+It holds less than the record: not the calls in the order they were made across Apps with the results the agent saw, not the time that passed inside a session, not what the simulated user's side noted of each message. A check that needs one of those is written against the record ([grading.md](grading.md)). Tried on that example (2026-11-30): its reference, replayed here on its own environment files, scored 20 of 20 with its own verifier, and doing nothing 0.
+
 ## What the model was sent: `model.jsonl`
 
 `conversation.jsonl` says what happened. It does not say what the agent's model had in front of it when it acted: the instructions, the tool definitions, how the session so far was laid out for it, what its memory gave it of earlier sessions, and where a long result was cut. `model.jsonl` keeps that, written at the moment of each exchange, so that it never has to be worked out afterwards from the rest of the record.

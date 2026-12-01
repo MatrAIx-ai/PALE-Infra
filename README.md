@@ -130,7 +130,7 @@ The agent is given neither the user's private facts nor the rubric. In a task's 
 | `grade` | grade a run (`--judge` for a judge model, `--reward` for Harbor) |
 | `diff` | what a run changed beyond another run of the task |
 | `judge sheet`, `judge agreement` | measure the judge against people |
-| `report`, `verify`, `export` | read a run (`--markdown`: as a document), check it against the Apps' audit, write rollouts |
+| `report`, `verify`, `export`, `state` | read a run (`--markdown`: as a document), check it against the Apps' audit, write rollouts, write where it ended for a verifier of the task's own |
 | `lifepack pack`, `manifest`, `evidence`, `check` | make and check task packages |
 | `lifepack coverage` | count a task's history: its distinct dates before the first session, by source |
 

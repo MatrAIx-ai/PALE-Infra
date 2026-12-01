@@ -21,6 +21,10 @@
     pale-run verify <run directory>
         Check the record against itself and against Core's own audit.
 
+    pale-run state <run directory> --out FILE
+        Write where the run ended as one file: every App's last state and what
+        was said. A verifier that grades from a state snapshot reads it.
+
     pale-run grade <run directory> [--judge PROVIDER:MODEL] [--judge-votes N]
         Grade the record against the task's rubric. `run` and `batch` do this
         themselves for a task that has one.
@@ -84,6 +88,7 @@ from pale_runner.qualify import render as qualify_render
 from pale_runner.reference import NOTHING, REFERENCE, load_references, replay, unknown_tools, validate
 from pale_runner.report import render, render_markdown
 from pale_runner.scaffold import new_task
+from pale_runner.state import StateError, write_state
 from pale_runner.verify import render as verify_render
 from pale_runner.memory import KINDS as MEMORY_KINDS
 from pale_runner.memory import OWN as MEMORY_OWN
@@ -728,6 +733,16 @@ def cmd_new(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_state(args: argparse.Namespace) -> int:
+    try:
+        made = write_state(args.run_dir, args.out)
+    except StateError as exc:
+        raise SystemExit(str(exc)) from None
+    print(f"{args.out}: the state of {', '.join(made['apps'])} at the end of the run, and "
+          f"{len(made['chat']['messages'])} messages of the conversation")
+    return 0
+
+
 def cmd_verify(args: argparse.Namespace) -> int:
     text, verified = verify_render(args.run_dir)
     print(text)
@@ -912,6 +927,12 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--brief", action="store_true", help="with --markdown: each tool result on one line, shortened")
     p.set_defaults(run=lambda a: print(render_markdown(a.run_dir, brief=a.brief) if a.markdown else render(a.run_dir),
                                        end="" if a.markdown else "\n") or 0)
+
+    p = sub.add_parser("state", help="write where a run ended as one file, for a verifier that grades from a "
+                                     "state snapshot: every App's last state and what was said")
+    p.add_argument("run_dir", help="a run's directory")
+    p.add_argument("--out", required=True, metavar="FILE", help="the file to write (JSON)")
+    p.set_defaults(run=cmd_state)
 
     p = sub.add_parser("verify", help="check a run's record against itself and against Core's audit")
     p.add_argument("run_dir", help="the directory a run was written to")
