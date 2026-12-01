@@ -64,6 +64,7 @@ from pale_user.simulator import make_simulator
 
 from pale_runner.agent import (WRITE_FIELDS_HARNESS, WRITE_FIELDS_MODEL, AccountGuard, Agent, ClaudeCodeAgent,
                                JsonLoopAgent, claude_program)
+from pale_runner import __version__
 from pale_runner.harness import BUNDLED, EXEC, CommandAgent, expand, key_missing, parse_exec
 from pale_runner.batch import SUMMARY, Job, plan, run_batch, summarize
 from pale_runner.batch import render as batch_render
@@ -774,6 +775,7 @@ task's rules alone and needs no model. Try a key first:  user-sim/pale-user mode
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(prog="pale-run", description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--version", action="version", version=f"pale-run {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)
 
     def common(p: argparse.ArgumentParser) -> None:

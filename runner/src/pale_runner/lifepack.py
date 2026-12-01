@@ -475,7 +475,7 @@ def resolved_dependencies(runtime: Any, apps: Sequence[str]) -> List[Dict[str, A
     """The runner, Core and the Apps, as they are on this machine. The
     runner's source is a remote that has its commit (infra_source), or None."""
     infra, core = infra_revision(), runtime_revision(runtime)
-    out = [{"id": "pale-infra", "kind": "runner", "revision": infra.get("commit"),
+    out = [{"id": "pale-infra", "kind": "runner", "version": infra.get("version"), "revision": infra.get("commit"),
             "modified": infra.get("modified"), "source": infra_source(infra.get("commit"))},
            {"id": "pale-runtime", "kind": "core", "version": core.get("runtime_version"),
             "revision": core.get("commit"), "source": RUNTIME_SOURCE}]
