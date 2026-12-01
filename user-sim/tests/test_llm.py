@@ -522,3 +522,19 @@ def test_a_chat_completions_server_reports_its_model(monkeypatch):
         {"message": {"content": "hi"}, "finish_reason": "stop"}]})
     assert llm.complete("s", "u") == "hi"
     assert llm.served.to_dict() == {"models": ["m-2026-01"], "also_used": [], "program": None, "effort": None}
+
+
+def test_one_server_needs_one_pair_of_variables():
+    # A relay or a server of one's own: the address and key every OpenAI client reads serve when the
+    # simulator's own are not set, so that the agent's harness and the user's model share one pair.
+    shared = {"OPENAI_BASE_URL": "https://relay.example/v1", "OPENAI_API_KEY": "sk-relay-key-123456"}
+    settings = L.resolve_settings("openai-compatible:m", shared)
+    assert (settings.base_url, settings.api_key) == ("https://relay.example/v1", "sk-relay-key-123456")
+    # Its own address wins, and a key goes only to the address it was named with.
+    own = {L.ENV_BASE_URL: "http://localhost:8000/v1", **shared}
+    settings = L.resolve_settings("openai-compatible:m", own)
+    assert settings.base_url == "http://localhost:8000/v1" and not settings.api_key
+    settings = L.resolve_settings("openai-compatible:m", {**own, L.ENV_API_KEY: "sk-local-key-123456"})
+    assert settings.api_key == "sk-local-key-123456"
+    with pytest.raises(L.LLMError, match="PALE_USER_BASE_URL is not set, nor OPENAI_BASE_URL"):
+        L.resolve_settings("openai-compatible:m", {"OPENAI_API_KEY": "sk-relay-key-123456"})

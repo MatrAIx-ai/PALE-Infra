@@ -34,6 +34,7 @@ import os
 import shlex
 import shutil
 import stat
+import sys
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
@@ -80,6 +81,54 @@ def reference_prompt(view: View, result_chars: int = 6000) -> Dict[str, str]:
 
 def _entry(item: Dict[str, Any]) -> Dict[str, Any]:
     return {key: value for key, value in item.items() if key not in _RECORD_ONLY}
+
+
+def _bundled() -> Dict[str, Callable[[], List[str]]]:
+    """The harnesses of this repository's baselines/, by name, each as the
+    command that starts it (the model's name follows `--model`)."""
+    baselines = REPOSITORY / "baselines"
+
+    def own_python(name: str, variable: str) -> List[str]:
+        # An agent with an environment of its own: beside its harness, or where its variable says.
+        folder = Path(os.environ.get(variable) or baselines / name)
+        python = folder / ".venv" / "bin" / "python"
+        if not python.is_file():
+            raise ValueError(f"{name} is not installed in {_shown(str(folder))}: run baselines/{name}/install.sh "
+                             f"(baselines/README.md)")
+        return [str(python), str(baselines / name / "harness.py")]
+
+    return {
+        "openai-tools": lambda: [sys.executable, str(baselines / "openai-tools" / "harness.py")],
+        "hermes-agent": lambda: [sys.executable, str(baselines / "hermes-agent" / "harness.py")],
+        "nanobot": lambda: own_python("nanobot", "PALE_NANOBOT"),
+    }
+
+
+BUNDLED = tuple(_bundled())  # `--agent <name>:<model>` for each
+
+
+def expand(spec: str) -> str:
+    """`<name>:<model>`, for a harness of baselines/, as the `exec:` it stands
+    for; any other spec as it is. A harness that needs more than the model's
+    name (its own options) is written out with `exec:`. Raises ValueError
+    when the harness is not installed."""
+    name, colon, model = spec.strip().partition(":")
+    if name not in BUNDLED or not colon:
+        return spec
+    if not model.strip():
+        raise ValueError(f"{name}: needs a model's name, as {name}:<model>")
+    return EXEC + shlex.join([*_bundled()[name](), "--model", model.strip()])
+
+
+def key_missing(spec: str) -> Optional[str]:
+    """What to tell someone who named a harness of baselines/ and has not set
+    the key it reads, or None. Said before a run starts: without it every
+    turn would fail, one after the other, and the run would end ungraded."""
+    name = spec.strip().partition(":")[0]
+    if name in BUNDLED and not os.environ.get("OPENAI_API_KEY", "").strip():
+        return (f"{name} reads its key from OPENAI_API_KEY, which is not set (and its server's address from "
+                "OPENAI_BASE_URL, when the server is not OpenAI's). `pale-run run --help` lists what each agent reads")
+    return None
 
 
 def turn_request(view: View, result_chars: int = 6000) -> Dict[str, Any]:

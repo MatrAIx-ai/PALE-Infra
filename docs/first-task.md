@@ -95,7 +95,9 @@ Described in [running.md](running.md); the models and their keys in the [user si
 
 ```sh
 user-sim/pale-user model-check --model PROVIDER:MODEL      # first, with any new key
-runner/pale-run run tasks/<name> --agent PROVIDER:MODEL --user PROVIDER:MODEL --out runs/<name>-1
+export OPENAI_API_KEY=...        # and OPENAI_BASE_URL for a relay or a server of your own
+runner/pale-run run tasks/<name> --agent openai-tools:<model> --out runs/<name>-1                         # the user by the task's rules
+runner/pale-run run tasks/<name> --agent openai-tools:<model> --user PROVIDER:<model> --out runs/<name>-2   # a model as the user
 runner/pale-run report runs/<name>-1
 ```
 

@@ -147,7 +147,7 @@ Which model plays the user, and which reviews, is up to whoever runs the simulat
 | Claude | `anthropic:<model>` | `ANTHROPIC_API_KEY` | official SDK |
 | OpenAI | `openai:<model>` | `OPENAI_API_KEY` | Chat Completions |
 | Gemini | `gemini:<model>` | `GEMINI_API_KEY` | Interactions API |
-| Self-hosted open model | `openai-compatible:<model>` | `PALE_USER_BASE_URL`, and `PALE_USER_API_KEY` if the server wants one | Chat Completions, as served by vLLM, Ollama, llama.cpp and similar |
+| A relay, or a self-hosted open model | `openai-compatible:<model>` | `PALE_USER_BASE_URL`, and `PALE_USER_API_KEY` if the server wants one; without that address, `OPENAI_BASE_URL` and `OPENAI_API_KEY`, so that one server needs one pair of variables. A key is sent only to the address it was named with | Chat Completions, as served by vLLM, Ollama, llama.cpp and similar |
 | Claude, without a key | `claude-code:<model>` | nothing if a current `claude` is on `PATH`; otherwise `PALE_USER_CLAUDE_BIN` | a signed-in Claude Code program, started once per call with no tools |
 
 Optional settings:

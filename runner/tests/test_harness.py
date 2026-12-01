@@ -363,3 +363,39 @@ def test_a_result_with_a_number_that_is_not_json_is_no_result(harness):
             read_result(line)
         with pytest.raises(LLMError, match="returned no result"):
             harness([["raw", line]], lambda n, a: {})
+
+
+def test_a_harness_of_this_repository_is_named_by_its_name(tmp_path, monkeypatch, capsys):
+    from pale_runner.cli import main
+    from pale_runner.harness import BUNDLED, EXEC, expand
+
+    baselines = Path(__file__).resolve().parents[2] / "baselines"
+    assert set(BUNDLED) == {"openai-tools", "hermes-agent", "nanobot"}
+    # The short name is the `exec:` it stands for, and the agent is the same program.
+    agent = _agent(expand("openai-tools:gpt-x"), "auto")
+    assert isinstance(agent, CommandAgent)
+    assert agent.command == [sys.executable, str(baselines / "openai-tools" / "harness.py"), "--model", "gpt-x"]
+    assert agent.name.startswith(EXEC) and agent.name.endswith("baselines/openai-tools/harness.py --model gpt-x")
+    assert _agent(expand("hermes-agent:m"), "auto").command[1] == str(baselines / "hermes-agent" / "harness.py")
+    # Anything else is left as it is written.
+    for spec in ("exec:python h.py", "openai:gpt-x", "claude-code:claude-x", "nanobot"):
+        assert expand(spec) == spec
+    # A whole agent that is not installed says how to install it, before anything is started.
+    monkeypatch.setenv("PALE_NANOBOT", str(tmp_path / "nowhere"))
+    with pytest.raises(ValueError, match=r"nanobot is not installed in .*: run baselines/nanobot/install.sh"):
+        expand("nanobot:m")
+    with pytest.raises(SystemExit, match="nanobot is not installed"):
+        main(["run", str(TASK), "--agent", "nanobot:m", "--out", str(tmp_path / "run")])
+    with pytest.raises(SystemExit, match="needs a model's name"):
+        main(["batch", str(TASK), "--agent", "openai-tools:", "--out", str(tmp_path / "batch")])
+    # Its key not set is said at once, not found out turn after turn by a run that ends ungraded.
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    with pytest.raises(SystemExit, match="openai-tools reads its key from OPENAI_API_KEY, which is not set"):
+        main(["run", str(TASK), "--agent", "openai-tools:gpt-x", "--out", str(tmp_path / "run")])
+    assert not (tmp_path / "run").exists() and not (tmp_path / "batch").exists()
+    # With an installed one, the folder named by its variable is where its interpreter is.
+    python = tmp_path / "there" / ".venv" / "bin" / "python"
+    python.parent.mkdir(parents=True)
+    python.write_text("")
+    monkeypatch.setenv("PALE_NANOBOT", str(tmp_path / "there"))
+    assert _agent(expand("nanobot:m"), "auto").command[:2] == [str(python), str(baselines / "nanobot" / "harness.py")]
