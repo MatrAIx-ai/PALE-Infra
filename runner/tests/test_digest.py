@@ -31,7 +31,7 @@ def test_the_digest_changes_with_what_a_run_reads_and_not_with_the_rest(tmp_path
 
 def test_the_infrastructure_names_its_commit():
     found = infra_revision()
-    assert set(found) == {"commit", "modified"}
+    assert set(found) == {"version", "commit", "modified"}
     assert found["commit"] is None or len(found["commit"]) == 40
 
 
@@ -51,3 +51,23 @@ def test_check_points_out_a_task_that_starts_before_the_templates_bound_for_exte
     assert bound(author_notes(task, spec, [])) == []  # shed starts in 2027
     early = {name: dataclasses.replace(info, at="2025-06-01T09:00:00-05:00") for name, info in task.sessions.items()}
     assert bound(author_notes(dataclasses.replace(task, sessions=early), spec, []))
+
+
+def test_the_infrastructure_has_one_version_number():
+    # The runner, the simulated user, their packages and the changelog's newest entry say the same.
+    import re
+    from pathlib import Path
+
+    import pale_runner
+    import pale_user
+
+    root = Path(__file__).resolve().parents[2]
+    said = {
+        "pale_runner": pale_runner.__version__,
+        "pale_user": pale_user.__version__,
+        "runner/pyproject.toml": re.search(r'^version = "(.+)"$', (root / "runner/pyproject.toml").read_text(), re.M).group(1),
+        "user-sim/pyproject.toml": re.search(r'^version = "(.+)"$', (root / "user-sim/pyproject.toml").read_text(), re.M).group(1),
+        "CHANGELOG.md": re.search(r"^## (\d+\.\d+\.\d+) ", (root / "CHANGELOG.md").read_text(), re.M).group(1),
+    }
+    assert len(set(said.values())) == 1, said
+    assert infra_revision()["version"] == pale_runner.__version__

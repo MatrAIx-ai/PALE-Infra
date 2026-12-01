@@ -335,7 +335,7 @@ def test_a_whole_run(tmp_path, task, spec):
     # The record names the task as it was run, this repository's commit, and who answered.
     from pale_runner.world import task_digest
     assert result["task_sha256"] == task_digest(task.root) and len(result["task_sha256"]) == 64
-    assert set(result["infra"]) == {"commit", "modified"}
+    assert set(result["infra"]) == {"version", "commit", "modified"} and result["infra"]["version"]
     assert result["served"]["agent"] == {"models": [], "also_used": [], "program": None, "effort": None}
 
 

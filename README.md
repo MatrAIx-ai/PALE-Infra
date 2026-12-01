@@ -135,7 +135,7 @@ Each of these checks a checkout with one command, on a machine with Docker ([doc
 | [faq.md](docs/faq.md) | What goes wrong most often |
 | [STATUS.md](STATUS.md) | What exists, how each part was checked, and what waits for a decision |
 
-All pages are listed in the [documentation index](docs/README.md).
+All pages are listed in the [documentation index](docs/README.md). What changed from one version to the next is in the [changelog](CHANGELOG.md); `pale-run --version` says which one you have.
 
 ## 🗺️ How it fits together
 

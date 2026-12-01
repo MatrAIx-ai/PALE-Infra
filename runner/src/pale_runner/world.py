@@ -156,11 +156,13 @@ def task_digest(task_root: Any) -> str:
 
 
 def infra_revision() -> Dict[str, Any]:
-    """The commit of this repository that made the run, and whether the code
-    of the runner or the simulated user differed from it (`modified`). Both
-    None outside a git checkout."""
+    """What made the run: the version of this infrastructure, the commit of
+    this repository, and whether the code of the runner or the simulated user
+    differed from that commit (`modified`). The last two are None outside a
+    git checkout."""
+    from pale_runner import __version__
     root = LOCK.parent.parent
-    out: Dict[str, Any] = {"commit": None, "modified": None}
+    out: Dict[str, Any] = {"version": __version__, "commit": None, "modified": None}
     try:
         done = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True, text=True, timeout=10)
         if done.returncode == 0:

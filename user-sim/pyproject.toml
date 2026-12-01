@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pale-user"
-version = "0.1.0"
+version = "0.2.0"
 description = "User simulator for Personal Agents' Last Exam (minimal version)"
 requires-python = ">=3.10"
 dependencies = [

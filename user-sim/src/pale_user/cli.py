@@ -25,6 +25,7 @@ import sys
 from pathlib import Path
 from typing import List, Optional
 
+from pale_user import __version__
 from pale_user.llm import LLMError, check_model, make_llm
 from pale_user.interfaces import EVENT_KINDS, EVENT_MESSAGE, RESULT_MESSAGE, AgentEvent, FixedClock
 from pale_user.layout import Layout, read_yaml
@@ -539,6 +540,7 @@ def cmd_model_check(args: argparse.Namespace) -> int:
 
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(prog="pale-user", description=__doc__.split("\n\n")[0])
+    parser.add_argument("--version", action="version", version=f"pale-user {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)
 
     def common(p: argparse.ArgumentParser, model: bool = True) -> None:
