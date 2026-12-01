@@ -1,6 +1,6 @@
 # PALE-Infra 🧭
 
-[![LifePack 1.0](https://img.shields.io/badge/tasks-LifePack%201.0-blue)](docs/lifepack.md)
+[![version 0.2.0](https://img.shields.io/badge/version-0.2.0-brightgreen)](CHANGELOG.md) [![LifePack 1.0](https://img.shields.io/badge/tasks-LifePack%201.0-blue)](docs/lifepack.md)
 
 The infrastructure of [Personal Agents' Last Exam](https://github.com/MatrAIx-ai/Personal-Agents-Last-Exam) (PALE). It runs a personal-agent task over days of simulated time, plays the user, keeps the Apps on the task's clock, grades the run, and packs the task in LifePack, the project's delivery format.
 
