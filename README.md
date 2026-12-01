@@ -4,6 +4,99 @@
 
 The infrastructure of [Personal Agents' Last Exam](https://github.com/MatrAIx-ai/Personal-Agents-Last-Exam) (PALE). It runs a personal-agent task over days of simulated time, plays the user, keeps the Apps on the task's clock, grades the run, and packs the task in LifePack, the project's delivery format.
 
+## 🚀 Five minutes to a first run
+
+You need Python 3.10 or later, Node.js 18 or later, and git.
+
+```sh
+./setup.sh                               # the Python environment, the pinned public runtime, a check of the sample tasks
+runner/pale-run validate tasks/shed      # no model, no key: the task's solutions replayed on the real Apps and graded
+```
+
+Now with a model as the agent. Keys are read from the environment, and from nowhere else.
+
+```sh
+export OPENAI_API_KEY=...                # and OPENAI_BASE_URL=... for a relay or a server of your own
+runner/pale-run run tasks/shed --agent openai-tools:gpt-4.1 --out runs/shed-1
+runner/pale-run report runs/shed-1 --markdown --brief      # the whole run, written to be read
+```
+
+That is a whole run: two sessions a day apart, another person who answers the agent after a while, a user who answers by the task's rules, and a grade. `runner/pale-run verify runs/shed-1` checks the record against the Apps' own audit. A turn the model's server did not answer is a fault of the run, said as such and never scored as the agent's.
+
+| To have | Write |
+| :--- | :--- |
+| Any model behind the OpenAI API, a relay, or a server of your own | `--agent openai-tools:<model>` |
+| Claude through a signed-in Claude Code program, with no key | `--agent claude-code:<model>` |
+| A model as the user too, in place of the task's rules | add `--user PROVIDER:<model>` |
+| A whole personal agent with its own memory | `--agent hermes-agent:<model> --memory own`, or `nanobot:<model>` ([baselines/](baselines/README.md)) |
+| Your own agent | `--agent exec:<command>` ([docs/agent-interface.md](docs/agent-interface.md)) |
+
+`runner/pale-run run --help` lists every name and the variable its key is read from; `user-sim/pale-user model-check --model PROVIDER:<model>` tries a key with one small request.
+
+## 🧭 Find your way
+
+### ✍️ You write tasks
+
+A task is a folder: who the person is, what happens over the days, what each App holds at the start, and how a run is scored. You start from one that already runs and change one part at a time; every check takes seconds and needs no model.
+
+```sh
+runner/pale-run new tasks/<name>              # 1. a whole task that runs as it stands
+runner/pale-run check tasks/<name> --all      # 2. after each part you change: every check, and which file to fix
+runner/pale-run run tasks/<name> --agent openai-tools:<model> --out runs/<name>-1     # 3. a run with a model
+```
+
+| In your proposal | In the task's folder |
+| :--- | :--- |
+| The persona, and what the user knows, allows and objects to | `context/user/` |
+| The story over time: sessions, what arrives between them, who answers the agent | `instruction.md`, `context/timeline.yaml` |
+| The records each App starts with | `environment/workspace/<app>/`: the App's own `seed.json`, `binding.json`, `policies.json` |
+| The rubric: forbidden and expected items | `tests/rubrics.yaml`, with a check for each item in `tests/test_outcomes.py` |
+| The hint; the reference solution, accepted alternatives and controls | `tests/hints.md`, `solution/` |
+
+[docs/first-task.md](docs/first-task.md) takes you through each part.
+
+The user answers by the rules you wrote, the same way every time, unless you name a model for them (`--user`). A model as the user speaks as a person would within those rules: what must never be said, and when the user stays silent, is yours to write down ([docs/task-user.md](docs/task-user.md)).
+
+**You already have a package in the form of the project's LifePack example.** Most of it is read here as it is:
+
+- `environment/workspace/` and `context/permissions.yaml` load unchanged: an App's folder is the App's own task data, the same files the environment's Apps ship.
+- Your verifier grades runs made here, in whatever language it is written: `pale-run state <run> --out state.json` writes where a run ended (every App's last state and what was said) as one file for it to read ([docs/records.md](docs/records.md)).
+- To add: the user's files for a simulated user, the timeline in this runner's form, and the reference as a list of calls ([docs/task-format.md](docs/task-format.md)).
+
+**What the project asks you to hand in, and the command that makes it.**
+
+| The project asks for | Command |
+| :--- | :--- |
+| The reference passes, doing nothing fails, wrong and partial ways are scored as you say | `pale-run validate` |
+| Runs of each designated model without the hint, five recommended | `pale-run batch <task> --agent ... --runs 5` |
+| A hinted run with every point | `pale-run run <task> --hint ...` |
+| No pass and a mean score under the threshold, for each model | `pale-run qualify <batch>` |
+| The history's distinct dates | `pale-run lifepack coverage <task>` |
+| The package, its file hashes and its run evidence | `pale-run lifepack pack`, `manifest`, `evidence`, `check` |
+| The run through Harbor, with the answers kept from the agent | `TASK=tasks/<name> docker/harbor-check.sh` ([docs/harbor.md](docs/harbor.md)) |
+
+Tasks are proposed and handed in at the [project's repository](https://github.com/MatrAIx-ai/Personal-Agents-Last-Exam).
+
+### 🤖 You bring an agent
+
+Any harness can be the agent under test. It runs as a program, once per turn: it reads one JSON turn, reaches the task's tools through MCP, and answers with one JSON line ([docs/agent-interface.md](docs/agent-interface.md)). It sees the task's tools and nothing else of the task. The working harnesses in [baselines/](baselines/README.md) are there to copy from:
+
+- two loops around a model's API (the OpenAI API's tool calling, and the Claude Agent SDK);
+- two whole personal agents as their projects ship them, nanobot and Hermes Agent, each with its own memory.
+
+`--memory` chooses what an agent is shown of earlier sessions: everything, nothing, retrieval, a memory system from the literature, or its own ([docs/memory.md](docs/memory.md)).
+
+### 🧩 You build an App
+
+Apps are built and verified in the [project's repository](https://github.com/MatrAIx-ai/Personal-Agents-Last-Exam/blob/main/docs/app-contribution.md). The runner starts whatever Apps a runtime lists in its registry, and gives each App its own task data, untouched. To try your App in a task, point `--runtime` at a runtime checkout that holds it ([runner/README.md](runner/README.md)).
+
+### 🐳 You run it for the record
+
+Each of these checks a checkout with one command, on a machine with Docker ([docker/README.md](docker/README.md), [docs/harbor.md](docs/harbor.md)):
+
+- `docker/check.sh` covers the test suites, offline validation and isolated runs;
+- `docker/harbor-check.sh` runs a task through Harbor, where the harness under test cannot read the task; with `AGENTS="nanobot hermes-agent"`, also with these agents installed in the image.
+
 ## ✨ What it does
 
 - 🗓️ **Tasks over days of simulated time.** Several sessions share one timeline. A session is opened by the user, by a schedule, by an event, or by the agent itself through a wake-up it set. The Apps of the project's public runtime (Mail, Calendar, Messages, Notes, Tasks, Contacts, Files) keep the task's clock.
@@ -28,52 +121,6 @@ The infrastructure of [Personal Agents' Last Exam](https://github.com/MatrAIx-ai
 - 📦 **Delivery in LifePack, runs in Harbor.**
   - Tasks are packed and checked in LifePack 1.0, with the evidence of their runs.
   - In [Harbor](docs/harbor.md), the runner is the agent, and the harness under test cannot read the task.
-
-## 🚀 Quick start
-
-You need Python 3.10 or later, Node.js 18 or later, and git.
-
-```sh
-./setup.sh    # the Python environment, the pinned public runtime, and a check of the sample tasks
-```
-
-**👀 See it work, with no model and no key.**
-
-```sh
-runner/pale-run validate tasks/shed               # replay the task's solutions on the real Apps and grade them
-user-sim/pale-user chat tasks/shed -s session-1   # play the agent yourself, against the simulated user
-```
-
-**✍️ Write a task.** Start from a template that already runs, then make it yours one part at a time, and check after each part.
-
-```sh
-runner/pale-run new tasks/<name>
-user-sim/pale-user check tasks/<name> && user-sim/pale-user selftest tasks/<name>   # the user's side
-runner/pale-run check tasks/<name>      # the Apps and the timeline
-runner/pale-run validate tasks/<name>   # the rubric against the solutions
-runner/pale-run check tasks/<name> --all   # all four at once, and which files to fix
-```
-
-[docs/first-task.md](docs/first-task.md) goes from there to runs with models and a LifePack package. Tasks are proposed and handed in at the [project's repository](https://github.com/MatrAIx-ai/Personal-Agents-Last-Exam).
-
-**🤖 Run models, or plug in your own agent.** Keys are read from the environment.
-
-```sh
-runner/pale-run run tasks/shed --agent PROVIDER:MODEL --user PROVIDER:MODEL --out runs/shed-1
-runner/pale-run report runs/shed-1 --markdown --brief   # the whole run, written to be read
-```
-
-Any harness can be the agent under test. It runs as a program, once per turn: it reads one JSON turn, reaches the task's tools through MCP, and answers with one JSON line (`--agent exec:<command>`). See [docs/agent-interface.md](docs/agent-interface.md) and the working harnesses in [baselines/](baselines/README.md):
-- two loops around a model's API (the Claude Agent SDK, and the OpenAI API's tool calling);
-- two whole personal agents, nanobot and Hermes Agent, each with its own memory (`--memory own`).
-
-`--memory` chooses what an agent is shown of earlier sessions ([docs/memory.md](docs/memory.md)).
-
-**🧩 Build an App.** Apps are built and verified in the [project's repository](https://github.com/MatrAIx-ai/Personal-Agents-Last-Exam/blob/main/docs/app-contribution.md). The runner starts whatever Apps a runtime lists in its registry. To try your App in a task, point `--runtime` at a runtime checkout that holds it ([runner/README.md](runner/README.md)).
-
-**🐳 Containers and Harbor.** Each of these checks a checkout with one command, on a machine with Docker ([docker/README.md](docker/README.md), [docs/harbor.md](docs/harbor.md)):
-- `docker/check.sh` covers the test suites, offline validation and isolated runs;
-- `docker/harbor-check.sh` runs a task through Harbor; with `AGENTS="nanobot hermes-agent"`, also with these agents installed in the image.
 
 ## 📚 Documentation
 
@@ -162,48 +209,12 @@ Add `--help` after any command to see its options.
 
 ## 📈 Progress
 
-`[x]` means built and covered by tests; "first version" means it works within the limits its documents state. `[ ]` means not built, or not yet shown. [STATUS.md](STATUS.md) says how each was checked.
+Everything above is built and covered by tests; [STATUS.md](STATUS.md) says how each part was checked, and what waits for a decision by the project. Not built, or not yet shown:
 
-**Runner**
-- [x] Multi-session tasks on the public runtime: the timeline, the clocks, and a whole record of the run
-- [x] Conversations from before the task, which both sides start with
-- [x] Events that depend on what the agent did, and scripted replies of other people over several turns (first version)
-- [x] Time passing inside a session; wake-ups the agent sets itself; a line the user writes while the agent works (first version)
-- [x] A later session's opening or the user's goal, and an early end, decided by what the agent did (first version)
-- [x] Calls to the Apps that fail on purpose, chosen by the seed, to test robustness to an unreliable service
-- [ ] Another person played by a model
-- [ ] A start from a saved state (needs a restore in Core)
-
-**Agent under test**
-- [x] A reference harness: native tool calling for Claude models, and a step-by-step loop for any model
-- [x] Any harness plugged in as a program: tools through MCP, one JSON turn in and one out (`--agent exec:`); baselines with the Claude Agent SDK and with the OpenAI API's tool calling
-- [x] Memory between sessions, and a budget for a run. Memory baselines: full context, transcripts, none, FIFO, RAG, Mem0, A-Mem, LightMem without its sensory module, and the agent's own
-- [x] Runs with Claude, GPT, Gemini and DeepSeek models: twelve models, a few runs per task (first runs)
-- [x] Whole personal agents plugged in as they ship, with their own memory (`--memory own`): nanobot and Hermes Agent, also through Harbor in a task's image (first runs)
-- [ ] Advanced harness methods plugged in for comparison
-
-**Simulated user**
-- [x] A model plays the user, and code checks every message before it is sent
-- [x] Memory across sessions; a memory that fades with simulated time (off by default); what the user does when asked again
-- [x] The user sees their own Apps; reply delays; approvals given for some sessions and withdrawn in later ones
-- [x] How much the agent asks of the user, asks again what it was already told, and contacts them on its own, counted in every run; a user who runs out of patience with it
-- [x] The user's messages compared with real users' messages, on the surface (a first measurement)
-- [ ] The user acting in their Apps (Core has no identity for the user yet)
-- [ ] How human the user reads, tested with people
-
-**Grading**
-- [x] Rubrics checked by code and by a judge model; several votes, or a panel of judge models
-- [x] Reference solutions, accepted alternatives and controls, replayed on the real Apps
-- [x] The project's difficulty thresholds; how steady an agent is (pass^k); what a run changed beyond the reference
-- [ ] The judge model chosen, and its error rate known (a blind sheet for people is ready)
-
-**Packages and runs**
-- [x] Tasks in LifePack 1.0: read, packed, checked, given their evidence, and rewarded as Harbor reads it (first version)
-- [x] A run's record checked against Core's own audit; rollouts for analysis and training; a run written as a document to read
-- [x] Batches, resume, and tests on every push
-- [x] Runs through Harbor that keep the answers from the agent: the runner as Harbor's agent, and each task's environment definition, run with Harbor 0.27.0 and Docker
-- [ ] The model's reasoning in the record
-- [ ] A first accepted PALE task run from package to score
+- another person played by a model; a start from a saved state (needs a restore in Core); the user acting in their Apps (Core has no identity for the user yet);
+- the judge model chosen, and its error rate known; how human the user reads, tested with people;
+- the model's reasoning in the record;
+- a first accepted PALE task run from package to score.
 
 ## 💬 Issues and pull requests
 
