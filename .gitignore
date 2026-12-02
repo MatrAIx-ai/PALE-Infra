@@ -25,9 +25,5 @@ run.jsonl
 # Reports of docker/check.sh
 docker-check-*/
 
-# Hermes Agent as baselines/hermes-agent/install.sh installs it
-/baselines/hermes-agent/src/
-/baselines/hermes-agent/home/
-
 # The task demo/offer-start-date/assemble.sh puts together from the public project's package
 /tasks/offer-start-date/

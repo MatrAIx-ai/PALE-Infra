@@ -24,8 +24,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 OLD = ("examples/tasks", "user-sim/.venv", "user-sim/docs", "docs/format.md", "runner/setup.sh")
 SKIP_DIRS = {".git", ".upstream", ".venv", "__pycache__", ".pytest_cache", "Personal-Agents-Last-Exam", "runs", "node_modules"}
-# Another project installed below this one, with documents of its own (baselines/hermes-agent/install.sh).
-SKIP_BELOW = ("baselines/hermes-agent/src", "baselines/hermes-agent/home")
+# Folders below this one that hold another project, with documents of its own: none now.
+SKIP_BELOW: tuple = ()
 # Paths a script of this repository makes, which the documents name in commands that come after it.
 MADE = ("tasks/offer-start-date",)  # demo/offer-start-date/assemble.sh
 # What a path of this repository can start with: its top-level files and folders.

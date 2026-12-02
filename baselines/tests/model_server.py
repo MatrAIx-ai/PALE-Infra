@@ -1,7 +1,7 @@
 """A model for tests of harnesses that are whole programs: a local server that
 speaks the OpenAI Chat Completions API and answers as a test tells it to.
 
-A real harness (nanobot, Hermes Agent) is pointed at it in place of a model
+A real harness (nanobot) is pointed at it in place of a model
 provider, so that a run goes through the harness's own loop, its MCP client
 and its memory, and comes out the same every time, with no key and no network.
 
@@ -14,7 +14,7 @@ and its memory, and comes out the same every time, with no key and no network.
 named as the App names it (`messages.send`) and found by the end of its name
 with only letters and digits compared, since each harness names MCP tools its
 own way (`mcp_pale_messages_send`, `mcp__pale__messages__send`). A harness
-that shows the model a tool only through a bridge (Hermes's `tool_call`, with
+that shows the model a tool only through a bridge (a `tool_call` tool, with
 the tools listed in the description of `tool_search`) is called through it. Helpers
 read a request as a test needs it: `system`, `said` (the last user message),
 `results` (the tool results since it), `tool_names`, `offers`.
@@ -138,7 +138,7 @@ class ModelServer:
             def do_POST(self) -> None:  # noqa: N802
                 request = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0)) or 0) or b"{}")
                 if not self.path.endswith("/chat/completions"):
-                    # A harness asking the server what it is (Hermes asks an Ollama question): not the model's.
+                    # A harness asking the server what it is (some ask an Ollama question): not the model's.
                     outer.other.append(self.path)
                     return self._json(404, {"error": {"message": f"no {self.path} here"}})
                 outer.requests.append(request)

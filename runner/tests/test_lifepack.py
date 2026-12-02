@@ -118,7 +118,7 @@ def _second_without_opening(data):
 
 @pytest.mark.parametrize("change, problem", [
     (lambda d: (d / "task.toml").write_text((d / "task.toml").read_text() + '\n[[steps]]\nname = "session-1"\n'),
-     "a LifePack task has no [[steps]]"),
+     "a LifePack task's [[steps]] are its sessions in context/timeline.yaml, in order, one each"),
     (lambda d: _edit_yaml(d / "context/timeline.yaml", _first_with_opening),
      "its opening is instruction.md, not 'opening'"),
     (lambda d: _edit_yaml(d / "context/timeline.yaml", _second_without_opening),

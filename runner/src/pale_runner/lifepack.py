@@ -140,6 +140,32 @@ cp "$run/grade.json" "$out/grade.json"
 """
 
 
+# A task that Harbor runs a session a step (`steps`, below; docs/harbor.md). Harbor verifies after every
+# step, and its oracle solves every step: only the last step's of each is the task's.
+STEPS_REWARD = "final"
+STEP_INSTRUCTION = """Session {session} of this task ({opened}, at {at}).
+
+This text is not what the agent is told. PALE's runner, in the task's
+environment, plays the session: what the user says to open it and answers in
+it, the Apps, the time. It tells the agent each turn. Run the task with
+PALE's agent for Harbor, which also runs Harbor's own agents on it
+(harbor-agent/, docs/harbor.md in PALE-Infra).
+"""
+STEP_TEST_SH = """#!/usr/bin/env bash
+# A session that is not the task's last: nothing is graded yet. The task's
+# reward is the last step's, from tests/test.sh (task.toml,
+# multi_step_reward_strategy). What is written here says the session was held.
+set -euo pipefail
+out="${PALE_VERIFIER_DIR:-/logs/verifier}"
+mkdir -p "$out"
+echo '{"session": 1}' > "$out/reward.json"
+"""
+STEP_SOLVE_SH = """#!/usr/bin/env bash
+# Nothing to do in this step: the reference is replayed whole, every session
+# of it, in the task's last step (solution/solve.sh).
+exit 0
+"""
+
 HARBOR_ENV = {"verifier": {"PALE_TASK": "/task", "PALE_RUN_DIR": "/logs/agent/pale"},
               "solution": {"PALE_TASK": "/task", "PALE_OUT": "/logs/agent/pale"}}
 
@@ -154,6 +180,63 @@ def harbor_problems(raw_toml: Dict[str, Any]) -> List[str]:
         if wrong:
             out.append(f"[{table}.env] needs {', '.join(wrong)} (docs/harbor.md)")
     return out
+
+
+def steps(task_dir: Any, out_dir: Any) -> Dict[str, Any]:
+    """Write the task at `task_dir` to `out_dir` as one Harbor runs a session
+    a step: the same task, with a step in task.toml for each session its
+    author wrote, in order, and the files Harbor reads for a step. It is made,
+    not kept: a task has one form, and this one follows from it.
+
+    The runner still plays the whole task, in the task's environment, across
+    the steps (harbor-agent/). Every step but the last has a verifier that
+    grades nothing and a solution that does nothing; the last has the task's
+    own, so the reward is the task's and the oracle replays the reference
+    once. Raises LifePackError when `out_dir` holds anything, or the task
+    already has steps."""
+    task_dir, out_dir = Path(task_dir), Path(out_dir)
+    if out_dir.exists() and any(out_dir.iterdir()):
+        raise LifePackError(f"{out_dir} is not empty: the task with steps is written to a folder of its own")
+    try:
+        task = load_task(task_dir)
+    except FormatError as exc:
+        raise LifePackError(f"{task_dir}: {exc}") from exc
+    toml = (task_dir / "task.toml").read_text(encoding="utf-8")
+    raw = tomllib.loads(toml)
+    if raw.get("steps") or "multi_step_reward_strategy" in raw:
+        raise LifePackError(f"{task_dir}/task.toml has steps already: give the task as its author wrote it")
+    if harbor_problems(raw):
+        raise LifePackError(f"{task_dir}/task.toml: " + "; ".join(harbor_problems(raw)))
+    names = list(task.sessions)
+    lines = toml.rstrip("\n").split("\n")
+    # A key of the document itself comes before its first table.
+    first = next((index for index, line in enumerate(lines) if line.lstrip().startswith("[")), len(lines))
+    lines[first:first] = ["# A session a step (pale-run lifepack steps). The task's reward is the last step's.",
+                          f'multi_step_reward_strategy = "{STEPS_REWARD}"', ""]
+    lines += ["", "# One step for each session, in order. The runner plays the task across them."]
+    for name in names:
+        lines += ["[[steps]]", f'name = "{name}"', ""]
+    written = "\n".join(lines)
+    made = tomllib.loads(written)
+    if [step["name"] for step in made["steps"]] != names or made["multi_step_reward_strategy"] != STEPS_REWARD:
+        raise LifePackError(f"{task_dir}/task.toml: the steps could not be added to it")
+    shutil.copytree(task_dir, out_dir, dirs_exist_ok=True,
+                    ignore=shutil.ignore_patterns("__pycache__", ".pytest_cache", ".DS_Store", "steps"))
+    (out_dir / "task.toml").write_text(written, encoding="utf-8")
+    for name in names:
+        session = task.sessions[name]
+        folder = out_dir / "steps" / name
+        folder.mkdir(parents=True)
+        (folder / "instruction.md").write_text(STEP_INSTRUCTION.format(
+            session=name, at=session.at or "a time the task's timeline gives",
+            opened="opened by the user" if session.opened_by == "user" else f"opened by {session.opened_by}"),
+            encoding="utf-8")
+        if name != names[-1]:
+            for part, text in (("tests/test.sh", STEP_TEST_SH), ("solution/solve.sh", STEP_SOLVE_SH)):
+                (folder / part).parent.mkdir()
+                (folder / part).write_text(text, encoding="utf-8")
+                (folder / part).chmod(0o755)
+    return {"task": str(out_dir), "steps": names}
 
 
 def _dump_yaml(data: Any) -> str:

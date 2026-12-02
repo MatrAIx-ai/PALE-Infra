@@ -57,7 +57,10 @@ class Layout:
     @classmethod
     def of(cls, root: Any) -> "Layout":
         root = Path(root)
-        lifepack = (root / "instruction.md").is_file() and not (root / "steps").is_dir()
+        # A LifePack task has its instruction at its top; the draft layout has one in each session's
+        # folder under steps/ and none there. A LifePack task written for Harbor to run a session a
+        # step (`pale-run lifepack steps`) has both, and is a LifePack task.
+        lifepack = (root / "instruction.md").is_file()
         return cls(kind=LIFEPACK if lifepack else DRAFT, root=root)
 
     @property

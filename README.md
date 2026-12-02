@@ -1,8 +1,13 @@
 # PALE-Infra 🧭
 
-[![version 0.2.0](https://img.shields.io/badge/version-0.2.0-brightgreen)](CHANGELOG.md) [![LifePack 1.0](https://img.shields.io/badge/tasks-LifePack%201.0-blue)](docs/lifepack.md)
+[![version 0.3.0](https://img.shields.io/badge/version-0.3.0-brightgreen)](CHANGELOG.md) [![LifePack 1.0](https://img.shields.io/badge/tasks-LifePack%201.0-blue)](docs/lifepack.md)
 
 The infrastructure of [Personal Agents' Last Exam](https://github.com/MatrAIx-ai/Personal-Agents-Last-Exam) (PALE). It runs a personal-agent task over days of simulated time, plays the user, keeps the Apps on the task's clock, grades the run, and packs the task in LifePack, the project's delivery format.
+
+One runner, two ways to run a task:
+
+- **On your machine**, with no Docker: the runner by itself. This is how a task is written and an agent tried.
+- **Through [Harbor](docs/harbor.md)**, for the record: Harbor is the shell and the runner is the engine inside it. Harbor builds the task's image, starts the agent and runs the verifier; the runner plays the sessions, the simulated user and the Apps, and writes the record. The agent under test can be one of Harbor's own.
 
 ## 🚀 Five minutes to a first run
 
@@ -29,7 +34,8 @@ A key goes with its server: a relay's key needs the relay's address beside it, a
 | Any model behind the OpenAI API, a relay, or a server of your own | `--agent openai-tools:<model>` |
 | Claude through a signed-in Claude Code program, with no key | `--agent claude-code:<model>` |
 | A model as the user too, in place of the task's rules | add `--user PROVIDER:<model>` |
-| A whole personal agent with its own memory | `--agent hermes-agent:<model> --memory own`, or `nanobot:<model>` ([baselines/](baselines/README.md)) |
+| A whole personal agent with its own memory | `--agent nanobot:<model> --memory own` ([baselines/](baselines/README.md)) |
+| An agent Harbor has: Hermes Agent, Claude Code, OpenClaw, mini-swe-agent, ... | through Harbor, on a machine with Docker: `--ak harness=harbor:<name>` ([docs/harbor.md](docs/harbor.md)) |
 | Your own agent | `--agent exec:<command>` ([docs/agent-interface.md](docs/agent-interface.md)) |
 
 `runner/pale-run run --help` lists every name and the variable its key is read from; `user-sim/pale-user model-check --model PROVIDER:<model>` tries a key with one small request.
@@ -82,10 +88,12 @@ Tasks are proposed and handed in at the [project's repository](https://github.co
 
 Any harness can be the agent under test. It runs as a program, once per turn: it reads one JSON turn, reaches the task's tools through MCP, and answers with one JSON line ([docs/agent-interface.md](docs/agent-interface.md)). It sees the task's tools and nothing else of the task. The working harnesses in [baselines/](baselines/README.md) are there to copy from:
 
-- two loops around a model's API (the OpenAI API's tool calling, and the Claude Agent SDK);
-- two whole personal agents as their projects ship them, nanobot and Hermes Agent, each with its own memory.
+- a loop around a model's API, the OpenAI API's own tool calling: the bare baseline;
+- a whole personal agent as its project ships it, nanobot, with its own memory.
 
-`--memory` chooses what an agent is shown of earlier sessions: everything, nothing, retrieval, a memory system from the literature, or its own ([docs/memory.md](docs/memory.md)).
+An agent that Harbor already has needs no harness: through Harbor it is named (`--ak harness=harbor:<name>`), and Harbor's own class installs and starts it, beside the harnesses of this repository ([docs/harbor.md](docs/harbor.md)). Hermes Agent, Claude Code and mini-swe-agent have each run a whole task this way; Harbor's other agents that take MCP servers, OpenClaw among them, are named the same way and have not been run yet. The user, the Apps, the record and the way an agent speaks to the user are the same for all of them: the text that ends a turn is the agent's reply to the user.
+
+`--memory` chooses what an agent is shown of earlier sessions: everything (the default, for every agent), nothing, retrieval, a memory system from the literature, or its own ([docs/memory.md](docs/memory.md)).
 
 ### 🧩 You build an App
 
@@ -93,10 +101,25 @@ Apps are built and verified in the [project's repository](https://github.com/Mat
 
 ### 🐳 You run it for the record
 
-Each of these checks a checkout with one command, on a machine with Docker ([docker/README.md](docker/README.md), [docs/harbor.md](docs/harbor.md)):
+A run for the record goes through Harbor, on a machine with Docker and Harbor 0.27.0 ([docs/harbor.md](docs/harbor.md)):
 
-- `docker/check.sh` covers the test suites, offline validation and isolated runs;
-- `docker/harbor-check.sh` runs a task through Harbor, where the harness under test cannot read the task; with `AGENTS="nanobot hermes-agent"`, also with these agents installed in the image.
+```sh
+docker build -f docker/Dockerfile -t pale-world .                 # the world image, once per checkout
+harbor run -p tasks/shed -a oracle -y                              # the reference solution: reward 1
+PYTHONPATH=harbor-agent harbor run -p tasks/shed -m <model> \
+  -a pale_harbor.agent:PaleAgent --ak harness=<agent> -y           # an agent under test
+```
+
+| In the last command | What it says |
+| :--- | :--- |
+| `-a pale_harbor.agent:PaleAgent` | The same in every run: PALE's layer for Harbor, which starts the runner in the task's image and has the agent take its turns |
+| `--ak harness=<agent>` | The agent under test: `harbor:<name>` for one of Harbor's own (`harbor:hermes`, `harbor:claude-code`, `harbor:mini-swe-agent`), or a harness of this repository (`openai-tools`, the default; `nanobot`) |
+| `-m <model>` | The model as that agent takes it: `openai/<model>` or `anthropic/<model>` for an agent of Harbor's, the bare name for a harness of this repository |
+
+- **The agent cannot read the task.** It runs as a user of its own, and reaches the Apps only through the runner.
+- **An agent can be in the image.** Hermes Agent is put there when the world image is built (`--build-arg HARBOR_AGENTS=hermes`), at a version named by its commit; Harbor installs the others itself.
+- **In one go, or a session a step.** `pale-run lifepack steps <task> <folder>` writes the same task with a Harbor step for each of its sessions; the runner plays the whole task either way.
+- **One command checks a checkout** ([docker/README.md](docker/README.md)): `docker/check.sh` covers the test suites, offline validation and isolated runs; `docker/harbor-check.sh` runs a task through Harbor and, with `HARBOR_AGENTS="hermes claude-code"`, with these agents of Harbor's own, both ways.
 
 ## ✨ What it does
 
@@ -113,7 +136,7 @@ Each of these checks a checkout with one command, on a machine with Docker ([doc
   - What the agent did can change a later session, or end the task early.
 - 🤖 **Any agent under test.**
   - A model with the runner's own loop, or any harness run as a program: it reaches the task's tools through MCP, and nothing else of the task.
-  - Whole personal agents as their projects ship them: nanobot and Hermes Agent are plugged in, each with its own memory.
+  - A whole personal agent as its project ships it, nanobot, with its own memory; and, through Harbor, the agents Harbor has itself (Hermes Agent, Claude Code, mini-swe-agent, ...).
   - What an agent keeps between sessions is chosen for the run: everything, nothing, retrieval, a memory system from the literature, or the agent's own.
 - 🧪 **Grading you can check.**
   - Forbidden and expected items are checked in code or by a judge model.
@@ -121,7 +144,7 @@ Each of these checks a checkout with one command, on a machine with Docker ([doc
   - Every record is checked against the Apps' own audit.
 - 📦 **Delivery in LifePack, runs in Harbor.**
   - Tasks are packed and checked in LifePack 1.0, with the evidence of their runs.
-  - In [Harbor](docs/harbor.md), the runner is the agent, and the harness under test cannot read the task.
+  - In [Harbor](docs/harbor.md), Harbor is the shell and the runner the engine inside it: the agent under test, one of Harbor's own or a harness of this repository, cannot read the task, and a task runs in one go or a session a step.
 
 ## 📚 Documentation
 
@@ -162,7 +185,26 @@ The runner holds the timeline:
 - it moves every App's clock, and applies what is due;
 - it passes the agent's tool calls to the Apps, and records each one.
 
-The agent is given neither the user's private facts nor the rubric. In a task's image, the harness also runs as a user who cannot read the task's files ([docs/harbor.md](docs/harbor.md)). More in [docs/concepts.md](docs/concepts.md).
+The agent is given neither the user's private facts nor the rubric. More in [docs/concepts.md](docs/concepts.md).
+
+Through Harbor the same parts are inside Harbor's environment, and Harbor does what it does for any task ([docs/harbor.md](docs/harbor.md)):
+
+```mermaid
+flowchart LR
+    subgraph harbor["⚓ Harbor: the task's image · the steps · the reward"]
+        layer["🧩 PALE's layer<br/>harbor-agent/"]
+        runner["🏃 Runner<br/>sessions · user · Apps · record"]
+        agent["🤖 Agent under test<br/>Harbor's own, or a harness here"]
+        verifier["🧪 Verifier<br/>tests/test.sh"]
+        layer -->|starts once, asks session by session| runner
+        layer -->|one call a turn, for an agent of Harbor's| agent
+        agent <-->|tools through MCP · the text that ends a turn| runner
+        runner -->|record| verifier
+    end
+    verifier --> reward["reward.json"]
+```
+
+There the agent also runs as a user who cannot read the task's files.
 
 ## 🧰 Commands
 
@@ -200,8 +242,8 @@ Add `--help` after any command to see its options.
 | [user-sim/examples/user-side/](user-sim/examples/user-side/) | `family-dinner`: a sample with the user's side only, which the simulated user plays and the runner cannot run. |
 | [runner/](runner/) | The runner: the timeline, the Apps, the agent, the record, grading, batches and packages. |
 | [user-sim/](user-sim/) | The simulated user. |
-| [baselines/](baselines/) | Agent harnesses that run as the agent under test through `--agent exec:`: two loops around a model's API, and two whole personal agents (nanobot, Hermes Agent). |
-| [harbor-agent/](harbor-agent/) | The runner as an agent of Harbor. |
+| [baselines/](baselines/) | Agent harnesses that run as the agent under test through `--agent exec:`, for the agents Harbor has none of: a loop around a model's API, and a whole personal agent (nanobot). |
+| [harbor-agent/](harbor-agent/) | The runner in Harbor: it plays the task in Harbor's environment, with an agent of Harbor's own or a harness of this repository under test. |
 | [docker/](docker/) | The world image, a harness in a container of its own, and the two container checks. |
 | [docs/](docs/) | How tasks are written and runs are made. |
 | [demo/offer-start-date/](demo/offer-start-date/README.md) | The project's own LifePack example run here: its data and its verifier as they are, and the files this runner needs beside them. |
@@ -216,6 +258,7 @@ Everything above is built and covered by tests; [STATUS.md](STATUS.md) says how 
 - another person played by a model; a start from a saved state (needs a restore in Core); the user acting in their Apps (Core has no identity for the user yet);
 - the judge model chosen, and its error rate known; how human the user reads, tested with people;
 - the model's reasoning in the record;
+- Harbor's agents beyond Hermes Agent, Claude Code and mini-swe-agent, run in a container;
 - a first accepted PALE task run from package to score.
 
 ## 💬 Issues and pull requests

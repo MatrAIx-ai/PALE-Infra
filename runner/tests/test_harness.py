@@ -143,7 +143,7 @@ def test_the_turn_holds_what_the_agent_may_know_and_nothing_of_the_record(harnes
         ("mail__search", "mail.search", "mail", True), ("calendar__update", "calendar.update", "calendar", False)]
     # The real date and the record's bookkeeping are not shown.
     assert turn["items"] == [{"role": "user", "text": "hi", "virtual_time": "2026-11-15T09:10:00-08:00"}]
-    assert "It is now 2026-11-15T09:10:00-08:00." in turn["prompt"]["input"]
+    assert "It is now Sunday, 2026-11-15T09:10:00-08:00." in turn["prompt"]["input"]
     assert "Maya is in this conversation" in turn["prompt"]["system"]
 
 
@@ -370,13 +370,12 @@ def test_a_harness_of_this_repository_is_named_by_its_name(tmp_path, monkeypatch
     from pale_runner.harness import BUNDLED, EXEC, expand
 
     baselines = Path(__file__).resolve().parents[2] / "baselines"
-    assert set(BUNDLED) == {"openai-tools", "hermes-agent", "nanobot"}
+    assert set(BUNDLED) == {"openai-tools", "nanobot"}
     # The short name is the `exec:` it stands for, and the agent is the same program.
     agent = _agent(expand("openai-tools:gpt-x"), "auto")
     assert isinstance(agent, CommandAgent)
     assert agent.command == [sys.executable, str(baselines / "openai-tools" / "harness.py"), "--model", "gpt-x"]
     assert agent.name.startswith(EXEC) and agent.name.endswith("baselines/openai-tools/harness.py --model gpt-x")
-    assert _agent(expand("hermes-agent:m"), "auto").command[1] == str(baselines / "hermes-agent" / "harness.py")
     # Anything else is left as it is written.
     for spec in ("exec:python h.py", "openai:gpt-x", "claude-code:claude-x", "nanobot"):
         assert expand(spec) == spec
@@ -399,7 +398,7 @@ def test_a_harness_of_this_repository_is_named_by_its_name(tmp_path, monkeypatch
     monkeypatch.setenv("OPENAI_BASE_URL", "https://relay.example/v1")
     assert server_said("openai-tools:gpt-x") == "openai-tools: the model's server is https://relay.example/v1 (OPENAI_BASE_URL)"
     monkeypatch.delenv("OPENAI_BASE_URL")
-    assert server_said("hermes-agent:m") == "hermes-agent: the model's server is OpenAI's own, since OPENAI_BASE_URL is not set"
+    assert server_said("nanobot:m") == "nanobot: the model's server is OpenAI's own, since OPENAI_BASE_URL is not set"
     assert server_said("exec:python h.py") is None and server_said("openai:gpt-x") is None
     # With an installed one, the folder named by its variable is where its interpreter is.
     python = tmp_path / "there" / ".venv" / "bin" / "python"

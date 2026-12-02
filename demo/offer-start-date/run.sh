@@ -1,28 +1,29 @@
 #!/usr/bin/env bash
-# The demo from start to end: the project's LifePack example on this infrastructure, with Hermes
-# Agent as the personal agent and the user answering by the task's rules.
+# The demo from start to end: the project's LifePack example on this infrastructure, with the user
+# answering by the task's rules.
 #
 #     demo/offer-start-date/run.sh        # the part that needs no model
 #
 #     export OPENAI_API_KEY=...
 #     export OPENAI_BASE_URL=https://your-server/v1   # a relay or a server of your own; not set: OpenAI's own
-#     MODEL=<model> demo/offer-start-date/run.sh      # and a run with Hermes Agent
-#     MODEL=<model> AGENT=openai-tools demo/offer-start-date/run.sh   # the tool-calling baseline in its place
+#     MODEL=<model> demo/offer-start-date/run.sh               # a run with the tool-calling baseline, here
+#     MODEL=<model> AGENT=hermes demo/offer-start-date/run.sh  # with Hermes Agent, through Harbor (needs Docker)
 #
 # A key goes with its server: a relay's key needs the relay's address beside it. The script says which
 # address it will use before the run, and never prints the key. What it does, said as it goes:
 #   1. prepares the checkout, if ./setup.sh has not run yet
 #   2. puts the task together: the project's package as it is, and added/ beside it (assemble.sh)
 #   3. checks the task with no model: the package's six paths, graded by the package's own verifier
-#   4. installs Hermes Agent, once (about 1.7 GB; in PALE_HERMES, or ~/.cache/pale-infra/hermes-agent)
-#   5. runs the task with it, writes the run as a document, and checks the record
+#   4. runs the task, writes the run as a document, and checks the record: with the tool-calling
+#      baseline in this checkout; or, with AGENT set to an agent of Harbor's own (hermes, claude-code,
+#      ...), through Harbor, which installs that agent in the task's container (docker/harbor-check.sh)
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/../.." && pwd)"
 cd "$repo"
 task=tasks/offer-start-date
-agent="${AGENT:-hermes-agent}"
+agent="${AGENT:-openai-tools}"
 step() { printf '\n== %s\n' "$1"; }
 
 step "1. the checkout"
@@ -42,24 +43,23 @@ if [ -z "${OPENAI_API_KEY:-}" ] || [ -z "${MODEL:-}" ]; then
   exit 0
 fi
 
-memory=()
-if [ "$agent" = hermes-agent ]; then
-  step "4. Hermes Agent"
-  export PALE_HERMES="${PALE_HERMES:-$HOME/.cache/pale-infra/hermes-agent}"
-  if [ -d "$PALE_HERMES/src" ] && [ -d "$PALE_HERMES/home" ]; then echo "installed in $PALE_HERMES"
-  else echo "installing in $PALE_HERMES (about 1.7 GB, once)"; baselines/hermes-agent/install.sh "$PALE_HERMES"; fi
-  memory=(--memory own)  # its own memory, as it ships
+if [ -n "${OPENAI_BASE_URL:-}" ]; then server="$OPENAI_BASE_URL (OPENAI_BASE_URL)"
+else server="OpenAI's own, since OPENAI_BASE_URL is not set"; fi
+
+if [ "$agent" != openai-tools ]; then
+  step "4. the run through Harbor: Harbor's $agent with $MODEL, the user by the task's rules"
+  echo "the model's server: $server; the key: set (OPENAI_API_KEY)"
+  command -v docker >/dev/null || { echo "Harbor runs the task in a container: Docker is needed for AGENT=$agent"; exit 1; }
+  # Harbor installs the agent in the task's container and starts it; the runner plays the task there.
+  TASK="$task" HARBOR_AGENTS="$agent" BASELINE=0 MODEL="$MODEL" exec docker/harbor-check.sh
 fi
 
 out="runs/offer-start-date-$agent-$(date +%Y%m%d-%H%M%S)"
 mkdir -p runs
-took=""
-[ "$agent" != hermes-agent ] || took=" (about ten minutes)"
-step "5. the run: $agent with $MODEL, the user by the task's rules$took"
-if [ -n "${OPENAI_BASE_URL:-}" ]; then echo "the model's server: $OPENAI_BASE_URL (OPENAI_BASE_URL); the key: set (OPENAI_API_KEY)"
-else echo "the model's server: OpenAI's own, since OPENAI_BASE_URL is not set; the key: set (OPENAI_API_KEY)"; fi
+step "4. the run: $agent with $MODEL, the user by the task's rules"
+echo "the model's server: $server; the key: set (OPENAI_API_KEY)"
 status=0
-runner/pale-run run "$task" --agent "$agent:$MODEL" ${memory[@]+"${memory[@]}"} --out "$out" > "$out.log" 2>&1 || status=$?
+runner/pale-run run "$task" --agent "$agent:$MODEL" --out "$out" > "$out.log" 2>&1 || status=$?
 sed -n '/^status:/,$p' "$out.log"
 if grep -q "^faults" "$out.log"; then  # why, in the runner's own words: most often the key, the address or the model's name
   printf '\nWhat failed:\n'

@@ -1,6 +1,6 @@
 """User simulator for Personal Agents' Last Exam (minimal version)."""
 
-__version__ = "0.2.0"  # the same as the runner's; CHANGELOG.md
+__version__ = "0.3.0"  # the same as the runner's; CHANGELOG.md
 
 from pale_user.interfaces import AgentEvent, TurnResult, UserAction
 from pale_user.schema import FormatError, UserTask, load_task

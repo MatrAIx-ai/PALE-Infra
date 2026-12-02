@@ -223,6 +223,76 @@ class Outcome:
     asked_for_tools: bool  # the program's MCP client listed the tools
 
 
+class Door:
+    """The tools of one turn, as a bridge asks for them over a socket: the
+    list, and one call at a time. Calls arrive on the server's threads while
+    another thread waits for the turn to end; `close` is taken by that thread,
+    so that no call is still running, or can start, once it returns.
+
+    `guard` looks at a call's arguments before the call reaches an App; text
+    it returns stops the turn as a fault (`Withheld`). When the runner ends
+    the turn or fails while serving a call, what was raised is kept in
+    `failure`, `stop` is called (to stop whoever is taking the turn), and
+    every later call is answered with TURN_OVER. Raises LLMError when two
+    tools would share a name once their dots are replaced."""
+
+    def __init__(self, tools: Sequence[Dict[str, Any]], call: Callable[[str, Dict[str, Any]], Dict[str, Any]],
+                 guard: Optional[Callable[[Any], Optional[str]]] = None,
+                 stop: Optional[Callable[[], Any]] = None) -> None:
+        self.names: Dict[str, str] = {}
+        for tool in tools:
+            if self.names.setdefault(mcp_name(tool["name"]), tool["name"]) != tool["name"]:
+                raise LLMError(f"two tools have the name '{mcp_name(tool['name'])}' once their dots are replaced")
+        self.listed = served_tools(tools)
+        self.call, self.guard, self.stop = call, guard, stop
+        self.gate = threading.Lock()
+        self.closed = False
+        self.failure: Optional[BaseException] = None
+        self.asked_for_tools = False
+
+    def answer(self, request: Dict[str, Any]) -> Dict[str, Any]:
+        if request.get("op") == "list":
+            self.asked_for_tools = True
+            return {"tools": self.listed}
+        with self.gate:
+            if self.closed or self.failure is not None:
+                return {"result": TURN_OVER}
+            try:
+                refused = self.guard(request.get("arguments")) if self.guard else None
+                if refused:
+                    raise Withheld(refused)  # before the call reaches an App
+                # A name that is not one of the tools is passed on as the program gave it.
+                tool = self.names.get(request.get("name"), str(request.get("name")))
+                return {"result": self.call(tool, request.get("arguments"))}
+            except BaseException as exc:  # noqa: BLE001
+                # The runner ended the turn or failed: whoever takes the turn is stopped at once.
+                self.failure = exc
+                if self.stop is not None:
+                    self.stop()
+                return {"result": TURN_OVER}
+
+    def close(self) -> None:
+        with self.gate:  # waits for a call that is still running
+            self.closed = True
+
+
+def answer_on(handler: socketserver.StreamRequestHandler, door: Optional[Door]) -> None:
+    """Read one request of a bridge from `handler` and write the door's reply;
+    with no door (no turn is being taken), no tools and no call."""
+    try:
+        request = json.loads(handler.rfile.readline().decode("utf-8"))
+    except ValueError:
+        return
+    if door is not None:
+        reply = door.answer(request)
+    else:
+        reply = {"tools": []} if request.get("op") == "list" else {"result": TURN_OVER}
+    try:
+        handler.wfile.write((json.dumps(reply, ensure_ascii=False) + "\n").encode("utf-8"))
+    except (BrokenPipeError, ConnectionResetError):
+        pass  # whoever asked was stopped before the answer reached it
+
+
 class _Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
     daemon_threads = True
 
@@ -245,48 +315,12 @@ def run_with_tools(
     program's environment. Raises LLMError when the program cannot be started
     or two tools would share a name; raises again whatever the runner raised
     while serving a call."""
-    names: Dict[str, str] = {}
-    for tool in tools:
-        if names.setdefault(mcp_name(tool["name"]), tool["name"]) != tool["name"]:
-            raise LLMError(f"two tools have the name '{mcp_name(tool['name'])}' once their dots are replaced")
-    listed = served_tools(tools)
-    # Calls arrive on the server's threads while this thread waits for the
-    # program. `gate` lets one call run at a time and is taken to close the
-    # turn, so that no call is still running, or can start, once this returns.
-    gate = threading.Lock()
-    state: Dict[str, Any] = {"closed": False, "failure": None, "asked_for_tools": False, "process": None}
+    state: Dict[str, Any] = {"process": None}
+    door = Door(tools, call, guard, stop=lambda: state["process"] is not None and _stop(state["process"]))
 
     class Handler(socketserver.StreamRequestHandler):
         def handle(self) -> None:
-            try:
-                request = json.loads(self.rfile.readline().decode("utf-8"))
-            except ValueError:
-                return
-            if request.get("op") == "list":
-                state["asked_for_tools"] = True
-                reply: Dict[str, Any] = {"tools": listed}
-            else:
-                with gate:
-                    if state["closed"] or state["failure"] is not None:
-                        reply = {"result": TURN_OVER}
-                    else:
-                        try:
-                            refused = guard(request.get("arguments")) if guard else None
-                            if refused:
-                                raise Withheld(refused)  # before the call reaches an App
-                            # A name that is not one of the tools is passed on as the program gave it.
-                            tool = names.get(request.get("name"), str(request.get("name")))
-                            reply = {"result": call(tool, request.get("arguments"))}
-                        except BaseException as exc:  # noqa: BLE001
-                            # The runner ended the turn or failed: the program is stopped at once.
-                            state["failure"] = exc
-                            reply = {"result": TURN_OVER}
-                            if state["process"] is not None:
-                                _stop(state["process"])
-            try:
-                self.wfile.write((json.dumps(reply, ensure_ascii=False) + "\n").encode("utf-8"))
-            except (BrokenPipeError, ConnectionResetError):
-                pass  # the program was stopped (above, or by the runner) before the answer reached it
+            answer_on(self, door)
 
     timed_out = False
     owner = turn_owner()
@@ -321,11 +355,10 @@ def run_with_tools(
                 out, err = _collect(process)
             finally:
                 server.shutdown()
-                with gate:  # waits for a call that is still running
-                    state["closed"] = True
+                door.close()  # waits for a call that is still running
                 if owner is not None:
                     stop_user(owner)
-    if state["failure"] is not None:
-        raise state["failure"]
+    if door.failure is not None:
+        raise door.failure
     return Outcome(out=out, err=err, returncode=process.returncode, timed_out=timed_out,
-                   asked_for_tools=state["asked_for_tools"])
+                   asked_for_tools=door.asked_for_tools)

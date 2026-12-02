@@ -6,5 +6,5 @@ user, and writes down what happened.
 """
 
 # The version of this infrastructure: the runner and the simulated user have one, said in CHANGELOG.md
-# and as the tag of the release (v0.2.0). A run's record and a package's manifest name it.
-__version__ = "0.2.0"
+# and as the tag of the release (v0.3.0). A run's record and a package's manifest name it.
+__version__ = "0.3.0"

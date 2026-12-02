@@ -911,12 +911,16 @@ def run_task(
     echo: Callable[[str], None] = print,
     memory: Optional[Memory] = None,
     hint: Optional[Hint] = None,
+    pace: Optional[Any] = None,
 ) -> Dict[str, Any]:
     """Run the task and write the run's directory. Returns the summary that
     is also written to `run.json`.
 
     With `hint`, the run is a hinted one: the task's hint is shown at the
-    start of the sessions it names (see hint.py)."""
+    start of the sessions it names (see hint.py). With `pace`, another
+    program says when each session begins: `pace.before(session)` returns
+    when it may, and `pace.after(session, then)` tells it the session is over
+    and what comes next (outside.py)."""
     options = options or RunOptions()
     options.check(task)
     if hint is not None and options.sessions is not None \
@@ -952,6 +956,8 @@ def run_task(
     wakeups = wake.Wakeups.of(spec.wakeups, task) if spec.wakeups else None
     course = Course(spec.changes, spec.endings, reactor)
     ended_early: List[str] = []  # authored sessions not held because the task ended early
+    if pace is not None:
+        pace.sessions = list(chosen)
     try:
         _prepare(task, spec, world, evidence, memory)
         # The sessions to run, in time order. A wake-up the agent sets goes on
@@ -984,17 +990,25 @@ def run_task(
             run = _Session(task, session, world, agent, simulator, state, evidence, options, memory, echo,
                            hint=hint.text if shown else "", budget=budget, scheduler=scheduler, sight=sight,
                            until=until, wakeups=wakeups)
+            if pace is not None:
+                pace.before(session)
             _run_session(run, summaries)
             ended = run.summary.ended_at
             if course.ends_after(session, task.scope.get(session, session)):
                 ended_early = [name for name in agenda[position + 1:] if name not in pending]
                 evidence.infra({"operation": "end", **course.ended, "sessions_not_held": ended_early})
+                if pace is not None:
+                    pace.after(session, "end")
                 break
             for wakeup in wakeups.waiting() if wakeups else ():
                 if wakeup["id"] not in pending:
                     pending[wakeup["id"]] = wakeup
                     agenda = agenda[:position + 1] + sorted(agenda[position + 1:] + [wakeup["id"]], key=due)
             position += 1
+            if pace is not None:
+                # What comes next: a session the author wrote, one the agent set itself, or nothing.
+                pace.after(session, "end" if position >= len(agenda) else
+                           "wakeup" if agenda[position] in pending else "session")
     except WorldError as exc:
         # A failed load, event, time barrier or connection: the run stops where it is.
         status, problem = "stopped", str(exc)

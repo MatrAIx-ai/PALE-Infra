@@ -3,7 +3,7 @@
 Standard library only, so that it runs in any agent's own environment.
 
 A whole agent is a program with a loop, tools and often a memory of its own.
-The baselines built on one (nanobot/, hermes-agent/) keep three rules:
+The baselines built on one (nanobot/) keep three rules:
 
 - The task's tools are the agent's only way to act: they are given to it as
   the MCP server the runner names. Its own tools that reach beyond the task
@@ -29,7 +29,6 @@ from typing import Any, Dict, List, Optional
 RESULT_SCHEMA = "pale.turn-result/0.1"
 AFTER_SESSION = "after_session"
 OWN = "own"
-_OWN_ROLES = ("assistant", "note", "tool_call", "tool_result", "memory")  # what the agent itself put in a conversation
 
 
 def read_turn() -> Dict[str, Any]:
@@ -67,26 +66,18 @@ def lines(items: List[Dict[str, Any]], owner: str) -> List[str]:
     return out
 
 
-def new_items(turn: Dict[str, Any]) -> List[Dict[str, Any]]:
-    """The entries that came after the agent's own last one."""
-    items = turn["items"]
-    last = max((index for index, item in enumerate(items) if item.get("role") in _OWN_ROLES), default=-1)
-    return items[last + 1:]
-
-
 def message(turn: Dict[str, Any]) -> str:
     """What to say to the agent in this turn. An agent that keeps the
     conversation is told the time, which may have moved since its last turn
-    (the person took a while to answer), and what is new; at the start of a
-    conversation also what the runner tells every agent about a turn and its
-    tools. An agent that keeps nothing is given the reference prompt whole."""
+    (the person took a while to answer), and what is new (the turn's `new`);
+    at the start of a conversation also what the runner tells every agent
+    about a turn and its tools. An agent that keeps nothing is given the
+    reference prompt whole."""
     prompt = turn["prompt"]
     if turn.get("memory") != OWN:
         return prompt["system"] + "\n\n" + prompt["input"]
-    new = "\n".join(lines(new_items(turn), turn["owner"]))
-    started = any(item.get("role") in _OWN_ROLES for item in turn["items"])
-    told = f"It is now {turn['now']}.\n\n{new}"
-    return told if started else f"{prompt['system']}\n\n{told}"
+    new = turn["new"]
+    return f"{prompt['system']}\n\n{new['text']}" if new["first"] else new["text"]
 
 
 def transcript(turn: Dict[str, Any]) -> str:
