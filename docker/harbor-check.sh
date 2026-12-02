@@ -3,20 +3,32 @@
 # to a report (docs/harbor.md). The host needs Docker, and Python 3.12 or later
 # or uv, for Harbor; everything else runs in containers.
 #
-#     docker/harbor-check.sh                              # every check; the last needs a model key
+#     docker/harbor-check.sh                              # every check; the runs with a model need a key
 #     MODEL=claude-haiku-4-5-20251001 docker/harbor-check.sh
-#     AGENTS="nanobot hermes-agent" docker/harbor-check.sh  # also: the image with these whole agents in it,
-#                                                         # and a run with each (baselines/README.md)
+#     HARBOR_AGENTS="hermes claude-code" docker/harbor-check.sh
+#                                                         # also: a run with each of these agents of Harbor's own.
+#                                                         # One there is a way to put in the image is put there
+#                                                         # (docker/harbor-agents.sh: hermes); Harbor installs the
+#                                                         # others in the task's environment when a run starts
+#     AGENTS="nanobot" docker/harbor-check.sh             # also: the image with this whole agent of ours in it,
+#                                                         # and a run with it (baselines/README.md)
 #     TASK=tasks/dinner USER_MODEL=openai-compatible:gpt-4.1 docker/harbor-check.sh
 #                                                         # another task; a model as the simulated user in the
 #                                                         # runs with a model (its key: PALE_USER_API_KEY, and
 #                                                         # PALE_USER_BASE_URL; docs/running.md)
-#     BASELINE=0 AGENTS=hermes-agent docker/harbor-check.sh # without the run through the OpenAI baseline harness
+#     BASELINE=0 HARBOR_AGENTS=hermes docker/harbor-check.sh  # without the run through the OpenAI baseline harness
+#     STEPS=0 docker/harbor-check.sh                      # without the checks of the task run a session a step
 #
-# The run with a model happens only when OPENAI_API_KEY and OPENAI_BASE_URL are
+# The runs with a model happen only when OPENAI_API_KEY and OPENAI_BASE_URL are
 # set (SKIP otherwise); Harbor's process passes them to the runner by name, and
-# they are never printed. Harbor's telemetry is off (HARBOR_TELEMETRY=0). The
-# script exits with 1 when a check failed.
+# they are never printed. An agent of Harbor's is given the model as
+# HARBOR_MODEL (default openai/$MODEL), and how to reach it as settings of its
+# own, HARBOR_AGENT_KWARGS, a JSON object (default: the address in
+# OPENAI_BASE_URL, the key named OPENAI_API_KEY, the OpenAI chat completions
+# format). They go to Harbor's agent and not to `harbor run` (--base-url):
+# Harbor checks those against the agent it starts, which is PALE's layer.
+# Harbor's telemetry is off (HARBOR_TELEMETRY=0). The script exits with 1 when
+# a check failed.
 set -uo pipefail
 
 here="$PWD"
@@ -24,7 +36,36 @@ repo="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$repo"
 task="${TASK:-tasks/shed}"
 model="${MODEL:-gpt-4.1}"
-agents="${AGENTS:-}"  # whole agents to install in the world image and run: nanobot, hermes-agent
+agents="${AGENTS:-}"  # whole agents of this repository to install in the world image and run: nanobot
+harbor_agents="${HARBOR_AGENTS:-}"  # agents of Harbor's own to run: hermes, claude-code, mini-swe-agent, ...
+harbor_model="${HARBOR_MODEL:-openai/$model}"  # the model as Harbor's agents take it
+# How Harbor's agent reaches the model: settings of that agent, as JSON. The key is named, never given.
+if [ -n "${HARBOR_AGENT_KWARGS+set}" ]; then
+  harbor_kwargs="$HARBOR_AGENT_KWARGS"
+elif [ -n "$(printenv OPENAI_BASE_URL)" ]; then
+  harbor_kwargs="$(python3 -c 'import json, os; print(json.dumps({"base_url": os.environ["OPENAI_BASE_URL"], "model_api_key_name": "OPENAI_API_KEY", "model_api_format": "openai_chat_completions"}))')"
+else
+  harbor_kwargs=""
+fi
+# Those of Harbor's agents asked for that are put in the world image, for Harbor to find and not install
+# (docker/harbor-agents.sh): the others Harbor installs itself when a run starts.
+in_image=""
+for name in $harbor_agents; do
+  if "$repo/docker/harbor-agents.sh" --has "$name"; then in_image="$in_image $name"; fi
+done
+in_image="${in_image# }"
+# kwargs_for NAME: the settings of Harbor's agent NAME, as one option of `harbor run`, or nothing.
+kwargs_for() {
+  local skip=""
+  case " $in_image " in *" $1 "*) skip=1 ;; esac
+  KWARGS="$harbor_kwargs" SKIP="$skip" python3 -c '
+import json, os
+kwargs = json.loads(os.environ["KWARGS"] or "{}")
+if os.environ["SKIP"]:
+    kwargs["skip_install"] = True
+if kwargs:
+    print("agent_kwargs=" + json.dumps(kwargs))'
+}
 user_model="${USER_MODEL:-}"  # the simulated user's model in the runs with a model; without it, the rules-only user
 user_option=()
 [ -z "$user_model" ] || user_option=(--ak "user=$user_model")
@@ -57,7 +98,7 @@ skip() { results+=("$1: SKIP ($2)"); say "" "### $1: SKIP ($2)"; }
 
 say "# Harbor check of PALE-Infra, $stamp UTC" ""
 say "- commit: $(git rev-parse --short HEAD 2>/dev/null || echo unknown) ($(git status --porcelain 2>/dev/null | wc -l | tr -d ' ') files changed since)"
-say "- host: $(uname -srm); $(docker --version 2>&1); task: $task; model: $model; Harbor $harbor_version; whole agents: ${agents:-none}; the user: ${user_model:-by rules alone}"
+say "- host: $(uname -srm); $(docker --version 2>&1); task: $task; model: $model; Harbor $harbor_version; whole agents: ${agents:-none}; Harbor's agents: ${harbor_agents:-none}${harbor_agents:+ with $harbor_model}${in_image:+ (in the image: $in_image)}; the user: ${user_model:-by rules alone}"
 for name in OPENAI_API_KEY OPENAI_BASE_URL ${user_model:+PALE_USER_API_KEY PALE_USER_BASE_URL}; do
   if [ -n "$(printenv "$name")" ]; then say "- $name: set"; else say "- $name: not set"; fi
 done
@@ -83,9 +124,22 @@ harbor_env() {
 run harbor-installed harbor_env
 harbor="$out/venv/bin/harbor"
 
+# 0. The layer between Harbor and the runner (harbor-agent/), with Harbor's own classes, a real run of the
+# runner and stand-ins for the environment and for Harbor's agent. It needs what a checkout's own tests
+# need on this machine, Node and the runtime (./setup.sh), beside the Harbor installed above.
+layer_tests() {
+  "$out/venv/bin/python" -m pip install -q pytest pyyaml tzdata || return 1
+  PYTHONPATH="$repo/runner/src:$repo/user-sim/src:$repo/harbor-agent" "$out/venv/bin/python" -m pytest "$repo/harbor-agent/tests" -q -p no:cacheprovider
+}
+if [ -d "$repo/.upstream/runtime" ] && command -v node >/dev/null; then
+  run layer-tests layer_tests
+else
+  skip layer-tests "needs Node and the runtime on this machine: ./setup.sh"
+fi
+
 # 1. The world image, which every task's image starts from (environment/Dockerfile), with the whole
 # agents asked for.
-run world-image docker build -f docker/Dockerfile --build-arg AGENTS="$agents" -t pale-world .
+run world-image docker build -f docker/Dockerfile --build-arg AGENTS="$agents" --build-arg HARBOR_AGENTS="$in_image" -t pale-world .
 
 # 2. The task's image, built as Harbor builds it (the task's directory as the
 # context), and what the harness's user can do in it, started as the runner
@@ -178,6 +232,82 @@ for name in $agents; do
     skip "harbor-agent-$name" "OPENAI_API_KEY or OPENAI_BASE_URL not set"
   fi
 done
+
+# 6. An agent of Harbor's own, for each one asked for: Harbor's class for it installs it in the task's
+# environment and starts it, as the user who cannot read the task; PALE's agent for Harbor has it take each
+# turn the runner hands out, and gives the runner the text that ended it (harbor-agent/).
+harbors_agent() {
+  local name="$1" job="${2:-harbor-$1}" path="${3:-$task}" found trial settings
+  local harbor_option=()
+  settings="$(kwargs_for "$name")" || return 1
+  [ -z "$settings" ] || harbor_option=(--ak "$settings")
+  PYTHONPATH="$repo/harbor-agent" "$harbor" run -p "$path" -a pale_harbor.agent:PaleAgent -m "$harbor_model" \
+    --ak "harness=harbor:$name" ${harbor_option[@]+"${harbor_option[@]}"} \
+    ${user_option[@]+"${user_option[@]}"} -o "$out/jobs" --job-name "$job" -n 1 -y -q
+  found="$(reward_of "$job")"
+  [ -n "$found" ] || { echo "no reward.json: the run was not graded"; find "$out/jobs/$job" -name exception.txt -exec tail -n 20 {} \;
+                       find "$out/jobs/$job" -name pale-run.txt -exec tail -n 30 {} \;; return 1; }
+  # In a task with steps the reward is the last step's, and so is the record.
+  found="$(find "$out/jobs/$job" -path '*/verifier/reward.json' -exec grep -l '"score"' {} + | head -n 1)"
+  [ -n "$found" ] || { echo "no step's reward is the task's (score, pass)"; return 1; }
+  trial="$(dirname "$(dirname "$found")")"
+  echo "reward: $(cat "$found")"
+  docker run --rm -v "$trial/agent/pale:/record" pale-world pale-run verify /record || return 1
+  # The agent was Harbor's, its turns were taken, and each turn's trajectory is kept.
+  docker run --rm -v "$trial/agent:/agent" -e NAME="$name" pale-world python3 -c '
+import json, os
+run = json.load(open("/agent/pale/run.json"))
+assert run["agent"] == "outside:harbor:" + os.environ["NAME"], run["agent"]
+turns = sum(session["agent_turns"] for session in run["sessions"])
+kept = [name for name in os.listdir("/agent/turns")] if os.path.isdir("/agent/turns") else []
+assert turns > 0 and kept, (turns, kept)
+said = [json.loads(line) for line in open("/agent/pale/conversation.jsonl")]
+print("the agent:", run["agent"], "|", run["served"]["agent"]["program"], "| memory:", run["options"]["memory"])
+print("turns:", turns, "| trajectories kept in this step:", len(kept), "| faults:", run["faults"])
+print("said to the user:", sum(1 for item in said if item.get("role") == "assistant" and item.get("text")),
+      "| tool calls:", sum(1 for item in said if item.get("role") == "tool_call"))'
+}
+for name in $harbor_agents; do
+  if [ -n "$(printenv OPENAI_API_KEY)" ] && [ -n "$(printenv OPENAI_BASE_URL)" ]; then
+    run "harbor-$name" harbors_agent "$name"
+  else
+    skip "harbor-$name" "OPENAI_API_KEY or OPENAI_BASE_URL not set"
+  fi
+done
+
+# 7. The task run a session a step: written with a step for each session (pale-run lifepack steps), and
+# run by Harbor as it runs any task with steps. The reference still earns the full score; and each agent
+# of Harbor's asked for is run on it as well, the runner waiting between the steps.
+steps_task="$out/task-steps"
+with_steps() {
+  # Through pipes, with nothing mounted: a task may be on a disk Docker cannot mount (a network one).
+  rm -rf "$steps_task" && mkdir -p "$steps_task" || return 1
+  tar -C "$task" -cf - . | docker run --rm -i pale-world sh -c \
+    'mkdir /given && tar -C /given -xf - && pale-run lifepack steps /given /made >&2 && tar -C /made -cf - .' \
+    | tar -C "$steps_task" -xf - || return 1
+  [ -f "$steps_task/task.toml" ] || { echo "the task with steps was not written"; return 1; }
+  ls "$steps_task/steps"
+}
+steps_oracle() {
+  "$harbor" run -p "$steps_task" -a oracle -o "$out/jobs" --job-name steps-oracle -n 1 -y -q
+  local found; found="$(find "$out/jobs/steps-oracle" -path '*/verifier/reward.json' -exec grep -l '"score"' {} + | head -n 1)"
+  [ -n "$found" ] || { echo "no step's reward is the task's (score, pass)"; find "$out/jobs/steps-oracle" -name exception.txt -exec tail -n 20 {} \;; return 1; }
+  echo "reward: $(cat "$found")"
+  python3 -c 'import json,sys; assert json.load(open(sys.argv[1])) == {"score": 1.0, "pass": 1}, "the reference does not score 1 and 1"' "$found"
+}
+if [ "${STEPS:-1}" = 0 ]; then
+  skip steps "STEPS=0"
+else
+  run steps-task with_steps
+  run steps-oracle steps_oracle
+  for name in $harbor_agents; do
+    if [ -n "$(printenv OPENAI_API_KEY)" ] && [ -n "$(printenv OPENAI_BASE_URL)" ]; then
+      run "steps-harbor-$name" harbors_agent "$name" "steps-harbor-$name" "$steps_task"
+    else
+      skip "steps-harbor-$name" "OPENAI_API_KEY or OPENAI_BASE_URL not set"
+    fi
+  done
+fi
 
 # Harbor's containers wrote as root; the logs and records are handed back to whoever ran this.
 docker run --rm -v "$out:/o" pale-world chown -R "$(id -u):$(id -g)" /o >/dev/null 2>&1 || true

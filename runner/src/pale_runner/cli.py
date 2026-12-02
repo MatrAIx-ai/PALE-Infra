@@ -66,6 +66,7 @@ from pale_runner.agent import (WRITE_FIELDS_HARNESS, WRITE_FIELDS_MODEL, Account
                                JsonLoopAgent, claude_program)
 from pale_runner import __version__
 from pale_runner.harness import BUNDLED, EXEC, CommandAgent, expand, key_missing, parse_exec, server_said
+from pale_runner.outside import OUTSIDE, Desk, OutsideAgent, ask
 from pale_runner.batch import SUMMARY, Job, plan, run_batch, summarize
 from pale_runner.batch import render as batch_render
 from pale_runner.rollout import export
@@ -83,6 +84,7 @@ from pale_runner.coverage import CoverageError, coverage
 from pale_runner.coverage import render as coverage_render
 from pale_runner.lifepack import (HARBOR_CHECKED, RUN_TYPES, LifePackError, add_evidence, check_package, pack,
                                   write_manifest)
+from pale_runner.lifepack import steps as with_steps
 from pale_runner.lint import author_notes
 from pale_runner.qualify import qualified, qualify
 from pale_runner.qualify import render as qualify_render
@@ -328,7 +330,7 @@ def cmd_check(args: argparse.Namespace) -> int:
     return 0
 
 
-def _agent(spec: str, loop: str, effort: Optional[str] = None) -> Agent:
+def _agent(spec: str, loop: str, effort: Optional[str] = None, desk: Optional[Desk] = None) -> Agent:
     """The agent for `--agent PROVIDER:MODEL`.
 
     `native` lets the model call tools in its own way; today that exists for
@@ -337,6 +339,13 @@ def _agent(spec: str, loop: str, effort: Optional[str] = None) -> Agent:
     harness as a program once per turn (docs/agent-interface.md). `effort` is passed to the
     provider (None: its default); it can be set for Claude models only.
     """
+    if spec.startswith(OUTSIDE):
+        if effort is not None:
+            raise SystemExit("--agent-effort is for Claude models; an agent taken outside the runner sets its own")
+        if desk is None:
+            raise SystemExit("outside: is an agent whose turns another program takes: give --control DIR, where "
+                             "that program asks for them (docs/agent-interface.md)")
+        return OutsideAgent(spec[len(OUTSIDE):], desk, guard=AccountGuard(claude_program()))
     if spec.startswith(EXEC):
         if effort is not None:
             raise SystemExit("--agent-effort is for Claude models; a harness run with exec: sets its own")
@@ -466,20 +475,44 @@ def cmd_run(args: argparse.Namespace) -> int:
     runtime = _runtime(args)
     options = _options(args)
     _votes(args)
+    # A run another program drives (outside.py): it is told how the run ended, whatever happens here.
+    desk = Desk(args.control) if args.control else None
+    result: dict = {"status": "failed", "faults": ["runner_error"]}
     try:
-        options.check(task)
-        agent = _agent(args.agent, args.loop, args.agent_effort)
-        simulator = make_simulator(task, args.user, args.reader)
-        result = run_task(
-            task, spec, agent, simulator, args.out, runtime, options=options, registry=args.registry,
-            echo=lambda line: print(line, flush=True), hint=hint,
-        )
-    except ValueError as exc:
-        raise SystemExit(str(exc)) from None
-    print()
-    print("\n".join(_outcome(result) + _graded(args.out, rubric, args)))
-    print(f"record: {args.out}")
+        try:
+            options.check(task)
+            agent = _agent(args.agent, args.loop, args.agent_effort, desk)
+            simulator = make_simulator(task, args.user, args.reader)
+            result = run_task(
+                task, spec, agent, simulator, args.out, runtime, options=options, registry=args.registry,
+                echo=lambda line: print(line, flush=True), hint=hint, pace=desk,
+            )
+        except ValueError as exc:
+            result["problem"] = str(exc)
+            raise SystemExit(str(exc)) from None
+        print()
+        print("\n".join(_outcome(result) + _graded(args.out, rubric, args)))
+        print(f"record: {args.out}", flush=True)
+    finally:
+        if desk is not None:
+            desk.finish(result)
+            desk.close()
     return 0 if result["status"] == "completed" and not result["faults"] else 1
+
+
+def cmd_control(args: argparse.Namespace) -> int:
+    """One question of a driver to a run started with --control (outside.py); the reply is printed."""
+    request: dict = {"op": args.operation}
+    if args.answer:
+        if args.operation != "next":
+            raise SystemExit("--answer goes with next")
+        try:
+            request["answer"] = json.loads(Path(args.answer).read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            request["answer"] = {"error": f"the result could not be read: {exc.__class__.__name__}"}
+    reply = ask(args.directory, request, args.timeout)
+    print(json.dumps(reply, ensure_ascii=False))
+    return 0 if reply.get("state") not in ("gone", "error") else 2
 
 
 def cmd_batch(args: argparse.Namespace) -> int:
@@ -489,6 +522,8 @@ def cmd_batch(args: argparse.Namespace) -> int:
         jobs = plan(args.tasks, args.agent, args.runs, args.out)
     except ValueError as exc:
         raise SystemExit(str(exc)) from None
+    if any(spec.startswith(OUTSIDE) for spec in args.agent):
+        raise SystemExit("outside: is driven by another program, one run at a time: use pale-run run --control")
     if args.memory == MEMORY_OWN and not all(spec.startswith(EXEC) for spec in args.agent):
         # Said before any run is started, not by each run of such an agent.
         raise SystemExit("--memory own is the memory an agent's own program keeps: every --agent must be exec:<command>")
@@ -675,6 +710,11 @@ def cmd_lifepack(args: argparse.Namespace) -> int:
                 Path(args.out).write_text(json.dumps(found, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
                 print(f"report: {args.out}")
             return 1 if found["problems"] else 0
+        if args.action == "steps":
+            done = with_steps(args.task, args.out)
+            print(f"{done['task']}: the task with a step for each of its {len(done['steps'])} session(s) "
+                  f"({', '.join(done['steps'])}), for Harbor to run a session a step (docs/harbor.md)")
+            return 0
         if args.action == "evidence":
             index = add_evidence(args.package, args.id, args.runs, run_type=args.type, scored=args.scored)
             print(f"demo/{args.id}/evidence/manifest.json: {len(index['runs'])} run(s); write the package's manifest "
@@ -751,8 +791,8 @@ def cmd_verify(args: argparse.Namespace) -> int:
 
 
 AGENT_HELP = ("the agent under test: a harness of baselines/ by name (" + ", ".join(f"{name}:<model>" for name in BUNDLED)
-              + "), a model with the runner's own loop (PROVIDER:<model>), or exec:<command> for any harness run as "
-              "a program each turn")
+              + "), a model with the runner's own loop (PROVIDER:<model>), exec:<command> for any harness run as "
+              "a program each turn, or outside:<label> for an agent another program starts (with --control)")
 MODELS_HELP = """\
 models and keys (keys are read from the environment, and from nowhere else):
 
@@ -766,8 +806,8 @@ models and keys (keys are read from the environment, and from nowhere else):
   claude-code:<model>         Claude, through a signed-in          no key
                               Claude Code program
 
---agent takes any of these, a whole agent (hermes-agent:<model>, nanobot:<model>; baselines/README.md) or
-exec:<command>. --user and --judge take the five below openai-tools; without --user the user answers by the
+--agent takes any of these, a whole agent (nanobot:<model>; baselines/README.md), exec:<command>, or
+outside:<label> for an agent another program starts (Harbor's own agents: docs/harbor.md). --user and --judge take the five below openai-tools; without --user the user answers by the
 task's rules alone and needs no model. Try a key first:  user-sim/pale-user model-check --model PROVIDER:MODEL
 """
 
@@ -893,6 +933,10 @@ def main(argv: Optional[List[str]] = None) -> int:
                    help="the runs' type; default: from each record (the replayed reference: reference; another "
                         "replayed solution or the agent that does nothing: grader-validation; else hinted or unhinted)")
     q.add_argument("--scored", action="store_true", help="these runs are the scored batch")
+    q = actions.add_parser("steps", help="write a task as one Harbor runs a session a step: the same task with "
+                                         "a step for each session (docs/harbor.md)")
+    q.add_argument("task", help="the task's directory, as its author wrote it")
+    q.add_argument("out", help="where to write the task with steps; must not exist, or be empty")
     q = actions.add_parser("check", help="check a package: manifest, files, and each task as the runner reads it")
     q.add_argument("package")
     q.add_argument("--delivery", action="store_true",
@@ -903,9 +947,26 @@ def main(argv: Optional[List[str]] = None) -> int:
     common(p)
     p.add_argument("--agent", required=True, metavar="NAME:MODEL", help=AGENT_HELP)
     p.add_argument("--out", required=True, help="directory for the run's record")
+    p.add_argument("--control", metavar="DIR",
+                   help="let another program drive the run: each session waits until that program asks for it "
+                        "with `pale-run control DIR open`, and the turns of an agent named outside:<label> are "
+                        "taken there (docs/agent-interface.md, \"A run driven from outside\")")
     running(p)
     p.epilog, p.formatter_class = MODELS_HELP, argparse.RawDescriptionHelpFormatter
     p.set_defaults(run=cmd_run)
+
+    p = sub.add_parser("control", help="ask a run started with --control: let its next session begin, or take "
+                                       "what there is to do")
+    p.add_argument("directory", help="the run's --control directory")
+    p.add_argument("operation", choices=["open", "next"],
+                   help="open: the next session may begin (waits until it has, or the run is over). "
+                        "next: what there is to do now (waits for a turn of an outside agent, the end of "
+                        "the session, or the end of the run)")
+    p.add_argument("--answer", metavar="FILE",
+                   help="with next: the result of the turn just taken, a pale.turn-result/0.1 object, or "
+                        "{\"error\": \"...\"} when the agent failed")
+    p.add_argument("--timeout", type=float, help="seconds to wait for the reply; default: as long as it takes")
+    p.set_defaults(run=cmd_control)
 
     p = sub.add_parser("batch", help="run several tasks with several agents, each several times, and summarize")
     p.add_argument("tasks", nargs="+", metavar="task", help="paths of task directories")

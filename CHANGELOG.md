@@ -2,6 +2,23 @@
 
 This infrastructure has one version number. A release is the tag `vX.Y.Z` on `main`, and `pale-run --version` says which one you have. Before 1.0, the middle number goes up when a task, a record or a command made for the version before may no longer work as it was.
 
+## 0.3.0 (2026-12-02)
+
+Harbor at the centre: Harbor is the shell, the runner the engine inside it, and the agent under test may be one of Harbor's own. In a container the new way of running has passed with this repository's harnesses and with three of Harbor's agents (Hermes Agent, Claude Code, mini-swe-agent), in one go and a session a step ([docs/harbor.md](docs/harbor.md), "What has been checked").
+
+**Changed**
+
+- Through Harbor the runner is started once and driven session by session, for every agent. Its record is written in a folder of its own and handed to Harbor when the run is over.
+- Where Harbor has an agent, Harbor's is used: the harnesses for Hermes Agent and the Claude Agent SDK are gone from `baselines/`, in favour of `harbor:hermes` and `harbor:claude-code`.
+- An agent is told the day of the week with the time ("It is now Friday, 2027-03-12T18:00:00-05:00."), as the simulated user always was.
+
+**Added**
+
+- Harbor's own agents as the agent under test: `--ak harness=harbor:<name>`, beside the harnesses of this repository. Every agent speaks to the user the same way, by the text that ends its turn. Each is told the earlier sessions when a session begins (`--memory full`), unless the run leaves remembering to the agent.
+- A task run a session a step: `pale-run lifepack steps` writes a task with a Harbor step for each session.
+- A run driven from outside: `pale-run run --control`, `pale-run control`, and `--agent outside:<label>` for an agent another program starts.
+- A turn's `new`: what to tell an agent that keeps the conversation itself.
+
 ## 0.2.0 (2026-11-30)
 
 **Changed**

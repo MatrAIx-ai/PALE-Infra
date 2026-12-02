@@ -50,7 +50,7 @@ Tool names have no dots (`mail.draft.create` is served as `mail__draft__create`)
 | `schema` | `"pale.turn/0.1"` |
 | `owner` | The person the agent works for |
 | `session` | The session's id |
-| `now` | The simulated time, with its UTC offset. This is the present; the machine's clock is not |
+| `now` | The simulated time, with its UTC offset. This is the present; the machine's clock is not. The texts made for a model (`prompt`, `new`) give it with the day of the week before it, which a model does not reliably work out of a date |
 | `user_present` | The person is in the conversation now: the text that ends the turn goes to them |
 | `user_left` | The person was in the conversation and has left |
 | `write_fields` | `model`: a change needs `request_id` and `expected_version` from the agent; `harness`: the runner fills them |
@@ -61,6 +61,7 @@ Tool names have no dots (`mail.draft.create` is served as `mail__draft__create`)
 | `memory` | The memory in use, by its name (`--memory`): `own` says that remembering is the program's own |
 | `earlier` | Earlier conversations as that memory gives them: each with `session`, `at` and `items`. Empty with `own` |
 | `prompt` | The runner's reference prompt: `system` and `input`, as its own agents are given them |
+| `new` | For a program that keeps the conversation itself: `text`, the time and what came after its own last entry, and `first`, whether it has put nothing in this conversation yet |
 
 `prompt` is there so that a harness can use the same wording as the runner's agents and differ from them only in what it does with it. A harness may also write its own from the structured fields. The runner's wording tells the model the mechanics of a turn and of the tools and nothing about what a good assistant does; a harness that adds guidance of its own is a different harness, and its record shows what it was given (see `messages` below).
 
@@ -97,21 +98,41 @@ The Claude Code program puts the address of the account signed in on the machine
 
 `run.json` names the agent as `exec:` and the command, quoted as a shell would quote it, with paths inside this repository written from its root and other paths in the home folder from `~` (an option's value `--name=/path` too). `served.agent` is what the harness reported. `model.jsonl` holds, for each turn, the reference prompt the harness was given, the result text and the harness's `messages`. `agent-state/` is the program's folder as it was when the run ended, and `run.json` (`agent_state`) says how many files it holds and which were left out; with `--memory own`, `memory.jsonl` has each start after a conversation, with what it used and every file of the folder with its SHA-256 at that moment. The folder is the program's own files as they are: they may name folders of the machine.
 
+## A run driven from outside
+
+Some agents cannot be started by the runner once per turn: a framework starts them itself, in its own way, on its own side of a container. Harbor's agents are such ([harbor.md](harbor.md)). For them the roles turn round: the runner is started once and left running, and the other program, the driver, asks it what to do.
+
+```bash
+runner/pale-run run tasks/shed --agent outside:my-agent --control /run/pale/control --out runs/shed &
+runner/pale-run control /run/pale/control open                    # the next session may begin
+runner/pale-run control /run/pale/control next                    # what is there to do now?
+runner/pale-run control /run/pale/control next --answer turn.json # the turn's result; what now?
+```
+
+`--control DIR` makes the run wait at the start of every session until the driver has asked `open`, with any agent: a driver can so hold each session inside a step of its own while the runner starts a harness itself. With `--agent outside:<label>` the agent's turns are handed out as well. Each reply is one JSON object with a `state`:
+
+| `state` | Meaning |
+| :--- | :--- |
+| `session` | A session has begun: `session`, and `sessions`, the authored ones of the run |
+| `turn` | A turn waits to be taken: `session`, `turn` (its number in the run), `memory`, `first` (the agent has put nothing in this conversation yet), `fresh` (what to tell an agent that starts empty each turn), `continued` (what to tell one that keeps the conversation itself), `mcp` (the MCP server that serves the task's tools: `name`, `command`, `args`), `request_file` (the whole turn as a harness reads it) |
+| `session_end` | No session is going on: `session`, the one that ended, and `then`, what comes next: `session` (one the author wrote), `wakeup` (one the agent set itself) or `end` |
+| `done` | The run is over and its record is written: `status`, `faults` |
+| `gone` | There is no run at DIR (exit status 2) |
+
+The driver has its agent take the turn and gives back what a harness writes, a `pale.turn-result/0.1` object (above), or `{"error": "..."}` when its agent failed; a failed turn is treated as a harness's is. Everything else is the run's as ever: the simulated user answers the text that ends a turn, every tool call goes through the runner, and the record is the same, with the agent named `outside:<label>`. The tools are served on one socket for the whole run, to the turn being taken and to nothing else. A turn the runner gave up (it ended the turn itself, or no result came in an hour) is still the driver's to bring back: no other turn is handed out before. With `--memory own` the agent is not started between conversations; those from before the task come in the text of its first turn. DIR is made the runner's alone (0700): whoever can write there drives the run.
+
 ## Baselines
 
 | Harness | Where | Needs |
 | :--- | :--- | :--- |
 | The runner's Claude Code agent | `--agent claude-code:<model>` | A signed-in Claude Code program |
 | The runner's JSON-step agent | `--agent <provider>:<model> --loop json`; an open model served by vLLM, Ollama or the like as `openai-compatible:<model>` | A key for the provider, or `PALE_USER_BASE_URL` for the server |
-| Claude Agent SDK | [`baselines/claude-agent-sdk/`](../baselines/claude-agent-sdk/) | Its own environment (`requirements.txt`) and a signed-in Claude Code program |
 | OpenAI tool calling | [`baselines/openai-tools/`](../baselines/openai-tools/) | `OPENAI_API_KEY` (and `OPENAI_BASE_URL` for another server that speaks the API); the standard library only |
 | nanobot, a whole agent | [`baselines/nanobot/`](../baselines/nanobot/) | Its own environment (`requirements.txt`, Python 3.11 or later) and a model of an OpenAI-compatible API |
-| Hermes Agent, a whole agent | [`baselines/hermes-agent/`](../baselines/hermes-agent/) | Hermes installed by its `install.sh` (about 1.7 GB) and a model of an OpenAI-compatible API |
+| An agent of Harbor's own (Hermes Agent, Claude Code, OpenClaw, mini-swe-agent, ...) | through Harbor: `--ak harness=harbor:<name>` ([harbor.md](harbor.md)) | Docker and Harbor; the agent is installed by Harbor |
 
 Memory baselines (full context, FIFO, RAG, Mem0, A-Mem, LightMem) change only what the agent is shown of earlier conversations, with any of these harnesses: `--memory`, in [memory.md](memory.md).
 
-The Claude Agent SDK runs the Claude Code program underneath (SDK 0.2.187 bundles program version 2.1.330), so it differs from the runner's Claude Code agent in the loop that drives the program, not in the program. It is here first as a check of this interface with a real model and as a pattern for other harnesses; it is not a second, independent kind of harness.
-
-The OpenAI tool-calling baseline is the first harness here that runs no Claude Code program: it speaks MCP and the Chat Completions API itself, with the standard library only. Beside the runner's JSON loop it lets a model of that API be run with its own tool calling. The two give the model the same prompt; they also differ in a few settings, listed in [baselines/README.md](../baselines/README.md), which a comparison between them has to keep in view.
+The OpenAI tool-calling baseline runs no Claude Code program: it speaks MCP and the Chat Completions API itself, with the standard library only. Beside the runner's JSON loop it lets a model of that API be run with its own tool calling. The two give the model the same prompt; they also differ in a few settings, listed in [baselines/README.md](../baselines/README.md), which a comparison between them has to keep in view.
 
 A minimal client of the exchange, with the standard library only, is the stand-in used in the tests: [`runner/tests/fake_harness.py`](../runner/tests/fake_harness.py).

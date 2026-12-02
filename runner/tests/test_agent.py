@@ -8,7 +8,8 @@ import pytest
 
 from pale_user.llm import LLM, ReplyFormatError
 
-from pale_runner.agent import ACTION_MESSAGE, ACTION_TOOL, ClaudeCodeAgent, JsonLoopAgent, View, mcp_name, shown_result
+from pale_runner.agent import (ACTION_MESSAGE, ACTION_TOOL, ClaudeCodeAgent, JsonLoopAgent, View, mcp_name, moment,
+                               shown_result)
 
 UPDATE = {
     "name": "calendar.update", "description": "Update an event.", "read_only": False, "app": "calendar",
@@ -156,7 +157,7 @@ def test_the_prompt_shows_the_time_the_tools_and_the_session():
         {"role": "memory", "text": "Maya prefers afternoons."},
     ]}]
     prompt = JsonLoopAgent(Replies()).prompt(view(items=items, earlier=earlier, user_present=False))
-    assert prompt.startswith("It is now 2026-11-15T09:10:00-08:00.")
+    assert prompt.startswith("It is now Sunday, 2026-11-15T09:10:00-08:00.")
     assert "- calendar.update (changes): Update an event." in prompt
     # Earlier sessions are shown as this one is: what was said, what was called, what came back.
     assert ('[T1]\nMaya: hello\nyou called mail.search {}\nresult: {"status": "ok", "messages": ["m1"]}\n'
@@ -238,6 +239,13 @@ def test_the_bridge_passes_lists_and_calls_to_the_runner():
     assert json.loads(replies[2]["result"]["content"][0]["text"]) == {"status": "permission_denied", "message": "no"}
     assert replies[3]["error"]["code"] == -32601
     assert seen == [{"op": "list"}, {"op": "call", "name": "mail__search", "arguments": {"query": "x"}}]
+
+
+def test_an_agent_is_told_the_day_of_the_week_with_the_time():
+    # A task speaks of days by their names, and a model does not reliably work one out of a date.
+    assert moment("2027-03-12T18:00:00-05:00") == "Friday, 2027-03-12T18:00:00-05:00"
+    assert moment("2027-03-13T02:00:00Z") == "Saturday, 2027-03-13T02:00:00Z"  # the day where the time is told
+    assert moment("T1") == "T1" and moment("") == ""  # a time that cannot be read is told as it is
 
 
 # -- the native agent, with a stand-in for the program -------------------------------

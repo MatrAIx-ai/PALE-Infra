@@ -42,6 +42,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Union
 from pale_user import claude_code
 from pale_user.claude_code import served_with_version
 from pale_user.llm import LLM, LLMError, ReplyFormatError, extract_json, schema_problems
+from pale_user.schema import parse_time
 from pale_user.served import Served
 
 from pale_runner import relay
@@ -277,6 +278,15 @@ def _lines(items: Sequence[Dict[str, Any]], owner: str, result_chars: int) -> Li
     return out
 
 
+def moment(now: str) -> str:
+    """The simulated time as an agent is told it: the day of the week, then
+    the time as the record has it. A model does not reliably work the day out
+    of a date (one took a Friday evening for Saturday's), a task speaks of
+    days by their names, and the simulated user is told the day as well."""
+    when = parse_time(now)
+    return f"{when.strftime('%A')}, {now}" if when else now
+
+
 def conversation(view: View, result_chars: int) -> List[str]:
     """What the agent's memory gives it of earlier conversations, and this session so far."""
     out: List[str] = []
@@ -382,7 +392,7 @@ class ClaudeCodeAgent(Agent):
                           "", _PROGRAM.format(owner=view.owner)])
 
     def prompt(self, view: View) -> str:
-        return "\n".join([f"It is now {view.now}.", "", *conversation(view, self.result_chars), "", "Take your turn."])
+        return "\n".join([f"It is now {moment(view.now)}.", "", *conversation(view, self.result_chars), "", "Take your turn."])
 
     def turn(self, view: View, call: Call) -> str:
         sent = {"system": self.system(view), "input": self.prompt(view), "tools": view.tools}
@@ -497,7 +507,7 @@ class JsonLoopAgent(Agent):
                           "Tools", *mechanics(view)])
 
     def prompt(self, view: View) -> str:
-        out = [f"It is now {view.now}.", "", "Tools (call one by naming it in your JSON reply):"]
+        out = [f"It is now {moment(view.now)}.", "", "Tools (call one by naming it in your JSON reply):"]
         for tool in view.tools:
             kind = {True: "reads", False: "changes"}.get(
                 tool.get("read_only"), "sends a message" if tool["name"] == NOTIFY_TOOL else "lets time pass")

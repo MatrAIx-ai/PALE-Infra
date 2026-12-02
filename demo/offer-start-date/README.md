@@ -13,7 +13,8 @@ demo/offer-start-date/run.sh                      # the part that needs no model
 
 export OPENAI_API_KEY=...
 export OPENAI_BASE_URL=https://your-server/v1     # a relay or a server of your own; leave it out for OpenAI itself
-MODEL=<model> demo/offer-start-date/run.sh        # and a run with Hermes Agent
+MODEL=<model> demo/offer-start-date/run.sh                 # and a run with the tool-calling baseline
+MODEL=<model> AGENT=hermes demo/offer-start-date/run.sh    # or with Hermes Agent, through Harbor (needs Docker)
 ```
 
 A key goes with its server: a relay's key needs the relay's address beside it. The script says which address it will use before the run, and never prints the key.
@@ -21,10 +22,9 @@ A key goes with its server: a relay's key needs the relay's address beside it. T
 1. It prepares the checkout, if `./setup.sh` has not run yet.
 2. It puts the task together in `tasks/offer-start-date`: the project's package from the public repository, unchanged, and [`added/`](added/) beside it.
 3. It checks the task with no model. The six paths of the package's reference solution are replayed and graded by the package's own verifier: 20 and 20, then 16, 7, 6, and 20 with F2, and 0 for doing nothing, which is what the package's `variants.json` declares.
-4. With a key and a model, it installs Hermes Agent once (about 1.7 GB, outside the checkout).
-5. It runs the task with Hermes Agent as it ships, with its own memory, and the user answering by the task's rules, as the package's script has it. That takes about ten minutes. The run is then written as a document to read, and its record is checked against the Apps' own audit.
+4. With a key and a model, it runs the task with the user answering by the task's rules, as the package's script has it. The run is then written as a document to read, and its record is checked against the Apps' own audit.
 
-`AGENT=openai-tools` puts the tool-calling baseline in Hermes's place, with nothing to install.
+Without `AGENT` the agent is the tool-calling baseline of this repository, a model and the task's tools, run in this checkout with nothing to install. With `AGENT=hermes`, or any other agent Harbor has (`claude-code`, `openclaw`, ...), the run goes through Harbor on a machine with Docker: Harbor installs the agent in the task's container and starts it, and the runner plays the task there ([docs/harbor.md](../../docs/harbor.md)). The model is then named as `openai/<model>` to Harbor, which the script does.
 
 The same by hand, to change a part of it:
 
@@ -32,18 +32,14 @@ The same by hand, to change a part of it:
 demo/offer-start-date/assemble.sh                   # the task; `assemble.sh PACKAGE` takes the package from a checkout instead
 runner/pale-run check tasks/offer-start-date --all
 
-baselines/hermes-agent/install.sh ~/pale-agents/hermes-agent
-export PALE_HERMES=~/pale-agents/hermes-agent
-runner/pale-run run tasks/offer-start-date --agent hermes-agent:<model> --memory own --out runs/offer-hermes
-runner/pale-run report runs/offer-hermes --markdown --brief
-runner/pale-run verify runs/offer-hermes
+runner/pale-run run tasks/offer-start-date --agent openai-tools:<model> --out runs/offer-1
+runner/pale-run report runs/offer-1 --markdown --brief
+runner/pale-run verify runs/offer-1
+
+TASK=tasks/offer-start-date HARBOR_AGENTS=hermes BASELINE=0 MODEL=<model> docker/harbor-check.sh   # through Harbor
 ```
 
-Any other agent takes Hermes's place (`--agent openai-tools:<model>`, `--agent exec:<command>`), and without `--memory own` the agent is shown the earlier session by the runner. Through Harbor, on a machine with Docker:
-
-```sh
-TASK=tasks/offer-start-date AGENTS=hermes-agent BASELINE=0 MODEL=<model> docker/harbor-check.sh
-```
+Any other harness takes the baseline's place (`--agent nanobot:<model>`, `--agent exec:<command>`).
 
 ## What is the package's, and what is added
 
@@ -71,7 +67,7 @@ What this runner needs beside them is in [`added/`](added/), 20 files:
 
 - Every session starts with this runner's own text, the same for every task. The package has the task say it (`system_instructions`).
 - The assistant's answer is the message Kai reads. The package gives the agent a `chat.send` tool.
-- The agent is whatever harness is named, with the memory named. The package runs Harbor's own agents, one Harbor step per session and a new conversation in each.
+- The agent is whatever is named, a harness of this repository or, through Harbor, one of Harbor's own, with the memory named. The package runs Harbor's own agents directly, one Harbor step per session and a new conversation in each; here a task can be run a session a step as well, with the runner playing it across the steps.
 
 So a score here and a score the package reports are not the same measurement, though the same verifier gives both. That verifier reads a bounded set of phrasings, as its own notes say: an email that gives the right date in other words can earn nothing. A score on this task shows that the whole way works; it is not yet a measure of an agent.
 

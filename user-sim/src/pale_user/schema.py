@@ -536,10 +536,11 @@ def _load_sessions(layout: Layout, problems: List[str], task_toml: Any) -> Dict[
     """
     root = layout.root
     step_names: List[str] = []
+    made_steps: Optional[List[Any]] = None  # LifePack: the steps task.toml has, when it has any
     if layout.lifepack:
         if isinstance(task_toml, dict) and "steps" in task_toml:
-            problems.append("task.toml: a LifePack task has no [[steps]]; its sessions are in context/timeline.yaml "
-                            "and its first request in instruction.md")
+            given = task_toml["steps"] if isinstance(task_toml["steps"], list) else []
+            made_steps = [step.get("name") if isinstance(step, dict) else None for step in given]
     elif isinstance(task_toml, dict):
         steps = task_toml.get("steps")
         if not isinstance(steps, list) or not steps:
@@ -613,6 +614,11 @@ def _load_sessions(layout: Layout, problems: List[str], task_toml: Any) -> Dict[
                 problems.append(f"steps/{name}/instruction.md: must not be empty")
         opened_by, at, _ = listed[name]
         sessions[name] = Session(id=name, opened_by=opened_by, at=at, opening=opening)
+    if made_steps is not None and made_steps != list(sessions):
+        # A LifePack task's sessions are its timeline's. Steps are only what Harbor is given to run a
+        # session a step, made from those sessions (`pale-run lifepack steps`), and nothing else.
+        problems.append("task.toml: a LifePack task's [[steps]] are its sessions in context/timeline.yaml, in order, "
+                        "one each (they are made from them: pale-run lifepack steps); these are not")
     for name in [] if layout.lifepack else listed:
         if name not in step_names:
             problems.append(f"timeline.yaml: session '{name}' has no [[steps]] entry in task.toml")

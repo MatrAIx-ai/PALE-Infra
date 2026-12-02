@@ -57,7 +57,7 @@ For tasks with a rubric the summary also has two figures per task and agent, cou
 | :--- | :--- | :--- |
 | `ClaudeCodeAgent` | `claude-code:<model>` (default loop) | With its own tool calling. A signed-in Claude Code program runs the model, once per turn, with none of its own tools and none of the user's, project's or local settings; the task's tools are served to it by `bridge.py`, a small MCP server that hands every call to the runner. If the program finishes without ever asking for the tools, or does not complete the turn, that is a fault, not the model's answer |
 | `JsonLoopAgent` | any model, `--loop json` | One step at a time, as a JSON object in plain text. For models without tool calling of their own |
-| `CommandAgent` | `exec:<command>`, or a harness of `baselines/` by name: `openai-tools:<model>`, `hermes-agent:<model>`, `nanobot:<model>` | Any harness, run as a program once per turn; it reaches the tools through MCP. See [agent-interface.md](agent-interface.md) and [baselines/](../baselines/README.md) |
+| `CommandAgent` | `exec:<command>`, or a harness of `baselines/` by name: `openai-tools:<model>`, `nanobot:<model>` | Any harness, run as a program once per turn; it reaches the tools through MCP. See [agent-interface.md](agent-interface.md) and [baselines/](../baselines/README.md) |
 | `ScriptedAgent` | (tests) | Fixed steps |
 
 What an agent tells its model is the mechanics of a turn and of the tools. It says nothing about when to ask the user, what to check or what a good assistant does, so that those choices stay the model's.

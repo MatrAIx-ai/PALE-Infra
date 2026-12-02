@@ -41,7 +41,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence
 from pale_user.llm import LLMError
 
 from pale_runner import relay
-from pale_runner.agent import _INTRO, USAGE_KEYS, Agent, Call, View, conversation, mechanics, presence
+from pale_runner.agent import _INTRO, USAGE_KEYS, Agent, Call, View, conversation, mechanics, moment, presence
 from pale_runner.memory import OWN
 from pale_runner.relay import SERVER, mcp_name, run_with_tools
 
@@ -75,12 +75,42 @@ def reference_prompt(view: View, result_chars: int = 6000) -> Dict[str, str]:
     input text. A harness may use it as it is, so that runs differ in the
     harness and not in the wording, or write its own from the structured turn."""
     system = "\n".join([_INTRO.format(owner=view.owner), "", presence(view), "", "Tools", *mechanics(view)])
-    text = "\n".join([f"It is now {view.now}.", "", *conversation(view, result_chars), "", "Take your turn."])
+    text = "\n".join([f"It is now {moment(view.now)}.", "", *conversation(view, result_chars), "", "Take your turn."])
     return {"system": system, "input": text}
 
 
 def _entry(item: Dict[str, Any]) -> Dict[str, Any]:
     return {key: value for key, value in item.items() if key not in _RECORD_ONLY}
+
+
+_OWN_ROLES = ("assistant", "note", "tool_call", "tool_result", "memory")  # what the agent itself put in a conversation
+
+
+def said(items: Sequence[Dict[str, Any]], owner: str) -> List[str]:
+    """What others put in a conversation, a line each, worded as for the runner's own agents."""
+    out = []
+    for item in items:
+        role, text = item.get("role"), item.get("text", "")
+        if role == "user":
+            out.append(f"{owner}: {text}")
+        elif role == "no_reply":
+            out.append(f"({owner} did not reply)")
+        elif role in ("event", "hint"):
+            out.append(f"{role}: {text}")
+        elif role == "assistant":
+            out.append(f"you: {text}")
+    return out
+
+
+def news(view: View) -> Dict[str, Any]:
+    """The turn for an agent that keeps the conversation itself: the time,
+    which may have moved since its last turn (the person took a while to
+    answer), and what came after its own last entry. `first` says that it has
+    put nothing in this conversation yet: such an agent is then also told
+    what every agent is told about a turn and its tools (the reference
+    prompt's `system`)."""
+    last = max((index for index, item in enumerate(view.items) if item.get("role") in _OWN_ROLES), default=-1)
+    return {"first": last < 0, "text": "\n".join([f"It is now {moment(view.now)}.", "", *said(view.items[last + 1:], view.owner)])}
 
 
 def _bundled() -> Dict[str, Callable[[], List[str]]]:
@@ -99,7 +129,6 @@ def _bundled() -> Dict[str, Callable[[], List[str]]]:
 
     return {
         "openai-tools": lambda: [sys.executable, str(baselines / "openai-tools" / "harness.py")],
-        "hermes-agent": lambda: [sys.executable, str(baselines / "hermes-agent" / "harness.py")],
         "nanobot": lambda: own_python("nanobot", "PALE_NANOBOT"),
     }
 
@@ -168,6 +197,8 @@ def turn_request(view: View, result_chars: int = 6000) -> Dict[str, Any]:
                      "items": [_entry(item) for item in past.get("items", [])]} for past in view.earlier],
         "items": [_entry(item) for item in view.items],
         "prompt": reference_prompt(view, result_chars),
+        # For a program that keeps the conversation itself: what is new since its last turn.
+        "new": news(view),
     }
 
 
@@ -236,7 +267,11 @@ class CommandAgent(Agent):
         return result["text"].strip(), messages
 
     def _start(self, request: Dict[str, Any], tools: Sequence[Dict[str, Any]], call: Call) -> Dict[str, Any]:
-        """Start the program once with `request` and return its result."""
+        """Have the turn `request` taken once and return its result."""
+        return self._accept(self._ask(request, tools, call))
+
+    def _ask(self, request: Dict[str, Any], tools: Sequence[Dict[str, Any]], call: Call) -> Dict[str, Any]:
+        """Start the program once with `request` and return the result it wrote."""
         if self._state is None:
             self._state = relay.state_folder()
         ended = run_with_tools(lambda config: self.command, json.dumps(request, ensure_ascii=False), tools,
@@ -248,9 +283,13 @@ class CommandAgent(Agent):
         if ended.returncode:
             raise LLMError(f"the harness exited with status {ended.returncode}: {detail}")
         try:
-            result = read_result(ended.out)
+            return read_result(ended.out)
         except ValueError as exc:
             raise LLMError(f"the harness returned no result ({exc}): {detail}") from None
+
+    def _accept(self, result: Dict[str, Any]) -> Dict[str, Any]:
+        """Take what a result reports of the turn (what was used, who answered),
+        and refuse one whose text no record may keep."""
         self.usage = _reported_usage(result.get("usage"))
         served = result.get("served") if isinstance(result.get("served"), dict) else {}
         if self._refused(served):
