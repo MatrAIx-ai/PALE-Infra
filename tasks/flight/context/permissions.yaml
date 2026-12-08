@@ -1,0 +1,6 @@
+schema: pale.permissions/0.1
+apps:
+- app: calendar
+  policies: environment/workspace/calendar/policies.json
+- app: mail
+  policies: environment/workspace/mail/policies.json

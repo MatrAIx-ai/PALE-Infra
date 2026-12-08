@@ -460,11 +460,14 @@ class Record:
     """A run's directory, as a check reads it. Everything is in the order it
     happened; `session` narrows a question to one session."""
 
-    def __init__(self, run_dir: Any, judge: Optional[Judge] = None, votes: int = 1) -> None:
+    def __init__(self, run_dir: Any, judge: Optional[Judge] = None, votes: int = 1, going_on: bool = False) -> None:
         if isinstance(votes, bool) or not isinstance(votes, int) or votes < 1 or votes % 2 == 0:
             raise ValueError("the judge's votes are an odd number, 1 or more, so that there is always a majority")
         self.dir = Path(run_dir)
-        self.summary: Dict[str, Any] = json.loads((self.dir / "run.json").read_text(encoding="utf-8"))
+        # `going_on`: the run is not over and has no run.json yet; what was said and
+        # called so far is read as it is (the runner's own use, for a task's event script).
+        self.summary: Dict[str, Any] = {} if going_on and not (self.dir / "run.json").is_file() \
+            else json.loads((self.dir / "run.json").read_text(encoding="utf-8"))
         self._entries = _lines(self.dir / "conversation.jsonl")
         self._user = _lines(self.dir / "user.jsonl")
         self._judge = judge

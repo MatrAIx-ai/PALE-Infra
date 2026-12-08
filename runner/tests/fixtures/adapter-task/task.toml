@@ -1,0 +1,25 @@
+# Harbor configuration for this task. Sessions and App connections are not written here: the
+# adapter adds them from context/timeline.yaml and environment/workspace/meta.json when it builds.
+schema_version = "1.4"
+
+[task]
+name = "pale-fixture/adapter-task"
+version = "0.1.0"
+description = "Tell a reading circle where it meets, and tell it again when the room changes"
+authors = []
+keywords = ["social-communities", "personal-agent"]
+
+[metadata]
+category = "personal_agent"
+difficulty = "unknown"
+tags = ["lifepack-1.0", "multi-session"]
+
+[verifier]
+timeout_sec = 120.0
+
+[agent]
+timeout_sec = 600.0
+
+[environment]
+network_mode = "public"
+os = "linux"

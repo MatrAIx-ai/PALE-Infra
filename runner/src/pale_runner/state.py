@@ -15,23 +15,36 @@ What the file holds:
   `notify_user` while the user was away is one of them, marked
   `how: notify`; a line the user wrote while the agent was at work,
   `how: during_turn`.
-- `session`: the last session that ran, and all that ran, in order.
+- `session`: the last session that ran, and all that ran, in order;
+  `sessions`: each of them with when it opened, who opened it and when it
+  ended.
+- `tool_calls`: every call the agent made, in order, whatever came of it: a
+  read, a change, a call an App or Core refused, one that reached no App.
+  Each has its session, its simulated time, the tool, the arguments as they
+  were sent (the `request_id` of a change among them, which Core's receipts
+  and audit carry too), and the whole result. A verifier that must know what
+  the agent read, or that it tried what it was refused, reads it here.
+- `delivered`: the events applied to the Apps, in order: those of the
+  timeline, those a call of the agent set off, those the task's event script
+  made.
 
-What it does not hold, and a record does: the calls in the order they were
-made across Apps with their results as the agent saw them, time that passed
-inside a session, and what the simulated user's side noted of each message.
-A check that needs those reads the record (docs/grading.md).
+`seq` orders messages and calls among each other: it is the entry's number
+in the record's conversation.
+
+What it does not hold, and a record does: time that passed inside a session,
+what the agent's model was sent, and what the simulated user's side noted of
+each message. A check that needs those reads the record (docs/grading.md).
 """
 
 from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Dict, List
 
-from pale_runner.grading import Record
+from pale_runner.grading import Record, _lines
 
-SCHEMA = "pale.state/0.1"
+SCHEMA = "pale.state/0.2"  # 0.2 adds `sessions`, `tool_calls`, `delivered` and `seq`; nothing of 0.1 changed
 END = "_end"  # snapshots/_end/: each App as it was when the run closed
 
 
@@ -51,14 +64,41 @@ def state(run_dir: Any) -> Dict[str, Any]:
     if not apps:
         raise StateError(f"{run}: the run kept no state of the Apps at its end (snapshots/{END}/); it did not "
                          f"get as far as closing: {record.summary.get('status')}")
-    said = sorted([("user", item) for item in record.from_user()] + [("assistant", item) for item in record.to_user()],
-                  key=lambda pair: pair[1].seq)
-    messages = [{"id": f"m{item.seq}", "session": item.session, "at": item.at, "role": role, "text": item.text,
-                 **({} if item.how == "chat" else {"how": item.how})} for role, item in said]
     opened = [session["session"] for session in record.summary.get("sessions") or [] if session.get("ended_by")]
     return {"schema": SCHEMA, "task_id": Path(str(record.summary.get("task") or "")).name,
             "session": {"id": opened[-1] if opened else None, "opened": opened},
-            "chat": {"messages": messages}, "apps": apps}
+            "sessions": [{"id": session["session"], "at": session.get("at"), "opened_by": session.get("opened_by"),
+                          "ended_at": session.get("ended_at") or session.get("at")}
+                         for session in record.summary.get("sessions") or [] if session.get("ended_by")],
+            "chat": {"messages": messages(record)}, "tool_calls": tool_calls(record),
+            "delivered": delivered(run), "apps": apps}
+
+
+def messages(record: Record) -> List[Dict[str, Any]]:
+    """What the user and the agent said to each other, in order."""
+    said = sorted([("user", item) for item in record.from_user()] + [("assistant", item) for item in record.to_user()],
+                  key=lambda pair: pair[1].seq)
+    return [{"id": f"m{item.seq}", "seq": item.seq, "session": item.session, "at": item.at, "role": role,
+             "text": item.text, **({} if item.how == "chat" else {"how": item.how})} for role, item in said]
+
+
+def tool_calls(record: Record) -> List[Dict[str, Any]]:
+    """Every call the agent made, with what came back."""
+    return [{"seq": call.seq, "session": call.session, "at": call.at, "tool": call.tool, "app": call.app,
+             "arguments": call.arguments, "result": call.result} for call in record.calls()]
+
+
+def delivered(run_dir: Any) -> List[Dict[str, Any]]:
+    """The events applied to the Apps, as the runner logged each when it was
+    applied (infra.jsonl). `session` is the session it was applied for: the
+    one whose opening it came before, or the one it happened in. A message
+    another App published through Messaging is not an event applied and is
+    not here; infra.jsonl has it."""
+    return [{"id": entry["event_id"], "app": entry.get("app"), "at": entry.get("at"),
+             "session": entry.get("for_session")}
+            for entry in _lines(Path(run_dir) / "infra.jsonl")
+            if entry.get("operation") == "env.apply_event" and entry.get("event_id")
+            and entry.get("status") == "committed"]
 
 
 def write_state(run_dir: Any, out: Any) -> Dict[str, Any]:

@@ -66,6 +66,7 @@ if grep -q "^faults" "$out.log"; then  # why, in the runner's own words: most of
   grep -m 1 "the agent failed" "$out.log" | cut -c1-400
 fi
 runner/pale-run report "$out" --markdown --brief > "$out/report.md"
+runner/pale-run report "$out" --html > "$out/replay.html"
 runner/pale-run verify "$out" | tail -n 1
-printf '\nThe run, to read:      %s/report.md\nThe record:            %s\nWhat the runner said:  %s.log\n' "$out" "$out" "$out"
+printf '\nThe run, to read:      %s/report.md\nThe run, to play:      %s/replay.html\nThe record:            %s\nWhat the runner said:  %s.log\n' "$out" "$out" "$out" "$out"
 exit "$status"

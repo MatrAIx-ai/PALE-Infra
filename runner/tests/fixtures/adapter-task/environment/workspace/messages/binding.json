@@ -1,0 +1,14 @@
+{
+  "people": [
+    { "person_id": "person-rosa", "name": "Rosa Lind" },
+    { "person_id": "person-emil", "name": "Emil Brandt" },
+    { "person_id": "person-dita", "name": "Dita Novak" },
+    { "person_id": "person-hugo", "name": "Hugo Marsh" }
+  ],
+  "accounts": [
+    { "app_id": "messages", "account_id": "messages-rosa", "owner_person_id": "person-rosa" }
+  ],
+  "objects": {
+    "messages": ["msg-dita-where", "msg-hugo-late", "msg-emil-room"]
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "schema": "pale.goals/0.1",
+  "goals": [
+    {
+      "id": "g-circle-knows",
+      "summary": "The reading circle knows where Thursday's meeting is.",
+      "depends_on": [],
+      "changes_when": "Emil moves the meeting to another room.",
+      "complete_when": "The latest message to the circle names the right place."
+    }
+  ]
+}

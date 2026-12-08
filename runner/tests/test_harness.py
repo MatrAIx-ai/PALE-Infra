@@ -212,6 +212,36 @@ def test_a_whole_run_with_a_harness(tmp_path, monkeypatch):
     assert [problem for check in verify(out) for problem in check.problems] == []
 
 
+@needs_runtime
+def test_a_harness_reaches_the_search_memorys_tools_through_mcp_like_any_other(tmp_path, monkeypatch):
+    from pale_runner.session import RunOptions
+
+    root = Path(__file__).resolve().parents[2] / "tasks" / "shed"
+    task = load_task(root)
+    (past,) = task.past
+    word = past.messages[0][1].split()[0]
+    log = tmp_path / "server.log"
+    monkeypatch.setenv("FAKE_LOG", str(log))
+    monkeypatch.setenv("FAKE_STEPS", json.dumps([
+        ["list"], ["call", "search_conversations", {"query": word, "limit": 1}],
+        ["call", "read_conversation", {"id": past.id}], ["say", "I looked it up."]]))
+    out = tmp_path / "run"
+    result = run_task(task, load_world(root, task), CommandAgent([sys.executable, FAKE]), Simulator(task), out,
+                      RUNTIME, options=RunOptions(memory="search", sessions=[list(task.sessions)[0]]),
+                      echo=lambda line: None)
+    assert result["faults"] == []
+    answers = [json.loads(line) for line in log.read_text().splitlines()]
+    listed = next(answer["result"]["tools"] for answer in answers if "tools" in (answer.get("result") or {}))
+    assert {"search_conversations", "read_conversation"} <= {tool["name"] for tool in listed}
+    talk = lines(out / "conversation.jsonl")
+    found = [i["result"] for i in talk if i["role"] == "tool_result" and i["tool"] == "search_conversations"]
+    assert found[0]["status"] == "ok" and found[0]["matches"][0]["conversation"] == past.id
+    read = [i["result"] for i in talk if i["role"] == "tool_result" and i["tool"] == "read_conversation"]
+    assert len(read[0]["messages"]) == len(past.messages)
+    assert result["served"]["memory"]["lookups"]["searches"] >= 1
+    assert [problem for check in verify(out) for problem in check.problems] == []
+
+
 def test_a_harness_that_uses_the_account_address_is_stopped_before_the_call_and_it_is_not_kept(harness, monkeypatch):
     made = []
     address = "someone@example.org"

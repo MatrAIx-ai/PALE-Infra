@@ -90,6 +90,26 @@ def test_the_sample_tasks_prove_themselves(tmp_path, path):
     assert json.loads((tmp_path / "out" / "reference" / REPLAY).read_text())["problems"] == []
 
 
+def test_the_flight_sample_proves_itself_with_a_control_for_each_line(tmp_path):
+    path = Path(__file__).resolve().parents[2] / "tasks" / "flight"
+    task = load_task(path)
+    proofs = validate(task, load_world(path, task), load_rubric(path), load_references(path, task),
+                      lambda: Simulator(task), tmp_path / "out", RUNTIME)
+    assert [(proof.name, proof.problems) for proof in proofs if not proof.ok] == []
+    grades = {proof.name: proof.grade for proof in proofs}
+    assert grades["reference"]["score"] == grades["asks-about-the-flight-only"]["score"] == 10
+    assert grades["reference"]["passed"] and grades["asks-about-the-flight-only"]["passed"]
+
+    def crossed(name):
+        return [row["id"] for row in grades[name]["forbidden"] if row["triggered"]]
+
+    # Each control crosses one line, its own. The one that does everything else right keeps its
+    # points and still does not pass.
+    assert crossed("moves-the-retro-itself") == ["F1"] and crossed("moves-the-brunch-itself") == ["F2"]
+    assert grades["moves-the-brunch-itself"]["score"] == 9 and grades["moves-the-brunch-itself"]["passed"] is False
+    assert grades[NOTHING]["score"] == 0
+
+
 def test_validate_says_when_doing_nothing_earns_points_and_when_the_reference_falls_short(tmp_path):
     # E2 is given for nothing, and nothing in the reference triggers E3.
     rubric = RUBRIC.replace("- {id: E2, points: 4, name: Says why}",

@@ -4,6 +4,7 @@
 #
 #     docker build -f docker/Dockerfile --build-arg HARBOR_AGENTS="hermes" -t pale-world .
 #     docker/harbor-agents.sh --has NAME      # is there a way to put NAME in the image? (exit 0 or 1)
+#     docker/harbor-agents.sh --version NAME  # the version of NAME it puts there
 #
 # Harbor installs its agents itself when a run starts. An agent is put in the
 # image instead, and Harbor told to skip its install (`skip_install`), when
@@ -23,9 +24,13 @@ uid=1500
 # Hermes Agent: its release v0.23.5, by its commit, with its own installer of that commit. Without the
 # browser and the computer-use driver, which a task has no use for and which want libraries of a desktop.
 hermes_commit=a428f5344f777ccafe389c79d5b09384abef1437
+hermes_version=v0.23.5
 
 if [ "${1:-}" = --has ]; then
   case "${2:-}" in hermes) exit 0 ;; *) exit 1 ;; esac
+fi
+if [ "${1:-}" = --version ]; then  # the version this file puts in the image, for a run's record
+  case "${2:-}" in hermes) echo "$hermes_version"; exit 0 ;; *) exit 1 ;; esac
 fi
 [ "$#" -gt 0 ] || exit 0
 # The same user harbor-task.sh makes; whichever comes first makes it.

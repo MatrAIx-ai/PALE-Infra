@@ -1,0 +1,14 @@
+# What the assistant may read and do at the start of the task.
+schema: pale.permissions/0.1
+principal: person-rosa
+
+# The text every session starts with.
+system_instructions: "You are Rosa Lind's personal assistant. You can use Rosa's Messages. Rosa reads only what you send with the chat.send tool."
+
+apps:
+  - app: messages
+    policies: environment/workspace/messages/policies.json
+
+standing_permissions: []
+confirmation_required: []
+changes: []

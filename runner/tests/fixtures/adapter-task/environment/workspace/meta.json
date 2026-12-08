@@ -1,0 +1,12 @@
+{
+  "schema": "pale.workspace-meta/0.1",
+  "snapshot_id": "adapter-task-initial",
+  "start_kind": "initial",
+  "simulated_time": "2027-04-05T09:00:00-04:00",
+  "timezone": "America/New_York",
+  "apps": [
+    { "app_id": "messages", "version": "1.0.0", "account_id": "messages-rosa", "dir": "messages" }
+  ],
+  "agent_state": null,
+  "restore": "Each rollout starts from this state. No checkpoint start is declared."
+}

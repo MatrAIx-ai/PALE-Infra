@@ -30,6 +30,8 @@ the agent sees of the conversations before it. The memories here:
     rag           the k units most like the conversation in progress (selective.py)
     a-mem, mem0, lightmem   memory systems from the literature, which write
                   notes with a model and retrieve them (their own modules)
+    search        nothing of the conversations before the task is shown; the
+                  agent has tools to search them and read one (search.py)
     own           the one the agent's own program keeps; the runner shows
                   nothing, and tells the program when a conversation has
                   ended (own.py)
@@ -81,6 +83,16 @@ class Memory:
         raise NotImplementedError
 
     def recall(self, now: Dict[str, Any]) -> List[Dict[str, Any]]:
+        raise NotImplementedError
+
+    def tools(self) -> List[Dict[str, Any]]:
+        """Tools this memory gives the agent to look things up with, in the
+        form of the runner's own tools (`name`, `description`, `inputSchema`,
+        `read_only`, `app`: None). Most memories have none."""
+        return []
+
+    def call(self, tool: str, arguments: Dict[str, Any]) -> Dict[str, Any]:
+        """Answer a call of one of `tools()`."""
         raise NotImplementedError
 
 
@@ -157,7 +169,8 @@ class FullContext(Memory):
 
 FIFO, RAG, AMEM, MEM0, LIGHTMEM = "fifo", "rag", "a-mem", "mem0", "lightmem"
 OWN = "own"
-KINDS = (FULL, TRANSCRIPTS, NONE, FIFO, RAG, AMEM, MEM0, LIGHTMEM, OWN)
+SEARCH = "search"
+KINDS = (FULL, TRANSCRIPTS, NONE, FIFO, RAG, SEARCH, AMEM, MEM0, LIGHTMEM, OWN)
 NEEDS_MODEL = (AMEM, MEM0, LIGHTMEM)
 RETRIEVES = (RAG,) + NEEDS_MODEL
 
@@ -237,6 +250,10 @@ def make_memory(spec: Any, agent: Any = None) -> Memory:
         from pale_runner.memory.embeddings import make_embedder
 
         embedder = make_embedder(spec.embedder)
+    if spec.name == SEARCH:
+        from pale_runner.memory.search import Search
+
+        return Search(spec.options)
     if spec.name == FIFO:
         from pale_runner.memory.selective import Fifo
 

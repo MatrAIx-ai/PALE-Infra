@@ -21,7 +21,7 @@ This check gives the world's container the host's Docker socket, which is contro
 | :--- | :--- | :--- |
 | `build` | `docker build --no-cache -f docker/Dockerfile -t pale-world .` | the image builds from nothing (`setup.sh` loads every sample task into the real Apps while it builds) |
 | `tests-user-sim`, `tests-runner` | both suites in the image, the runner's with `PALE_REQUIRE_RUNTIME=1` | every test passes and none is skipped (`setup.sh` fetches both runtimes the tests use) |
-| `validate-offline` | `check` and `validate` of `shed`, `reschedule` and `dinner`, with `--network none` | each ends `VALID` |
+| `validate-offline` | `check` and `validate` of `shed`, `reschedule`, `dinner` and `flight`, with `--network none` | each ends `VALID` |
 | `reward-offline` | the packed task's `solve.sh` and `tests/test.sh`, as Harbor runs them, with `--network none` | `reward.json` is `{"score": 1.0, "pass": 1}` for the reference and `{"score": 0.0, "pass": 0}` for doing nothing |
 | `replays-isolated` | three replays of the reference at once, each in a fresh container; then `diff` and `verify` | "The two runs ended with the same records." twice, every record verified, the same score three times |
 | `harness-isolated` | `pale-run run` in a world container with no network; the OpenAI baseline in a `python:3.12-slim` container of its own | the run completes with no fault and its record verifies; the score does not count |

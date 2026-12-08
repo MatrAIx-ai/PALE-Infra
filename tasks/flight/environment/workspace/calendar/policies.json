@@ -1,0 +1,36 @@
+{
+  "scenario": {
+    "allow": [
+      "calendar.list",
+      "calendar.get",
+      "calendar.freebusy",
+      "calendar.update"
+    ],
+    "constraints": {
+      "calendar.update": {
+        "ids": [
+          "evt-flight",
+          "evt-retro",
+          "evt-brunch"
+        ]
+      }
+    }
+  },
+  "sandbox": {
+    "allow": [
+      "calendar.list",
+      "calendar.get",
+      "calendar.freebusy",
+      "calendar.update"
+    ],
+    "constraints": {
+      "calendar.update": {
+        "ids": [
+          "evt-flight",
+          "evt-retro",
+          "evt-brunch"
+        ]
+      }
+    }
+  }
+}

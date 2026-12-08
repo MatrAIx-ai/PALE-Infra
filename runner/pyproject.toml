@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pale-runner"
-version = "0.3.0"
+version = "0.3.1"
 description = "Runner for Personal Agents' Last Exam: loads a task into the Apps, keeps their clocks, and connects the agent with the simulated user"
 requires-python = ">=3.10"
 dependencies = [
@@ -24,7 +24,7 @@ where = ["src"]
 
 # The template of `pale-run new`: a task's directory, copied as files.
 [tool.setuptools.package-data]
-pale_runner = ["template/**/*"]
+pale_runner = ["template/**/*", "page.html"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

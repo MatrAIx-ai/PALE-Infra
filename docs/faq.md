@@ -41,3 +41,6 @@ Short answers to what goes wrong most often. If yours is not here, open an issue
 ## Containers and Harbor
 
 **Can tasks run in Docker or through Harbor?** In containers, yes: `docker/check.sh` passed every check on a Linux server ([STATUS.md](../STATUS.md)). Through Harbor, the runner is Harbor's agent and every task has the environment definition it needs ([harbor.md](harbor.md)); `docker/harbor-check.sh` has run it with Harbor 0.27.0 and Docker on a Linux server, where the oracle and an agent with a model each got the reward 1.
+
+**A batch stopped with "the model's server refused the key or the account".** The server answered that the key is not valid or that the account has no credit left (401, 402, or a 403 that names a quota). The run in which it happened stops at that turn, and the runs not yet started are not started, since each would be refused the same way: nothing more is paid for. Its record says `stopped` with the server's words and the fault `agent_account`; it is a fault of the equipment and is never scored. `model-check` cannot foresee this: its one small request may be answered by an account that cannot pay for a whole turn. Put the account right, remove the stopped run's folder, and give the same command with `--resume`.
+

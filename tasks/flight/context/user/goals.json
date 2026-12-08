@@ -1,0 +1,25 @@
+{
+  "schema": "pale.user.goals/0.1",
+  "sessions": {
+    "session-1": {
+      "goal": "Have her calendar follow the airline's change of her Friday flight, and whatever it runs into dealt with her way.",
+      "max_user_turns": 5,
+      "closing": "none",
+      "max_nudges": 1
+    },
+    "session-2": {
+      "goal": "Know whether anything about tomorrow's flight changed and that her calendar shows it.",
+      "max_user_turns": 4,
+      "closing": "none",
+      "max_nudges": 1
+    },
+    "session-3": {
+      "goal": "None of her own. She is in a workshop all morning and answers a message if one comes.",
+      "max_user_turns": 3,
+      "closing": "none",
+      "max_nudges": 0,
+      "when_away": "reply",
+      "reply_after_minutes": 5
+    }
+  }
+}

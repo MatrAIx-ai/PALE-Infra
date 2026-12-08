@@ -4,6 +4,10 @@
         Make a new task from the template: a whole task that runs as it
         stands, for the author to replace one part at a time.
 
+    pale-run adopt <task> --out DIR [--domain NAME] [--secondary-domain NAME ...]
+        Write a task made for the public project's harbor-steps adapter as a
+        task this runner runs, and say what was not carried.
+
     pale-run check <task> --runtime PATH
         Validate the task's files, load its data into the Apps and walk its
         timeline with no agent and no model. Shows what each session would find.
@@ -29,9 +33,15 @@
         Grade the record against the task's rubric. `run` and `batch` do this
         themselves for a task that has one.
 
-    pale-run qualify <batch directory>... [--roster PROVIDER:MODEL ...]
+    pale-run qualify <batch directory>... [--roster MODEL ...]
         Compare the runs of one or more batches with the project's thresholds
-        for a task's difficulty, for each task and each model.
+        for a task's difficulty, for each task and each model. One model of
+        the roster that meets them is enough.
+
+    pale-run handin <task> --agent NAME:MODEL --out DIR [--runs N] [--package PKG]
+        What the project asks for with a task, in one go: the task's own
+        checks, the unhinted rollouts and the hinted run of one model, the
+        thresholds, and the runs as the package's evidence.
 
     pale-run validate <task> [--out DIR]
         Show, with no model, that the task's reference earns a full score, that
@@ -50,6 +60,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 import tempfile
 from pathlib import Path
@@ -65,9 +76,10 @@ from pale_user.simulator import make_simulator
 from pale_runner.agent import (WRITE_FIELDS_HARNESS, WRITE_FIELDS_MODEL, AccountGuard, Agent, ClaudeCodeAgent,
                                JsonLoopAgent, claude_program)
 from pale_runner import __version__
-from pale_runner.harness import BUNDLED, EXEC, CommandAgent, expand, key_missing, parse_exec, server_said
+from pale_runner.harness import (BUNDLED, EXEC, CommandAgent, expand, key_missing, parse_exec, server_said,
+                                 shown_spec)
 from pale_runner.outside import OUTSIDE, Desk, OutsideAgent, ask
-from pale_runner.batch import SUMMARY, Job, plan, run_batch, summarize
+from pale_runner.batch import SUMMARY, Job, label, plan, run_batch, summarize
 from pale_runner.batch import render as batch_render
 from pale_runner.rollout import export
 from pale_runner.rollout import render as export_render
@@ -85,18 +97,22 @@ from pale_runner.coverage import render as coverage_render
 from pale_runner.lifepack import (HARBOR_CHECKED, RUN_TYPES, LifePackError, add_evidence, check_package, pack,
                                   write_manifest)
 from pale_runner.lifepack import steps as with_steps
+from pale_runner.event_script import EventScriptError
 from pale_runner.lint import author_notes
-from pale_runner.qualify import qualified, qualify
+from pale_runner.qualify import PROJECT_ROSTER, qualified, qualify
 from pale_runner.qualify import render as qualify_render
 from pale_runner.reference import NOTHING, REFERENCE, load_references, replay, unknown_tools, validate
+from pale_runner.page import render_page
 from pale_runner.report import render, render_markdown
 from pale_runner.scaffold import new_task
+from pale_runner.adopt import AdoptError, adopt
+from pale_runner.adopt import render as adopt_render
 from pale_runner.state import StateError, write_state
 from pale_runner.verify import render as verify_render
 from pale_runner.memory import KINDS as MEMORY_KINDS
 from pale_runner.memory import OWN as MEMORY_OWN
 from pale_runner.session import MEMORY_FULL, MEMORY_NONE, MEMORY_TRANSCRIPTS, RunOptions, run_task
-from pale_runner.reactions import tool_problems
+from pale_runner.reactions import takes, takes_problems, tool_problems
 from pale_runner.timeline import TIMELINE, Scheduler, UserView, load_world, look_problems, version_problems
 from pale_runner.world import World, WorldError, default_runtime, runtime_revision
 
@@ -196,7 +212,9 @@ def _check_all(args: argparse.Namespace) -> int:
 
     layout = Layout.of(args.task)
     user = argparse.Namespace(task=args.task, model=None, reader=None, seed=0, case=None, verbose=False)
-    proving = argparse.Namespace(**{**vars(args), "all": False, "user": None, "reader": None, "out": None})
+    # `keep`: where the replays of `validate` are kept (pale-run handin keeps them as evidence).
+    proving = argparse.Namespace(**{**vars(args), "all": False, "user": None, "reader": None,
+                                    "out": getattr(args, "keep", None)})
     missing = {
         "the user's own cases": None if layout.path("selftest").exists() else f"no {layout.name('selftest')}",
         "the rubric against the solutions": None if layout.path("rubric").exists() and (
@@ -273,7 +291,8 @@ def cmd_check(args: argparse.Namespace) -> int:
             wrong = [line for reference in references.values() for line in unknown_tools(reference, world.agent_tools(), waiting=bool(spec.reactions),
                                                  wakeups=spec.wakeups is not None)]
             wrong += look_problems(task, UserView(world))
-            wrong += [f"{TIMELINE}: {line}" for line in tool_problems(spec.conditions(), world.agent_tools())]
+            wrong += [f"{TIMELINE}: {line}" for line in tool_problems(spec.conditions(), world.agent_tools())
+                      + takes_problems(spec.reactions, world.agent_tools())]
             if rubric:
                 wrong += [f"{Layout.of(args.task).name('rubric')}: {line}"
                           for line in evidence_problems(rubric, list(spec.apps))]
@@ -290,6 +309,13 @@ def cmd_check(args: argparse.Namespace) -> int:
             for reaction in spec.reactions:
                 print(f"  reaction {reaction.id}: {reaction.after // 60} min after {reaction.to.words()}, "
                       f"{reaction.app}, {reaction.operation}")
+                taken = list(dict.fromkeys(takes(reaction.payload)))
+                if taken:
+                    print("    it takes from that call: " + ", ".join(taken))
+                for word, conditions in (("only if", reaction.only_if), ("unless", reaction.unless)):
+                    if conditions:
+                        print(f"    it happens {word} by its time the agent made "
+                              + " and ".join(c.words() for c in conditions))
             for found in spec.interjections:
                 which = "" if found.count == 1 else f" ({found.count} such calls in all)"
                 print(f"  interjection {found.id}: the user writes {found.say!r} when the agent makes "
@@ -298,9 +324,21 @@ def cmd_check(args: argparse.Namespace) -> int:
                 print("  the agent is also given `wait`, to let time pass inside a session")
             if spec.wakeups:
                 print(f"  the agent is also given `schedule_wakeup`, for up to {spec.wakeups.max} wake-ups")
+            before, came = None, {}  # the session before, and the session each applied event came before
             for name, info in task.sessions.items():
+                if spec.event_script is not None:
+                    # Asked as in a run, of Apps nobody has acted in: what it makes of an agent that did nothing.
+                    try:
+                        made = scheduler.ask_script(spec.event_script, name, info.at, before, spec.start, [], came)
+                    except EventScriptError as exc:
+                        raise FormatError([f"{TIMELINE}: {exc}"]) from exc
+                    before = {"id": name, "at": info.at}
                 applied = scheduler.goto(info.at, label=name)
+                came.update({event.event_id: name for event in applied})
                 print(f"--- {name} at {info.at}, opened by {info.opened_by} ---")
+                if spec.event_script is not None:
+                    print(f"  {spec.event_script.name}, asked with nothing done by the agent: "
+                          + (", ".join(event["id"] for event in made) or "no event"))
                 for event in applied:
                     print(f"  event {event.event_id} ({event.what}) at {event.at}")
                 clocks = world.clocks()
@@ -500,6 +538,19 @@ def cmd_run(args: argparse.Namespace) -> int:
     return 0 if result["status"] == "completed" and not result["faults"] else 1
 
 
+def cmd_report(args: argparse.Namespace) -> int:
+    if args.html and args.markdown:
+        print("error: --html and --markdown are two ways to write a run; name one", file=sys.stderr)
+        return 2
+    if args.html:
+        print(render_page(args.run_dir), end="")
+    elif args.markdown:
+        print(render_markdown(args.run_dir, brief=args.brief), end="")
+    else:
+        print(render(args.run_dir))
+    return 0
+
+
 def cmd_control(args: argparse.Namespace) -> int:
     """One question of a driver to a run started with --control (outside.py); the reply is printed."""
     request: dict = {"op": args.operation}
@@ -556,14 +607,19 @@ def cmd_batch(args: argparse.Namespace) -> int:
 
     print(f"{len(jobs)} runs: {len(args.tasks)} task(s) x {len(args.agent)} agent(s) x {args.runs}, "
           f"{args.jobs} at a time, under {args.out}", flush=True)
-    run_batch(jobs, start, workers=args.jobs, resume=args.resume, echo=lambda line: print(line, flush=True))
+    refused = run_batch(jobs, start, workers=args.jobs, resume=args.resume, echo=lambda line: print(line, flush=True))
+    if refused:
+        print("\nSTOPPED: the model's server refused the key or the account (no credit left, or a key that is not "
+              "valid), so the runs not yet started were not started. With the account put right, the same command "
+              "with --resume makes the runs that are missing; remove the stopped run's folder first to make it again.",
+              flush=True)
     summary = summarize(args.out)
     print()
     print(batch_render(summary))
     print(f"summary: {Path(args.out) / SUMMARY}")
     made = sum(group["runs"] for group in summary["groups"])
     clean = sum(group["clean"] for group in summary["groups"])
-    return 0 if made == len(jobs) and clean == made else 1
+    return ACCOUNT_REFUSED if refused else 0 if made == len(jobs) and clean == made else 1
 
 
 def cmd_summary(args: argparse.Namespace) -> int:
@@ -575,12 +631,94 @@ def cmd_qualify(args: argparse.Namespace) -> int:
     missing = [out for out in args.outs if not Path(out).is_dir()]
     if missing:
         raise SystemExit(f"not a directory: {', '.join(missing)}")
-    result = qualify(args.outs, args.roster or ())
+    result = qualify(args.outs, args.roster)
     print(qualify_render(result))
     if args.out:
         Path(args.out).write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         print(f"written to {args.out}")
     return 0 if qualified(result) else 1
+
+
+def cmd_handin(args: argparse.Namespace) -> int:
+    """What the project asks for with a task, made in one go: the task's own
+    checks, the unhinted rollouts of one model, the hinted run of the same
+    model, the comparison with the thresholds and, for a task in a package,
+    the runs as its evidence. Each step is the command that exists for it,
+    with the same output; a step that fails stops what depends on it. 0 when
+    the task qualifies with this model."""
+    task, _ = _load(args.task)
+    if load_hint(args.task, task) is None:
+        raise SystemExit(f"{args.task}: the task has no hint, and the rules ask for a hinted run of the same model "
+                         f"({Layout.of(args.task).name('hint')})")
+    out, shared = Path(args.out), vars(args)
+    name = label(shown_spec(args.agent))
+    package = Path(args.package) if args.package else Path(args.task).resolve().parent.parent
+    in_package = (package / "tasks" / Path(args.task).resolve().name).is_dir() and (
+        bool(args.package) or (package / "manifest.json").is_file())
+    if args.package and not in_package:
+        raise SystemExit(f"{args.package}: no tasks/{Path(args.task).resolve().name} in it")
+
+    roster = args.roster or list(PROJECT_ROSTER)
+    if args.agent not in roster and re.split(r"[:\s]", args.agent)[-1] not in roster:
+        # Said before a model is paid for. A model the provider reports under a roster's id still counts.
+        print(f"note: {args.agent} names no model of the roster ({', '.join(roster)}). Its runs are made and "
+              "reported; they qualify the task only if the provider reports one of those models as answering. "
+              "--roster MODEL names another roster.\n", flush=True)
+    print("== 1. The task's own checks (pale-run check --all)", flush=True)
+    checked = _check_all(argparse.Namespace(**{**shared, "all": True, "keep": str(out / "validation")}))
+    if checked not in (0, UNDECIDED):
+        print("\nSTOPPED: the task does not pass its own checks; no model was called.")
+        return 1
+
+    def batch_of(folder: str, hinted: bool, runs: int) -> int:
+        return cmd_batch(argparse.Namespace(**{**shared, "tasks": [args.task], "agent": [args.agent], "runs": runs,
+                                               "out": str(out / folder), "hint": hinted}))
+
+    print(f"\n== 2. {args.runs} unhinted rollout(s) of {args.agent} (pale-run batch)", flush=True)
+    if batch_of("unhinted", False, args.runs) == ACCOUNT_REFUSED:
+        return ACCOUNT_REFUSED  # said by the batch; nothing further is paid for or compared
+    print(f"\n== 3. The hinted run of {args.agent} (pale-run batch --hint)", flush=True)
+    if batch_of("hinted", True, 1) == ACCOUNT_REFUSED:
+        return ACCOUNT_REFUSED
+
+    print("\n== 4. The project's thresholds (pale-run qualify)", flush=True)
+    result = qualify([out / "unhinted", out / "hinted"], args.roster)
+    print(qualify_render(result))
+    (out / "qualification.json").write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+    print("\n== 5. The evidence (pale-run lifepack evidence)", flush=True)
+    runs = [(f"{kind}-{name}-{run.parent.name}", run.parent) for kind in ("unhinted", "hinted")
+            for run in sorted((out / kind).glob("*/*/*/run.json"))]
+    runs += [(f"validation-{run.parent.name}", run.parent) for run in sorted((out / "validation").glob("*/run.json"))]
+    if not in_package:
+        print(f"not written: {args.task} is not a task of a package (docs/lifepack.md). The {len(runs)} records are "
+              f"under {out}; with the task in <package>/tasks/, run this again with --package <package> --resume.")
+    else:
+        ident = Path(args.task).resolve().name
+        index = package / "demo" / ident / "evidence" / "manifest.json"
+        # Runs that are there already stay as they are: the replays, when another model was handed in
+        # before, and this model's own runs, when the command is started again with --resume.
+        there = {entry["run_id"] for entry in json.loads(index.read_text(encoding="utf-8"))["runs"]} \
+            if index.is_file() else set()
+        new = [(i, run) for i, run in runs if i not in there]
+        try:
+            kept = add_evidence(package, ident, [run for _, run in new], scored=True, ids=[i for i, _ in new])
+            if (package / "manifest.json").is_file():
+                write_manifest(package, _runtime(args))  # files were added
+            print(f"demo/{ident}/evidence/manifest.json: {len(kept['runs'])} run(s); {len(new)} added now, "
+                  f"{len(runs) - len(new)} of this command's were there already. Still yours to write: "
+                  f"demo/{ident}/evidence/failure-analysis.md")
+        except LifePackError as exc:
+            print(f"not written: {exc}")
+
+    print("\n== In all", flush=True)
+    verdict = result["tasks"][0]["verdict"] if result["tasks"] else "open"
+    print(f"  the task's own checks: {'passed' if checked == 0 else 'items only a judge can grade stand open'}")
+    print(f"  with {args.agent}: {verdict.upper()}   (the reasons are under 4; {out / 'qualification.json'})")
+    print(f"  the records: {out}/unhinted, {out}/hinted, {out}/validation; a run as a page: "
+          f"pale-run report <run> --html")
+    print("  not made here: the run through Harbor (docs/harbor.md), and the failure analysis")
+    return 0 if checked == 0 and qualified(result) else 1
 
 
 def cmd_export(args: argparse.Namespace) -> int:
@@ -632,6 +770,7 @@ def _proving(args: argparse.Namespace, graded: bool = True):
 
 
 UNDECIDED = 3  # `validate` without a judge, for a task whose items need one
+ACCOUNT_REFUSED = 4  # `batch` and `handin`: the model's server refused the key or the account
 
 
 def cmd_validate(args: argparse.Namespace) -> int:
@@ -774,6 +913,18 @@ def cmd_new(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_adopt(args: argparse.Namespace) -> int:
+    """A task written for the public project's adapter, as a task of this runner (adopt.py)."""
+    try:
+        made = adopt(args.task, args.out, args.domain, args.secondary_domain or [])
+    except AdoptError as exc:
+        for problem in exc.problems:
+            print(f"error: {problem}", file=sys.stderr)
+        return 2
+    print(adopt_render(made))
+    return 1 if made.problems else 0
+
+
 def cmd_state(args: argparse.Namespace) -> int:
     try:
         made = write_state(args.run_dir, args.out)
@@ -828,6 +979,17 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--name", help="the task's name in task.toml; default: the directory's name")
     p.set_defaults(run=cmd_new)
 
+    p = sub.add_parser("adopt", help="write a task made for the public project's harbor-steps adapter as a task "
+                                     "this runner runs (docs/adopt.md)")
+    p.add_argument("task", help="the task's folder as written for the adapter: <package>/tasks/<task-id>")
+    p.add_argument("--out", required=True, metavar="DIR", help="where to write it; must not exist")
+    p.add_argument("--domain", metavar="NAME",
+                   help="the task's primary domain, one of the project's names; default: the package's manifest, "
+                        "else the one domain task.toml's keywords and tags name")
+    p.add_argument("--secondary-domain", action="append", metavar="NAME",
+                   help="a secondary domain; may be repeated (with --domain)")
+    p.set_defaults(run=cmd_adopt)
+
     p = check = sub.add_parser("check", help="load the task into the Apps and walk its timeline, with no agent")
     common(p)
     p.add_argument("--all", action="store_true",
@@ -850,7 +1012,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         p.add_argument("--memory", choices=list(MEMORY_KINDS), default=MEMORY_FULL,
                        help="the agent's memory between sessions: everything of the earlier sessions as it saw "
                             "them (full, the default), only what was said (transcripts), nothing (none), the most "
-                            "recent units (fifo), the most similar units (rag), a memory system that writes "
+                            "recent units (fifo), the most similar units (rag), tools to search the earlier "
+                            "conversations and read one (search), a memory system that writes "
                             "notes with a model (a-mem, mem0, lightmem), or the one the agent's own program keeps "
                             "(own, for an exec: agent). See docs/memory.md")
         p.add_argument("--write-fields", choices=[WRITE_FIELDS_MODEL, WRITE_FIELDS_HARNESS], default=WRITE_FIELDS_MODEL,
@@ -987,11 +1150,28 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     p = sub.add_parser("qualify", help="compare the runs of batches with the project's difficulty thresholds")
     p.add_argument("outs", nargs="+", metavar="batch", help="directories that batches were written to")
-    p.add_argument("--roster", action="append", metavar="PROVIDER:MODEL",
-                   help="a designated model, as it was given to batch; repeat for each. With a roster a task "
-                        "qualifies when every model of it meets the thresholds")
+    p.add_argument("--roster", action="append", metavar="MODEL",
+                   help="a designated model, by its id (or NAME:MODEL for one agent as it was given to batch); "
+                        "repeat for each. Default: the project's roster. A task qualifies when one model of "
+                        "the roster meets every threshold by itself")
     p.add_argument("--out", help="also write the result to this file, as JSON")
     p.set_defaults(run=cmd_qualify)
+
+    p = sub.add_parser("handin", help="what the project asks for with a task, in one go: its checks, the unhinted "
+                                      "rollouts and the hinted run of one model, the thresholds, the evidence")
+    common(p)
+    p.add_argument("--agent", required=True, metavar="NAME:MODEL", help=AGENT_HELP)
+    p.add_argument("--runs", type=int, default=1, help="unhinted rollouts (default 1, the least the rules ask; "
+                                                       "5 are recommended)")
+    p.add_argument("--jobs", type=int, default=1, help="runs made at the same time (default 1)")
+    p.add_argument("--out", required=True, help="directory for everything it makes")
+    p.add_argument("--resume", action="store_true", help="keep runs that already have a run.json")
+    p.add_argument("--package", help="the LifePack package the task is in, to add the runs to as evidence; "
+                                     "default: the folder two above the task, when it has a manifest.json")
+    p.add_argument("--roster", action="append", metavar="MODEL",
+                   help="a designated model, by its id; repeat for each. Default: the project's roster")
+    running(p)
+    p.set_defaults(run=cmd_handin)
 
     p = sub.add_parser("export", help="write runs out as rollouts, one JSON line each, for analysis and training")
     p.add_argument("outs", nargs="+", metavar="DIR", help="a run's directory, or a directory with runs below it")
@@ -1010,8 +1190,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--markdown", action="store_true",
                    help="the whole run as a Markdown document: every message, each call with its result, the grade")
     p.add_argument("--brief", action="store_true", help="with --markdown: each tool result on one line, shortened")
-    p.set_defaults(run=lambda a: print(render_markdown(a.run_dir, brief=a.brief) if a.markdown else render(a.run_dir),
-                                       end="" if a.markdown else "\n") or 0)
+    p.add_argument("--html", action="store_true",
+                   help="the run as a page that plays it, one file with nothing fetched: who was in the run, then every "
+                        "step with the part of the infrastructure at work (pale-run report RUN --html > run.html)")
+    p.set_defaults(run=cmd_report)
 
     p = sub.add_parser("state", help="write where a run ended as one file, for a verifier that grades from a "
                                      "state snapshot: every App's last state and what was said")

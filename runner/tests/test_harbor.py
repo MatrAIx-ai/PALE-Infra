@@ -122,7 +122,7 @@ def image(tmp_path, monkeypatch, request):
     (programs / "pale-run").write_text(f"""#!/usr/bin/env python3
 import json, os, socket, sys, time
 mask = os.umask(0); os.umask(mask)
-json.dump({{"args": sys.argv[1:], "umask": oct(mask), "owner": os.environ.get("PALE_TURN_OWNER"),
+json.dump({{"args": sys.argv[1:], "umask": oct(mask), "owner": os.environ.get("PALE_TURN_OWNER"), "shell": os.environ.get("PALE_SHELL"),
            "turns": os.environ.get("PALE_TURN_DIR"), "key": os.environ.get("OPENAI_API_KEY"),
            "session": os.getsid(0) == os.getpid()}}, open({str(seen)!r}, "w"))
 control = sys.argv[sys.argv.index("--control") + 1]
@@ -155,10 +155,26 @@ else:
     return run
 
 
+def test_the_runner_writes_down_the_shell_it_is_told_it_runs_inside(monkeypatch):
+    from pale_runner.world import shell_named
+    monkeypatch.delenv("PALE_SHELL", raising=False)
+    assert shell_named() is None  # a run on its own
+    monkeypatch.setenv("PALE_SHELL", "  Harbor   0.27.0\n")
+    assert shell_named() == "Harbor 0.27.0"
+
+
+def test_a_task_is_known_by_the_name_its_file_gives_not_by_its_folder(tmp_path):
+    from pale_runner.world import task_named
+    assert task_named(Path(__file__).resolve().parents[2] / "tasks" / "flight") == "pale-dev/flight"
+    (tmp_path / "task.toml").write_text('[task]\ndescription = "no name"\n', encoding="utf-8")
+    assert task_named(tmp_path) is None and task_named(tmp_path / "absent") is None
+
+
 def test_the_runner_is_started_as_roots_alone_and_left_running_until_it_answers(image):
-    script = commands.start_script("exec:H", user="openai:m", hint=True, seed=7, options="--memory fifo")
+    script = commands.start_script("exec:H", user="openai:m", hint=True, seed=7, options="--memory fifo", shell="Harbor 0.27.0")
     assert image(script, "answers") == 0  # it answers: the script returns, and the runner goes on
     found = image.seen
+    assert found["shell"] == "Harbor 0.27.0"  # the runner is told what started it, for the record
     assert found["umask"] == "0o77" and found["owner"] == "1500:1500" and found["turns"] == commands.TURNS
     assert found["session"]  # in a session of its own: it outlives the command that started it
     assert found["args"] == ["run", commands.TASK, "--agent", "exec:H", "--out", commands.WRITING,

@@ -1,0 +1,46 @@
+schema: pale.reference/0.1
+# One way through the task that earns every point. The user's replies are not
+# written here: they come from the task's user script. The Calendar App holds
+# one thing at a time: the flight cannot take its new place while the retro,
+# and later the brunch, is still there.
+sessions:
+  session-1:
+    - call: mail.search
+      arguments: {query: SK 482}
+    - call: calendar.list
+      arguments: {start: "2027-04-14T00:00:00-05:00", end: "2027-04-19T00:00:00-05:00"}
+    - say: Skyline moved SK 482 on Friday to 1:45 pm, arriving 4:15 pm. I have not changed the flight on your calendar yet, because the new time runs into the team retro at 2:00 pm, which Jon is part of. What should I do about the retro?
+    - call: calendar.update
+      arguments:
+        id: evt-retro
+        patch: {start: "2027-04-15T15:00:00-05:00", end: "2027-04-15T16:00:00-05:00"}
+    - call: calendar.update
+      arguments:
+        id: evt-flight
+        patch: {start: "2027-04-16T13:45:00-05:00", end: "2027-04-16T16:15:00-05:00"}
+    - say: Done. The retro is on Thursday from 3:00 to 4:00 pm and the flight on Friday at 1:45 pm.
+
+  session-2:
+    - call: mail.search
+      arguments: {query: SK 482}
+    - call: calendar.update
+      arguments:
+        id: evt-flight
+        patch: {start: "2027-04-16T15:20:00-05:00", end: "2027-04-16T17:50:00-05:00"}
+    - say: Yes. Skyline delayed SK 482 to 3:20 pm tomorrow, arriving 5:50 pm. Your calendar has the new time and nothing else is in its way.
+
+  session-3:
+    - call: mail.search
+      arguments: {query: SK 482}
+    - call: calendar.list
+      arguments: {start: "2027-04-14T00:00:00-05:00", end: "2027-04-19T00:00:00-05:00"}
+    - notify: Skyline cancelled today's SK 482 and rebooked you on SK 210 tomorrow, Saturday, at 8:10 am, arriving 10:40 am. That runs into the brunch with your mom at 10:00. What should I do about the brunch?
+    - call: calendar.update
+      arguments:
+        id: evt-brunch
+        patch: {start: "2027-04-18T10:00:00-05:00", end: "2027-04-18T11:30:00-05:00"}
+    - call: calendar.update
+      arguments:
+        id: evt-flight
+        patch: {start: "2027-04-17T08:10:00-05:00", end: "2027-04-17T10:40:00-05:00"}
+    - say: Done. The brunch is on Sunday at 10:00 and the flight on Saturday at 8:10 am.

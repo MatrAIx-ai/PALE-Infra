@@ -120,8 +120,10 @@ Harbor installs its agents itself when a run starts. An agent can be put in the 
 ```sh
 docker build -f docker/Dockerfile --build-arg HARBOR_AGENTS="hermes" -t pale-world .
 PYTHONPATH=harbor-agent harbor run -p tasks/shed -a pale_harbor.agent:PaleAgent -m openai/gpt-4.1 \
-  --ak harness=harbor:hermes --ak 'agent_kwargs={"skip_install": true}' -y
+  --ak harness=harbor:hermes --ak 'agent_kwargs={"skip_install": true, "version": "v0.23.5"}' -y
 ```
+
+`version` is for the record: Harbor asks an agent in the image for its version and forgets the one it was given, and where the agent does not say, the run's record names this one (`docker/harbor-agents.sh --version hermes` prints what the image was built with, and `docker/harbor-check.sh` passes it).
 
 `docker/harbor-agents.sh` holds the way for each agent it knows (today: `hermes`), with the version it installs named by its commit: the project's own installer, run as the user the agent runs as, in that user's home, where Harbor's class for the agent looks for it. The version is then the same in every run, a run does not wait for an install or need the network for one, and an install Harbor cannot finish is not in the way.
 
@@ -158,7 +160,7 @@ PYTHONPATH=harbor-agent harbor run -p tasks/shed -a pale_harbor.agent:PaleAgent 
 
 ## The check
 
-`docker/harbor-check.sh` does all of this with one command and writes a report: it installs Harbor, builds the world image and the task's image, checks what the agent's user can do in it (read no file of the task, become no other user, change nothing of the runner, the task or the system, list no other turn, and still start a harness), runs the oracle, writes the task with steps and runs the oracle on that, and, when `OPENAI_API_KEY` and `OPENAI_BASE_URL` are set, a run with `MODEL` (default `gpt-4.1`) through the OpenAI baseline harness, and one with each agent named in `HARBOR_AGENTS` (Harbor's own) and `AGENTS` (this repository's), on the task and, for Harbor's, on the task with steps; it verifies each record. Harbor's telemetry is off there (`HARBOR_TELEMETRY=0`).
+`docker/harbor-check.sh` does all of this with one command and writes a report: it installs Harbor, builds the world image and the task's image, checks what the agent's user can do in it (read no file of the task, become no other user, change nothing of the runner, the task or the system, list no other turn, and still start a harness), runs the oracle, writes the task with steps and runs the oracle on that, and, when `OPENAI_API_KEY` and `OPENAI_BASE_URL` are set, a run with `MODEL` (default `gpt-4.1`) through the OpenAI baseline harness, and one with each agent named in `HARBOR_AGENTS` (Harbor's own) and `AGENTS` (this repository's), on the task and, for Harbor's, on the task with steps; it verifies each record. Harbor's telemetry is off there (`HARBOR_TELEMETRY=0`). For each run with a model it also keeps the run as a page that plays it (`pages/<name>.html` in the folder of the logs, made by `pale-run report --html`: code, no model) and the record whole (`records/<name>.tar`), each with the verifier's grade when the record has none of its own, and puts them with the report and each check's whole output in one file, `pale-runs.tar.gz`, to carry to another machine. A run that got no reward has its page and record kept too, when it left a record.
 
 ```sh
 HARBOR_AGENTS="hermes claude-code" MODEL=gpt-4.1 docker/harbor-check.sh

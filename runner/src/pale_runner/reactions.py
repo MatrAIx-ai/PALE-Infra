@@ -9,7 +9,14 @@ a run that makes the same calls gets the same world.
   event as in `events`. This is how another person answers: "if the agent
   asks Eli, Eli says yes twenty minutes later; if it does not ask, he never
   does" is a reaction whose event is Eli's message arriving. A reaction
-  happens at most once in a run.
+  happens at most once in a run. What it brings may take values from the
+  call that set it off: `{call.to}` is a field of the record the call is
+  about, as `with` reads it, and `{result.id}` a value the App answered the
+  call with, so an answer names the very request the agent made. It may
+  carry `only_if` or `unless` of its own, looked at when its time comes
+  ("the approval comes unless the agent withdrew that request"), whose
+  `with` may take the same values. One that is held back has not happened:
+  the next call that would set it off does.
 - An event of the timeline may carry `only_if` or `unless`: it happens at
   its time only if the agent has made a certain call by then, or only if it
   has not ("the credit posts only if the dispute was filed", "the hold
@@ -54,12 +61,16 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 OK = ("ok", "committed")  # the statuses of a call that succeeded
-AT = "{at}"  # in a reaction's payload: the time at which it happens
+# In a reaction's payload: `{at}`, the time at which it happens. There and in
+# the `with` of its own `only_if` and `unless`: `{call.<field>}`, a field of
+# the record the call that set it off is about, and `{result.<field>}`, a
+# value the App answered that call with.
+_SLOT = re.compile(r"\{(?:(at)|(call|result)\.([A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*))\}")
 _DELAY = re.compile(r"^(\d+)\s*([smhd])$")
 _UNIT = {"s": 1, "m": 60, "h": 3600, "d": 86400}
 
@@ -85,6 +96,14 @@ class Condition:
                 and all(text.lower() in call["text"] for text in self.contains)
                 and all(_has(call.get("fields") or {}, name, value) for name, value in self.fields))
 
+    def bound(self, source: Dict[str, Any]) -> "Condition":
+        """This condition with what its `with` takes from a call written in."""
+        if not takes([value for _, value in self.fields]):
+            return self
+        return replace(self, fields=tuple((name, _plain(fill(list(value) if isinstance(value, tuple) else value,
+                                                               None, source), name))
+                                          for name, value in self.fields))
+
     def words(self) -> str:
         said = f" with {', '.join(repr(text) for text in self.contains)}" if self.contains else ""
         where = (" where " + " and ".join(f"{name} is {value!r}" for name, value in self.fields)
@@ -108,6 +127,71 @@ def fields_of(arguments: Dict[str, Any]) -> Dict[str, Any]:
     elif "patch" in arguments:
         out["patch"] = patch
     return out
+
+
+class Lacking(Exception):
+    """The call has no value of this name (`call.to`, `result.id`)."""
+
+
+def takes(value: Any) -> List[str]:
+    """What a payload, or the values of a `with`, take from the call:
+    `["call.to", "result.id"]`, in the order written."""
+    if isinstance(value, str):
+        return [f"{kind}.{name}" for _, kind, name in _SLOT.findall(value) if kind]
+    if isinstance(value, dict):
+        value = list(value.values())
+    if isinstance(value, (list, tuple)):
+        return [found for item in value for found in takes(item)]
+    return []
+
+
+def _taken(source: Dict[str, Any], kind: str, name: str) -> Any:
+    value: Any = source.get(kind)
+    for part in name.split("."):
+        if not isinstance(value, dict) or value.get(part) is None:
+            raise Lacking(f"{kind}.{name}")
+        value = value[part]
+    return value
+
+
+def fill(value: Any, moment: Optional[str], source: Dict[str, Any]) -> Any:
+    """`value` with the time written in where `{at}` stands (when `moment` is
+    given) and what the call gave where `{call.x}` or `{result.x}` stands.
+    `source` is `{"call": the record's fields, "result": the App's answer}`.
+    A text that is one such name and nothing else becomes the value itself,
+    so a list stays a list and a number a number; inside a longer text it is
+    written out. Raises `Lacking` when the call has no such value. One pass:
+    what the agent wrote is never read for names in its turn."""
+    if isinstance(value, list):
+        return [fill(item, moment, source) for item in value]
+    if isinstance(value, dict):
+        return {key: fill(item, moment, source) for key, item in value.items()}
+    if not isinstance(value, str):
+        return value
+
+    def one(found: "re.Match[str]") -> Any:
+        if found.group(1):
+            return moment if moment is not None else found.group(0)
+        return _taken(source, found.group(2), found.group(3))
+
+    whole = _SLOT.fullmatch(value)
+    if whole:
+        return json.loads(json.dumps(one(whole)))  # a copy: the record's own is not handed on
+    return _SLOT.sub(lambda found: _written(one(found)), value)
+
+
+def _written(value: Any) -> str:
+    return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+
+
+def _plain(value: Any, name: str) -> Any:
+    """A value a field can be compared with: a text, a number, true or
+    false, or a list of these (which asks for each of them)."""
+    if isinstance(value, list) and value and all(_scalar(item) for item in value):
+        return tuple(value)
+    if not _scalar(value):
+        raise Lacking(f"plain value for '{name}'")
+    return value
 
 
 def _instant(text: str) -> Optional[datetime]:
@@ -183,6 +267,10 @@ class Reaction:
     app: str
     operation: str
     payload: Dict[str, Any]
+    # Looked at when its time comes, as an event's are; their `with` may take
+    # values from the call that set the reaction off.
+    only_if: Tuple[Condition, ...] = ()
+    unless: Tuple[Condition, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -206,7 +294,10 @@ def _strings(value: Any) -> Optional[Tuple[str, ...]]:
     return None
 
 
-def read_condition(raw: Any, where: str, sessions: Sequence[str], problems: List[str]) -> Optional[Condition]:
+def read_condition(raw: Any, where: str, sessions: Sequence[str], problems: List[str],
+                   taking: bool = False) -> Optional[Condition]:
+    """`taking`: its `with` may take values from a call (`{call.x}`), which
+    only the `only_if` and `unless` of a reaction can: they have such a call."""
     if not isinstance(raw, dict) or "tool" not in raw:
         problems.append(f"{where}: expected a mapping with 'tool', and optionally 'with', 'contains', 'sessions' "
                         "and 'follows'")
@@ -230,6 +321,10 @@ def read_condition(raw: Any, where: str, sessions: Sequence[str], problems: List
         problems.append(f"{where}: 'follows' is the id of a reaction")
         follows = None
     fields = _read_fields(raw["with"], where, problems) if "with" in raw else ()
+    if fields and not taking:
+        for found in takes([value for _, value in fields]):
+            problems.append(f"{where}: 'with' takes '{{{found}}}' from a call, which only the 'only_if' and "
+                            "'unless' of a reaction can: nothing else has a call to take it from")
     if not tools or contains is None or named is None or fields is None:
         return None
     return Condition(tools=tools, contains=contains, sessions=named, follows=follows.strip() if follows else None,
@@ -300,23 +395,48 @@ def tool_problems(conditions: Sequence[Tuple[str, Condition]], tools: Sequence[D
         missing = [name for name in condition.tools if name not in by_name]
         if missing:
             out.append(f"{where}: the agent has no tool {', '.join(missing)}, so no call of it can count")
-        apps = {name.split(".", 1)[0] for name in condition.tools}
-        known = set()
-        for tool in tools:
-            if tool["name"].split(".", 1)[0] in apps:
-                properties = (tool.get("inputSchema") or {}).get("properties") or {}
-                known |= set(properties) - set(NOT_FIELDS) - {"patch"}
-                known |= set(((properties.get("patch") or {}).get("properties") or {}))
+        apps, known = _fields_known(condition, tools)
         for name, _ in condition.fields:
             if name.split(".", 1)[0] not in known:
-                out.append(f"{where}: 'with' names '{name}', and no tool of {', '.join(sorted(apps))} has such a field")
+                out.append(f"{where}: 'with' names '{name}', and no tool of {', '.join(apps)} has such a field")
     return out
 
 
-def read_conditions(raw: Any, where: str, sessions: Sequence[str], problems: List[str]) -> Tuple[Condition, ...]:
+def _fields_known(condition: Condition, tools: Sequence[Dict[str, Any]]) -> Tuple[List[str], set]:
+    """The Apps whose tools a condition names, and every field a record of
+    theirs can be given by a call (a field of `patch` is the record's own)."""
+    apps = {name.split(".", 1)[0] for name in condition.tools}
+    known: set = set()
+    for tool in tools:
+        if tool["name"].split(".", 1)[0] in apps:
+            properties = (tool.get("inputSchema") or {}).get("properties") or {}
+            known |= set(properties) - set(NOT_FIELDS) - {"patch"}
+            known |= set(((properties.get("patch") or {}).get("properties") or {}))
+    return sorted(apps), known
+
+
+def takes_problems(reactions: Sequence[Reaction], tools: Sequence[Dict[str, Any]]) -> List[str]:
+    """Reactions that take from the call a field no call could give: `{call.x}`
+    where no tool of the App has an `x`. What the App answers with
+    (`{result.x}`) is not known before a run and is not checked here."""
+    out: List[str] = []
+    for reaction in reactions:
+        apps, known = _fields_known(reaction.to, tools)
+        named = takes(reaction.payload) + takes([value for condition in reaction.only_if + reaction.unless
+                                                 for _, value in condition.fields])
+        for found in dict.fromkeys(named):
+            kind, name = found.split(".", 1)
+            if kind == "call" and name.split(".", 1)[0] not in known:
+                out.append(f"reaction '{reaction.id}': takes '{{{found}}}', and no tool of {', '.join(apps)} has "
+                           f"a field '{name.split('.', 1)[0]}'")
+    return out
+
+
+def read_conditions(raw: Any, where: str, sessions: Sequence[str], problems: List[str],
+                    taking: bool = False) -> Tuple[Condition, ...]:
     """One condition, or a list of which every one must hold."""
     items = raw if isinstance(raw, list) else [raw]
-    found = [read_condition(item, f"{where}[{index}]" if isinstance(raw, list) else where, sessions, problems)
+    found = [read_condition(item, f"{where}[{index}]" if isinstance(raw, list) else where, sessions, problems, taking)
              for index, item in enumerate(items)]
     return tuple(condition for condition in found if condition is not None)
 
@@ -337,7 +457,7 @@ def read_reactions(raw: Any, apps: Sequence[str], sessions: Sequence[str], taken
             problems.append(f"{here}: expected a mapping")
             continue
         missing = [key for key in keys if key not in item]
-        unknown = sorted(set(item) - set(keys))
+        unknown = sorted(set(item) - set(keys) - {"only_if", "unless"})
         if missing or unknown:
             problems.append(f"{here}: " + "; ".join(
                 ([f"missing {missing}"] if missing else []) + ([f"unknown keys {unknown}"] if unknown else [])))
@@ -357,22 +477,13 @@ def read_reactions(raw: Any, apps: Sequence[str], sessions: Sequence[str], taken
             problems.append(f"{here}: 'operation' must be text")
         if not isinstance(item["payload"], dict):
             problems.append(f"{here}: 'payload' is a mapping")
+        own = {key: read_conditions(item[key], f"{here}: {key}", sessions, problems, taking=True) if key in item else ()
+               for key in ("only_if", "unless")}
         if condition is None or seconds is None or not isinstance(item["payload"], dict) or not isinstance(ident, str):
             continue
         out.append(Reaction(id=ident, to=condition, after=seconds, app=item["app"],
-                            operation=str(item["operation"]), payload=item["payload"]))
+                            operation=str(item["operation"]), payload=item["payload"], **own))
     return out
-
-
-def _at(value: Any, moment: str) -> Any:
-    """The payload with the time of the reaction written in where `{at}` stands."""
-    if isinstance(value, str):
-        return value.replace(AT, moment)
-    if isinstance(value, list):
-        return [_at(item, moment) for item in value]
-    if isinstance(value, dict):
-        return {key: _at(item, moment) for key, item in value.items()}
-    return value
 
 
 class Reactor:
@@ -385,16 +496,22 @@ class Reactor:
         # the session) whether it was made: a user who has left writes nothing.
         self.interjected: List[Dict[str, Any]] = []
         self.calls: List[Dict[str, Any]] = []
-        self.set_off: List[Dict[str, Any]] = []  # each reaction that was set off, and by what
+        # Each time a reaction was set off, and by what; with `held_back`, why
+        # its own condition kept it from happening when its time came.
+        self.set_off: List[Dict[str, Any]] = []
+        self._by: List[Dict[str, Any]] = []  # the call behind each entry of `set_off`, in step with it
+        # Calls that met a reaction's `to` and lacked a value it takes.
+        self.not_set_off: List[Dict[str, Any]] = []
         self._said: Dict[Tuple[str, str], str] = {}  # what the calls on one record of one App have said
         self._fields: Dict[Tuple[str, str], Dict[str, Any]] = {}  # the fields they have given it
 
     def note(self, session: str, at: Any, seq: int, tool: str, arguments: Dict[str, Any],
              result: Dict[str, Any]) -> List[Dict[str, Any]]:
         """Record a call the agent made in an App at the instant `at`, and
-        return the events it sets off: `[{"reaction", "app", "event"}]`, each
-        an event envelope at its own time. A call that did not succeed is not
-        recorded and sets nothing off."""
+        return the events it sets off: `[{"reaction", "app", "event", "only_if",
+        "unless"}]`, each an event envelope at its own time with the
+        reaction's own conditions, bound to this call. A call that did not
+        succeed is not recorded and sets nothing off."""
         if result.get("status") not in OK:
             return []
         own = json.dumps(arguments, ensure_ascii=False).lower()
@@ -412,19 +529,60 @@ class Reactor:
         fields.update(fields_of(arguments))
         for record in records:
             self._fields[record] = fields
-        call = {"session": session, "seq": seq, "tool": tool, "text": text, "fields": fields, "at": at}
+        call = {"session": session, "seq": seq, "tool": tool, "text": text, "fields": fields, "at": at,
+                "result": result}
         self.calls.append(call)
         out = []
-        done = {entry["reaction"] for entry in self.set_off}
+        live = {entry["reaction"] for entry in self.set_off if "held_back" not in entry}
         for reaction in self.reactions:
-            if reaction.id in done or not reaction.to.met_by(call, self.arrived()):
+            if reaction.id in live or not reaction.to.met_by(call, self.arrived()):
                 continue
-            due = (at + timedelta(seconds=reaction.after)).isoformat()
-            self.set_off.append({"reaction": reaction.id, "session": session, "by_call": seq, "at": due})
-            out.append({"reaction": reaction.id, "app": reaction.app, "event": {
-                "event_id": reaction.id, "at": due, "operation": reaction.operation,
-                "payload": _at(reaction.payload, due)}})
+            made = self._start(reaction, call)
+            if made is not None:
+                out.append(made)
         return out
+
+    def _start(self, reaction: Reaction, call: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        """Set `reaction` off by `call`, which meets its `to`. None when the
+        call lacks a value the reaction takes from it: nothing is set off, and
+        `not_set_off` says so."""
+        due = (call["at"] + timedelta(seconds=reaction.after)).isoformat()
+        source = {"call": call["fields"], "result": call["result"]}
+        try:
+            payload = fill(reaction.payload, due, source)
+            only_if = tuple(condition.bound(source) for condition in reaction.only_if)
+            unless = tuple(condition.bound(source) for condition in reaction.unless)
+        except Lacking as lacking:
+            entry = {"reaction": reaction.id, "session": call["session"], "by_call": call["seq"],
+                     "why": f"the call gave no {lacking} for it to take"}
+            if entry not in self.not_set_off:
+                self.not_set_off.append(entry)
+            return None
+        self.set_off.append({"reaction": reaction.id, "session": call["session"], "by_call": call["seq"], "at": due})
+        self._by.append(call)
+        return {"reaction": reaction.id, "app": reaction.app, "only_if": only_if, "unless": unless, "event": {
+            "event_id": reaction.id, "at": due, "operation": reaction.operation, "payload": payload}}
+
+    def held_back(self, reaction: str, why: str) -> Optional[Dict[str, Any]]:
+        """The time of a reaction came and its own condition did not hold, so
+        it has not happened. If the agent has since made another call that
+        meets its `to`, that call sets it off now, and what is returned is
+        what `note` would have returned for it: a request withdrawn and made
+        again is answered as the new one, a set time after the new one. With
+        no such call yet, a later one sets it off as any call would."""
+        index = next((i for i in reversed(range(len(self.set_off)))
+                      if self.set_off[i]["reaction"] == reaction and "held_back" not in self.set_off[i]), None)
+        if index is None:
+            return None
+        self.set_off[index]["held_back"] = why
+        found = next(one for one in self.reactions if one.id == reaction)
+        since = next(i for i, call in enumerate(self.calls) if call is self._by[index]) + 1
+        for call in self.calls[since:]:
+            if found.to.met_by(call, self.arrived()):
+                made = self._start(found, call)
+                if made is not None:
+                    return made
+        return None
 
     def interjection(self, seq: int) -> Optional[Interjection]:
         """The interjection the call `seq`, just noted, sets off, if any: the
@@ -444,8 +602,9 @@ class Reactor:
         return None
 
     def arrived(self) -> Dict[str, Any]:
-        """Each reaction set off so far, and the instant its event is due."""
-        return {entry["reaction"]: datetime.fromisoformat(entry["at"]) for entry in self.set_off}
+        """Each reaction set off so far and not held back, and the instant its event is due."""
+        return {entry["reaction"]: datetime.fromisoformat(entry["at"]) for entry in self.set_off
+                if "held_back" not in entry}
 
     def happened(self, condition: Condition) -> bool:
         return self.first(condition) is not None

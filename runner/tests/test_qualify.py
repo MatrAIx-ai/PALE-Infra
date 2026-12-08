@@ -17,7 +17,7 @@ from pale_runner.cli import main
 from pale_runner.grading import Judge, grade, load_rubric, render
 from pale_runner.hint import load_hint
 from pale_runner.memory import NONE
-from pale_runner.qualify import MET, NOT_MET, OPEN, _model, qualified, qualify
+from pale_runner.qualify import MET, NOT_MET, OPEN, PROJECT_ROSTER, _is, _model, qualified, qualify
 from pale_runner.qualify import render as qualify_render
 from pale_runner.reference import NothingAgent, ReferenceAgent, load_references
 from pale_runner.session import Budget, RunOptions, run_task
@@ -289,29 +289,75 @@ def batch(out, hinted, runs=1):
 
 def test_batches_are_compared_with_the_thresholds(tmp_path, capsys):
     plain, hinted = batch(tmp_path / "plain", False, runs=2), batch(tmp_path / "hinted", True)
-    result = qualify([plain])
+    result = qualify([plain], roster=["model"])
     assert result["models"][0]["verdict"] == OPEN and not qualified(result)
-    assert main(["qualify", str(plain)]) == 1
+    assert main(["qualify", str(plain), "--roster", "model"]) == 1
     assert "open     a hinted run reaches 100% and passes" in capsys.readouterr().out
 
-    result = qualify([plain, hinted])
+    result = qualify([plain, hinted], roster=["model"])
     model = result["models"][0]
     assert (model["task"], model["model"], model["verdict"], model["flagship"]) == ("reschedule", "x-model", MET, True)
     assert model["unhinted"] == {"counted": 2, "passed": 0, "mean_percent": 0.0, "without_whole_grade": 0}
     assert model["hinted"] == {"runs": 1, "full_score_and_passed": 1} and qualified(result)
     text = qualify_render(result)
-    assert "x-model: MET, and the flagship cutoff" in text and "no roster was given" in text
+    assert "x-model (on the roster as model): MET, and the flagship cutoff" in text
     assert "met      unhinted rollouts" in text and "2 (at least 1; 5 recommended)" in text
+    assert "the task: MET as a flagship task, by x-model" in text and "Roster (as given with --roster): model." in text
 
-    # With a roster every model of it must be there and meet the thresholds.
+    # An entry may also name one agent, as it was given to batch.
     assert main(["qualify", str(plain), str(hinted), "--roster", "x:model", "--out", str(tmp_path / "q.json")]) == 0
-    assert "for the roster: MET as a flagship task" in capsys.readouterr().out
+    assert "the task: MET as a flagship task" in capsys.readouterr().out
     assert json.loads((tmp_path / "q.json").read_text())["tasks"][0]["verdict"] == MET
-    absent = qualify([plain, hinted], roster=["x:model", "y:other"])
-    assert absent["tasks"][0]["roster_missing"] == ["y-other"] and absent["tasks"][0]["verdict"] == OPEN
-    assert "no runs of y-other" in qualify_render(absent) and not qualified(absent)
     with pytest.raises(SystemExit, match="not a directory"):
         main(["qualify", str(tmp_path / "nowhere")])
+
+
+def test_one_model_of_the_roster_that_meets_everything_is_enough(tmp_path):
+    """The project's rule since its roster was published: one listed model
+    qualifies a task by its own runs; the others need not be run, and a model
+    that is not listed decides nothing."""
+    plain, hinted = batch(tmp_path / "plain", False), batch(tmp_path / "hinted", True)
+    # Another model of the roster has no runs: the task is qualified all the same.
+    result = qualify([plain, hinted], roster=["model", "other"])
+    task = result["tasks"][0]
+    assert task["verdict"] == MET and qualified(result)
+    assert (task["qualified_by"], task["roster_not_run"], task["not_on_roster"]) == (["x-model"], ["other"], [])
+    # Without --roster the roster is the project's, and this model is not on it: it is reported and decides nothing.
+    result = qualify([plain, hinted])
+    task = result["tasks"][0]
+    assert result["roster"] == list(PROJECT_ROSTER) and result["roster_of"] == "2026-12-01"
+    assert (task["verdict"], task["qualified_by"], task["not_on_roster"]) == (OPEN, [], ["x-model"])
+    assert result["models"][0]["verdict"] == MET and task["models_met"] == ["x-model"] and not qualified(result)
+    text = qualify_render(result)
+    assert "x-model (not on the roster): MET" in text and "the task: OPEN: no run of a model of the roster" in text
+    assert "not on the roster, reported and deciding nothing: x-model" in text
+    assert "Roster (the project's of 2026-12-01): gpt-6.2-astra" in text
+
+
+def test_a_model_is_known_by_how_the_agent_was_named_or_by_what_answered():
+    rows = lambda named, served: {"model": "a-b", "named": named, "served": served}  # noqa: E731
+    assert _is(rows(["openai-tools:claude-opus-5-5"], []), "claude-opus-5-5")
+    assert _is(rows(["exec:/usr/bin/agent"], ["claude-opus-5-5"]), "claude-opus-5-5")  # as the provider reported it
+    # A bundled harness is recorded as its command; a run in which no model answered still names its model.
+    assert _is(rows(["exec:.venv/bin/python baselines/openai-tools/harness.py --model claude-opus-5-5"], []), "claude-opus-5-5")
+    assert not _is(rows(["openai-tools:claude-fable-5-1"], ["claude-fable-5-1"]), "claude-fable-5")
+    assert not _is(rows(["exec:/usr/bin/agent"], ["claude-opus-5-5", "claude-haiku-5-5"]), "claude-opus-5-5")
+    assert not _is(rows([], []), "claude-opus-5-5")
+    assert _is(rows(["anything"], []), "a:b") and not _is(rows(["a:b"], []), "x:y")
+
+
+def test_a_model_of_the_roster_that_passes_the_task_does_not_qualify_it(tmp_path):
+    # Hinted runs only would leave it open; here the "unhinted" runs are the reference's: they pass.
+    passing = batch(tmp_path / "passing", True)
+    for run in passing.glob("*/*/*/run.json"):
+        summary = json.loads(run.read_text())
+        summary["hinted"] = False
+        run.write_text(json.dumps(summary))
+    result = qualify([passing], roster=["model", "other"])
+    assert result["tasks"][0]["verdict"] == NOT_MET and not qualified(result)
+    text = qualify_render(result)
+    assert "the task: NOT MET with the models of the roster that were run" in text
+    assert "one model of the roster that meets everything is enough; not run: other" in text
 
 
 def test_a_batch_points_out_spent_budgets_and_a_divided_judge(tmp_path):

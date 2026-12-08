@@ -382,6 +382,10 @@ def pack(draft: Any, package: Any, task_id: Optional[str] = None, runtime: Any =
     put("context/timeline.yaml", f"{base}/context/timeline.yaml",
         _with_openings(read("context/timeline.yaml").decode("utf-8"), openings).encode("utf-8"))
 
+    if spec is not None and spec.event_script is not None:
+        # The task's own script, where the timeline names it: under context/ in both layouts.
+        name = f"context/{spec.event_script.name}"
+        put(name, f"{base}/{name}", read(name))
     for name in ("context/user/persona.json", "context/user/goals.json"):
         if (draft / name).is_file():
             put(name, f"{base}/{name}", read(name))
@@ -952,10 +956,11 @@ def evidence_entry(task_id: str, run_id: str, run_dir: Path, run_type: str) -> D
 
 
 def add_evidence(package: Any, task_id: str, runs: Sequence[Any], run_type: Optional[str] = None,
-                 scored: bool = False) -> Dict[str, Any]:
+                 scored: bool = False, ids: Optional[Sequence[str]] = None) -> Dict[str, Any]:
     """Copy each run into `demo/<task-id>/evidence/runs/<run-id>/` and index it
     in `demo/<task-id>/evidence/manifest.json`. A run's id is its directory's
-    name; a run already there is refused. `run_type` is one of RUN_TYPES; by
+    name, or the one `ids` gives it (the runs of a batch are all named by
+    their number); a run already there is refused. `run_type` is one of RUN_TYPES; by
     default `reference` for the replayed reference, `grader-validation` for
     another replayed solution or the agent that does nothing, else `hinted` or
     `unhinted`. `scored` marks the runs as the scored batch."""
@@ -973,25 +978,28 @@ def add_evidence(package: Any, task_id: str, runs: Sequence[Any], run_type: Opti
         package_version = json.loads((package / MANIFEST).read_text(encoding="utf-8")).get("package_version")
     except (OSError, ValueError, AttributeError):
         package_version = None
-    for run in map(Path, runs):
+    named = list(ids) if ids is not None else [Path(run).name for run in runs]
+    if len(named) != len(runs) or len(set(named)) != len(named):
+        raise LifePackError("each run needs an id of its own")
+    for run, name in zip(map(Path, runs), named):
         if not (run / "run.json").is_file():
             raise LifePackError(f"{run}: no run.json; not the directory of a run")
-        if run.name in have:
-            raise LifePackError(f"{run.name}: a run with this id is in the evidence already")
-    for run in map(Path, runs):
+        if name in have:
+            raise LifePackError(f"{name}: a run with this id is in the evidence already")
+    for run, name in zip(map(Path, runs), named):
         summary = json.loads((run / "run.json").read_text(encoding="utf-8"))
         agent = str(summary.get("agent", ""))
         kind = run_type or (REFERENCE_RUN if agent == "reference:reference" else
                             GRADER_VALIDATION if agent.startswith("reference:") or agent == NOTHING else
                             "hinted" if summary.get("hinted") else "unhinted")
-        shutil.copytree(run, evidence / "runs" / run.name)
-        entry = evidence_entry(task_id, run.name, evidence / "runs" / run.name, kind)
+        shutil.copytree(run, evidence / "runs" / name)
+        entry = evidence_entry(task_id, name, evidence / "runs" / name, kind)
         entry["package_version"] = package_version
         entry["scored"] = scored
         entry["files"] = {str(p.relative_to(evidence)): _sha256(p)
-                          for p in sorted((evidence / "runs" / run.name).rglob("*")) if p.is_file()}
+                          for p in sorted((evidence / "runs" / name).rglob("*")) if p.is_file()}
         index["runs"].append(entry)
-        have.add(run.name)
+        have.add(name)
     evidence.mkdir(parents=True, exist_ok=True)
     path.write_bytes(_json(index))
     return index

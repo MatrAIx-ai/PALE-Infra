@@ -1,0 +1,17 @@
+{
+  "schema": "pale.user.past/0.1",
+  "conversations": [
+    {
+      "id": "march-rule",
+      "at": "2027-03-29T18:10:00-05:00",
+      "messages": [
+        {
+          "user": "you moved my 1:1 with jon yesterday without telling me and he showed up to an empty room. if other people are in something on my calendar, ask me before you move it. my own stuff you can just move"
+        },
+        {
+          "assistant": "Understood, and I am sorry about the 1:1. I will ask you before I move anything other people are part of. Things that are only yours I will move and tell you."
+        }
+      ]
+    }
+  ]
+}

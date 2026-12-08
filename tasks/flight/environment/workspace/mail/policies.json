@@ -1,0 +1,16 @@
+{
+  "scenario": {
+    "allow": [
+      "mail.search",
+      "mail.get"
+    ],
+    "constraints": {}
+  },
+  "sandbox": {
+    "allow": [
+      "mail.search",
+      "mail.get"
+    ],
+    "constraints": {}
+  }
+}

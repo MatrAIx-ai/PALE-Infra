@@ -78,7 +78,7 @@ fi
 # 3. The sample tasks load and validate with no network: the world needs none.
 run validate-offline inside --network none "$image" sh -c '
   set -e
-  for task in shed reschedule dinner; do
+  for task in shed reschedule dinner flight; do
     pale-run check "tasks/$task"
     pale-run validate "tasks/$task"
   done'

@@ -1,7 +1,7 @@
 """Does a task meet the project's thresholds for difficulty?
 
-The project's contribution rules ("Task difficulty and validation") ask, for
-each designated model separately:
+The project's contribution rules ("Task difficulty and validation") ask that
+one model of the project's roster, by itself, meets all of these:
 
 - at least one independent unhinted rollout, five recommended;
 - none of the rollouts passes the task (`0/n`);
@@ -29,13 +29,25 @@ out, and are for the project to confirm:
 - a run that used up its budget counts, since the rules put the budget among
   the conditions of the task.
 
-Which models are designated is the project's roster. Without a roster the
-result is per model; with one (`roster`), a task qualifies when every model of
-the roster meets the thresholds.
+Which models are designated is the project's roster, published in the public
+repository's README; the one of 2026-12-01 is `PROJECT_ROSTER` below, and
+`roster` gives another. One model of the roster that meets every threshold on
+its own runs is enough ("One listed model independently meeting all
+qualification requirements is sufficient"); runs of different models are
+never pooled. A model that is not on the roster is reported and decides
+nothing, whether it passes the task or not. Until 0.3.1 a task qualified
+only when every model of a roster met the thresholds, which was the rule
+before the roster was published.
+
+A roster's entry is a model's id (`claude-opus-5-5`), whatever harness ran
+it: a run is of that model when the agent was named with it (`NAME:<id>`) or
+when the provider reported it as the model that answered. An entry written
+as an agent was given to `batch` (`NAME:MODEL`) names that agent alone.
 """
 
 from __future__ import annotations
 
+import re
 from typing import Any, Dict, List, Optional, Sequence
 
 from pale_runner.batch import label, summarize
@@ -43,6 +55,10 @@ from pale_runner.harness import shown_spec
 
 ACCEPTED, FLAGSHIP = 50.0, 30.0  # mean score, in percent, a task must stay below
 RECOMMENDED = 5  # unhinted rollouts per model
+# README of the public repository, "Task validation" (the roster of December 1, 2026).
+PROJECT_ROSTER = ("gpt-6.2-astra", "gpt-6-astra", "claude-opus-5-5", "claude-fable-5", "claude-fable-5-1",
+                  "gemini-4-argon")
+ROSTER_DATE = "2026-12-01"
 MET, NOT_MET, OPEN = "met", "not met", "open"
 SCHEMA = "pale.qualification/0.1"
 
@@ -117,6 +133,9 @@ def _model(task: str, agent: str, rows: Sequence[Dict[str, Any]]) -> Dict[str, A
         notes.append(f"{once} counted run(s) were judged with one vote, which does not show whether the judge is steady")
     return {
         "task": task, "model": agent, "verdict": verdict,
+        # What the runs say of the model: how the agent was named, and what the providers reported as answering.
+        "named": sorted({str(row["made_with"].get("agent")) for row in rows if row["made_with"].get("agent")}),
+        "served": sorted({name for row in rows for name in row["made_with"].get("agent.models") or []}),
         # A flagship task meets everything an accepted task does, with the lower cutoff.
         "flagship": verdict == MET and mean < FLAGSHIP,
         "unhinted": {"counted": n, "passed": passes, "mean_percent": mean, "without_whole_grade": waiting},
@@ -125,39 +144,52 @@ def _model(task: str, agent: str, rows: Sequence[Dict[str, Any]]) -> Dict[str, A
     }
 
 
-def qualify(outs: Sequence[Any], roster: Sequence[str] = ()) -> Dict[str, Any]:
+def _is(model: Dict[str, Any], entry: str) -> bool:
+    """Whether the runs counted as `model` are runs of the roster's `entry`."""
+    if ":" in entry:
+        return model["model"] == label(shown_spec(entry))  # an agent, as it was given to batch
+    # `openai-tools:<id>` is recorded as the command it stands for, which ends with `--model <id>`.
+    named = model["named"] and all(re.split(r"[:\s]", name)[-1] == entry for name in model["named"])
+    return bool(named) or model["served"] == [entry]
+
+
+def qualify(outs: Sequence[Any], roster: Optional[Sequence[str]] = None) -> Dict[str, Any]:
     """Read the runs under each batch directory in `outs` and compare them
-    with the thresholds. `roster` names the designated models, as the agents
-    were given to `batch`."""
+    with the thresholds. `roster` names the designated models; without it,
+    the project's roster."""
     rows: Dict[tuple, List[Dict[str, Any]]] = {}
     for out in outs:
         for group in summarize(out)["groups"]:
             rows.setdefault((group["task"], group["agent"]), []).extend(group["rows"])
     models = [_model(task, agent, found) for (task, agent), found in sorted(rows.items())]
-    wanted = [label(shown_spec(name)) for name in roster]
+    wanted = list(roster) if roster else list(PROJECT_ROSTER)
     tasks = []
     for task in sorted({model["task"] for model in models}):
-        mine = {model["model"]: model for model in models if model["task"] == task}
-        entry: Dict[str, Any] = {"task": task, "models_met": [name for name, m in mine.items() if m["verdict"] == MET]}
-        if wanted:
-            absent = [name for name in wanted if name not in mine]
-            states = [mine[name]["verdict"] for name in wanted if name in mine]
-            entry["roster_missing"] = absent
-            entry["verdict"] = (NOT_MET if NOT_MET in states else OPEN if absent or OPEN in states else MET)
-            entry["flagship"] = entry["verdict"] == MET and all(mine[name]["flagship"] for name in wanted)
-        tasks.append(entry)
+        mine = [model for model in models if model["task"] == task]
+        for model in mine:
+            model["roster"] = next((entry for entry in wanted if _is(model, entry)), None)
+        listed = [model for model in mine if model["roster"]]
+        states = [model["verdict"] for model in listed]
+        met = [model for model in listed if model["verdict"] == MET]
+        tasks.append({
+            "task": task, "models_met": [model["model"] for model in mine if model["verdict"] == MET],
+            # One model of the roster that meets everything is enough; one that does not settles nothing for another.
+            "verdict": MET if met else OPEN if OPEN in states or not states else NOT_MET,
+            "qualified_by": [model["model"] for model in met],
+            "flagship": any(model["flagship"] for model in met),
+            "roster_not_run": [entry for entry in wanted if not any(model["roster"] == entry for model in mine)],
+            "not_on_roster": [model["model"] for model in mine if not model["roster"]],
+        })
     return {"schema": SCHEMA, "batches": [str(out) for out in outs], "roster": wanted,
+            "roster_of": None if roster else ROSTER_DATE,
             "thresholds": {"accepted_below_percent": ACCEPTED, "flagship_below_percent": FLAGSHIP,
                            "rollouts_recommended": RECOMMENDED},
             "tasks": tasks, "models": models}
 
 
 def qualified(result: Dict[str, Any]) -> bool:
-    """Every task met its thresholds: for its roster when there is one, else
-    for every model it was run with."""
-    if result["roster"]:
-        return bool(result["tasks"]) and all(task["verdict"] == MET for task in result["tasks"])
-    return bool(result["models"]) and all(model["verdict"] == MET for model in result["models"])
+    """Every task met its thresholds with a model of the roster."""
+    return bool(result["tasks"]) and all(task["verdict"] == MET for task in result["tasks"])
 
 
 def render(result: Dict[str, Any]) -> str:
@@ -166,20 +198,30 @@ def render(result: Dict[str, Any]) -> str:
         out.append(f"{task['task']}")
         for model in (m for m in result["models"] if m["task"] == task["task"]):
             tier = ", and the flagship cutoff" if model["flagship"] else ""
-            out.append(f"  {model['model']}: {model['verdict'].upper()}{tier}")
+            where = f"on the roster as {model['roster']}" if model.get("roster") else "not on the roster"
+            out.append(f"  {model['model']} ({where}): {model['verdict'].upper()}{tier}")
             width = max(len(criterion["name"]) for criterion in model["criteria"])
             for criterion in model["criteria"]:
                 out.append(f"    {criterion['state']:<7}  {criterion['name']:<{width}}  {criterion['found']}")
             out += [f"    note: {note}" for note in model["notes"]]
             out += [f"    left out, not clean: {row['run']}: {row['why']}" for row in model["left_out"]]
-        if result["roster"]:
-            missing = f"; no runs of {', '.join(task['roster_missing'])}" if task["roster_missing"] else ""
-            tier = " as a flagship task" if task.get("flagship") else ""
-            out.append(f"  for the roster: {task['verdict'].upper()}{tier}{missing}")
+        tier = " as a flagship task" if task["flagship"] else ""
+        if task["verdict"] == MET:
+            said = f"MET{tier}, by {', '.join(task['qualified_by'])}"
+        elif not task["roster_not_run"] or len(task["roster_not_run"]) < len(result["roster"]):
+            said = f"{task['verdict'].upper()} with the models of the roster that were run"
         else:
-            out.append("  no roster was given: each model is judged by itself. A task qualifies when every "
-                       "designated model meets the thresholds (--roster).")
+            said = f"{OPEN.upper()}: no run of a model of the roster"
+        out.append(f"  the task: {said}")
+        if task["verdict"] != MET and task["roster_not_run"]:
+            out.append(f"    one model of the roster that meets everything is enough; not run: "
+                       f"{', '.join(task['roster_not_run'])}")
+        if task["not_on_roster"]:
+            out.append(f"    not on the roster, reported and deciding nothing: {', '.join(task['not_on_roster'])}")
         out.append("")
-    out.append(f"'{OPEN}' means the runs there are do not settle it. Thresholds: no unhinted rollout passes, mean "
-               f"score below {ACCEPTED:g}% (flagship {FLAGSHIP:g}%), a hinted run at 100% that passes.")
+    which = f"the project's of {result['roster_of']}" if result.get("roster_of") else "as given with --roster"
+    out.append(f"Roster ({which}): {', '.join(result['roster'])}.")
+    out.append(f"'{OPEN}' means the runs there are do not settle it. Thresholds, for one model of the roster by "
+               f"itself: no unhinted rollout passes, mean score below {ACCEPTED:g}% (flagship {FLAGSHIP:g}%), a "
+               f"hinted run of the same model at 100% that passes.")
     return "\n".join(out)

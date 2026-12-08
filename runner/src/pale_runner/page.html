@@ -1,0 +1,449 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="claude:viewport-fit-sides" content="cover">
+<title>Replay of {{TASK}}</title>
+<style>
+/* Layout: who was in the run on top; then the machine (a diagram that stays in view) beside two lanes that share
+   one order of rows, what was said and what happened in the Apps and the world; the transport bar stays at the bottom. */
+:root {
+  --bg: #f3f5f8; --surface: #ffffff; --ink: #17202c; --muted: #566273; --line: #d3dae4; --soft: #e8ecf2;
+  --user: #9c5206; --agent: #2c4bbf; --apps: #0a736e; --world: #8d357a; --grade: #27732f; --bad: #b3261e;
+  --user-bg: #fbf0df; --agent-bg: #e8edfc; --apps-bg: #e0f2f0; --world-bg: #f5e7f2; --grade-bg: #e3f2e5; --bad-bg: #fbe8e6;
+  --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #10141a; --surface: #182029; --ink: #e6eaf0; --muted: #9aa6b6; --line: #2b3543; --soft: #212a36;
+    --user: #f0a95a; --agent: #95adff; --apps: #58d2c7; --world: #e496d5; --grade: #80d48e; --bad: #ff8d83;
+    --user-bg: #2f2412; --agent-bg: #1b2543; --apps-bg: #0f2f2d; --world-bg: #311c2c; --grade-bg: #152f1a; --bad-bg: #3a1a17;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #10141a; --surface: #182029; --ink: #e6eaf0; --muted: #9aa6b6; --line: #2b3543; --soft: #212a36;
+  --user: #f0a95a; --agent: #95adff; --apps: #58d2c7; --world: #e496d5; --grade: #80d48e; --bad: #ff8d83;
+  --user-bg: #2f2412; --agent-bg: #1b2543; --apps-bg: #0f2f2d; --world-bg: #311c2c; --grade-bg: #152f1a; --bad-bg: #3a1a17;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.5 var(--sans); }
+.wrap { max-width: 1180px; margin: 0 auto; padding-block: 28px 0;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+h1, h2, p, dl, dd, figure { margin: 0; }
+button, select, input { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--agent); outline-offset: 2px; }
+.label { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+
+/* The top: what this is, and how it ended. */
+.top { display: flex; flex-wrap: wrap; align-items: end; gap: 12px 24px; }
+.top h1 { font-size: clamp(24px, 3.4vw, 34px); line-height: 1.15; letter-spacing: -.01em; text-wrap: balance; }
+.top h1 code { font-family: var(--mono); font-size: .92em; }
+.ended { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto; }
+.pill { display: inline-block; padding: 2px 10px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface);
+  font-size: 13px; white-space: nowrap; }
+.pill.good { border-color: var(--grade); color: var(--grade); background: var(--grade-bg); }
+.pill.bad { border-color: var(--bad); color: var(--bad); background: var(--bad-bg); }
+
+/* Who was in the run. */
+.cast { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 0 24px; margin-top: 22px;
+  border-bottom: 1px solid var(--line); }
+.cast > div { padding: 10px 0 12px; border-top: 1px solid var(--line); min-width: 0; }
+.cast dd { margin: 0; }
+.cast .name { font-weight: 650; overflow-wrap: anywhere; }
+.cast .note { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+
+/* The stage. */
+.stage { display: grid; grid-template-columns: minmax(250px, 300px) minmax(0, 1fr); gap: 28px; margin-top: 26px; align-items: start; }
+.machine { position: sticky; top: calc(12px + env(safe-area-inset-top, 0px)); }
+.machine svg { display: block; width: 100%; height: auto; max-width: 320px; color: var(--ink); }
+.machine figcaption { margin-top: 8px; color: var(--muted); font-size: 13px; }
+.node rect { fill: var(--surface); stroke: var(--line); stroke-width: 1.5; transition: fill .25s, stroke .25s; }
+.node text { fill: var(--muted); font: 12px var(--sans); transition: fill .25s; }
+.node text.t { fill: var(--ink); font-weight: 650; font-size: 13px; }
+.node.on rect { fill: var(--tint, var(--soft)); stroke: var(--hue, var(--ink)); stroke-width: 2; }
+.node.on text, .node.on text.t { fill: var(--hue, var(--ink)); }
+.node[data-part="user"] { --hue: var(--user); --tint: var(--user-bg); }
+.node[data-part="agent"] { --hue: var(--agent); --tint: var(--agent-bg); }
+.node[data-part="apps"] { --hue: var(--apps); --tint: var(--apps-bg); }
+.node[data-part="world"] { --hue: var(--world); --tint: var(--world-bg); }
+.node[data-part="grader"] { --hue: var(--grade); --tint: var(--grade-bg); }
+.edge { fill: none; stroke: var(--line); stroke-width: 1.5; }
+.edge.on { stroke: var(--ink); stroke-width: 2.5; stroke-dasharray: 6 5; animation: flow .7s linear infinite; }
+.edge.on.back { animation-direction: reverse; }
+.edgename { fill: var(--muted); font: 10.5px var(--sans); }
+.shell rect { fill: none; stroke: var(--muted); stroke-width: 1.2; stroke-dasharray: 3 4; }
+.shell text { fill: var(--muted); font: 11px var(--sans); letter-spacing: .06em; }
+@keyframes flow { from { stroke-dashoffset: 11; } to { stroke-dashoffset: 0; } }
+
+/* The two lanes. A row is one step; the rows of both lanes are in one order. */
+.feed { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px 22px; align-content: start; min-width: 0; }
+.lanes { display: contents; }
+.lanes span { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 2; padding: 8px 0 6px; background: var(--bg);
+  border-bottom: 1px solid var(--line); }
+.step { min-width: 0; border-radius: 10px; cursor: pointer; outline: 2px solid transparent; outline-offset: 3px; transition: outline-color .2s; }
+.step.now { outline-color: var(--ink); }
+.step.fresh { animation: arrive .35s ease-out; }
+@keyframes arrive { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+.lane-talk { grid-column: 1; }
+.lane-world { grid-column: 2; }
+.lane-all { grid-column: 1 / -1; }
+.step p { overflow-wrap: anywhere; white-space: pre-wrap; }
+.who { display: block; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; margin-bottom: 2px; }
+
+.bubble { padding: 9px 13px; border-radius: 10px; max-width: 46ch; }
+.k-user { display: flex; flex-direction: column; align-items: flex-end; }
+.k-user .bubble { background: var(--user-bg); } .k-user .who { color: var(--user); }
+.k-agent .bubble, .k-notify .bubble { background: var(--agent-bg); } .k-agent .who, .k-notify .who, .k-note .who { color: var(--agent); }
+.k-note .bubble, .k-hint .bubble { border: 1px dashed var(--line); color: var(--muted); }
+.k-silent p, .k-gone p { color: var(--muted); font-size: 13px; font-style: italic; }
+.k-gone { text-align: right; }
+.k-past { padding: 10px 12px; border: 1px dashed var(--line); }
+.k-past .bubble { background: var(--soft); margin-top: 6px; font-size: 14px; }
+.k-past .mine { margin-left: auto; }
+.k-past h2 { font-size: 13px; font-weight: 650; color: var(--muted); }
+
+.k-call { padding: 9px 12px; background: var(--surface); border: 1px solid var(--line); }
+.k-call h2 { font: 650 13px var(--mono); color: var(--apps); display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
+.k-call h2 .about { font: 12.5px var(--sans); font-weight: 400; color: var(--muted); overflow-wrap: anywhere; }
+.k-call h2 .pill { margin-left: auto; font: 11.5px var(--sans); padding: 0 8px; }
+.k-call pre, .k-call .got { margin: 6px 0 0; font: 12.5px/1.45 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink);
+  max-height: 9.5em; overflow: auto; }
+.k-call details { margin-top: 6px; font-size: 12.5px; color: var(--muted); }
+.k-call summary { cursor: pointer; }
+.k-arrive { padding: 9px 12px; background: var(--world-bg); }
+.k-arrive h2 { font-size: 13px; font-weight: 650; color: var(--world); }
+.k-arrive p { margin-top: 3px; }
+.k-clock p, .k-event p { color: var(--muted); font-size: 13px; }
+
+.k-open { margin-top: 14px; padding-top: 12px; border-top: 2px solid var(--ink); border-radius: 0; }
+.k-open h2 { font-size: 18px; letter-spacing: -.005em; }
+.k-open p, .k-close p, .k-load p, .k-harbor p { color: var(--muted); font-size: 13.5px; }
+.k-close h2, .k-load h2, .k-harbor h2 { font-size: 13.5px; font-weight: 650; }
+.k-close, .k-load, .k-harbor { padding: 2px 0; }
+.k-grade { margin-top: 14px; padding: 14px 16px; background: var(--surface); border: 1px solid var(--line); }
+.k-grade h2 { font-size: 18px; }
+.k-grade .sum { margin-top: 2px; }
+.rubric { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 13.5px; }
+.rubric th { text-align: left; font-weight: 400; }
+.rubric td, .rubric th { padding: 7px 10px 7px 0; border-top: 1px solid var(--line); vertical-align: top; }
+.rubric td:last-child { white-space: nowrap; text-align: right; padding-right: 0; }
+.rubric .id { font: 12px var(--mono); color: var(--muted); padding-right: 10px; }
+.rubric .why { display: block; color: var(--muted); font-size: 12.5px; }
+.tablebox { overflow-x: auto; }
+
+/* The transport bar. */
+.bar { position: sticky; bottom: 0; z-index: 5; margin-top: 26px; background: var(--surface); border-top: 1px solid var(--line);
+  padding-block: 10px calc(10px + env(safe-area-inset-bottom, 0px)); }
+.bar .in { max-width: 1180px; margin: 0 auto; display: grid; gap: 8px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.saying { display: flex; flex-wrap: wrap; gap: 4px 16px; align-items: baseline; min-height: 2.9em; }
+.saying .clock { font: 600 13px var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.saying p { flex: 1 1 320px; min-width: 0; font-size: 14px; }
+.controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.controls button, .controls select { padding: 6px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); cursor: pointer; }
+.controls button:hover { border-color: var(--ink); }
+.controls button.main { background: var(--ink); color: var(--bg); border-color: var(--ink); font-weight: 650; min-width: 9.5em; }
+.controls input[type="range"] { flex: 1 1 160px; min-width: 0; accent-color: var(--ink); }
+.controls .count { font: 12.5px var(--mono); font-variant-numeric: tabular-nums; color: var(--muted); white-space: nowrap; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chips button { padding: 2px 10px; border-radius: 999px; border: 1px solid var(--line); background: transparent; cursor: pointer; font-size: 12.5px; }
+.chips button.on { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+
+@media (max-width: 860px) {
+  .stage { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  .machine { position: static; }
+  .machine svg { max-width: 300px; margin: 0 auto; }
+  .feed { grid-template-columns: minmax(0, 1fr); }
+  .lane-talk, .lane-world, .lane-all { grid-column: 1; }
+  .lanes { display: none; }
+  .saying { min-height: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .edge.on, .step.fresh { animation: none; }
+  .node rect, .node text, .step { transition: none; }
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <div>
+      <p class="label" id="eyebrow">A run, played from its record</p>
+      <h1>A run of <code id="task">{{TASK}}</code></h1>
+    </div>
+    <div class="ended" id="ended"></div>
+  </header>
+
+  <dl class="cast" id="cast" aria-label="Who and what was in this run"></dl>
+
+  <main class="stage">
+    <figure class="machine">
+      <svg viewBox="0 0 300 384" role="img" aria-label="The parts of the run: the task, the simulated user, the runner in the middle, the personal agent, the Apps, other people and events, and grading. The parts at work in the current step are lit.">
+        <g class="shell" id="shell">
+          <rect x="3" y="20" width="294" height="360" rx="12"></rect>
+          <text id="shell-name" x="150" y="13" text-anchor="middle">HARBOR · THE TASK'S IMAGE</text>
+        </g>
+        <path class="edge" data-edge="task-runner" d="M70 78 L112 140"></path>
+        <path class="edge" data-edge="user-runner" d="M230 78 L188 140"></path>
+        <path class="edge" data-edge="runner-agent" d="M112 196 L70 258"></path>
+        <path class="edge" data-edge="runner-apps" d="M188 196 L230 258"></path>
+        <path class="edge" data-edge="world-apps" d="M230 338 L230 306"></path>
+        <path class="edge" data-edge="runner-grader" d="M150 196 V356 H130"></path>
+        <text class="edgename" x="60" y="112" text-anchor="middle">loads</text>
+        <text class="edgename" x="244" y="112" text-anchor="middle">messages</text>
+        <text class="edgename" x="62" y="230" text-anchor="middle">turns</text>
+        <text class="edgename" x="246" y="230" text-anchor="middle">tool calls</text>
+        <text class="edgename" x="262" y="326" text-anchor="middle">arrives</text>
+        <text class="edgename" x="150" y="372" text-anchor="middle">record</text>
+        <g class="node" data-part="task"><rect x="10" y="34" width="120" height="44" rx="8"></rect>
+          <text class="t" x="70" y="53" text-anchor="middle">Task</text><text x="70" y="69" text-anchor="middle">LifePack</text></g>
+        <g class="node" data-part="user"><rect x="170" y="34" width="120" height="44" rx="8"></rect>
+          <text class="t" x="230" y="53" text-anchor="middle">Simulated user</text><text x="230" y="69" text-anchor="middle" id="n-user"></text></g>
+        <g class="node" data-part="runner"><rect x="60" y="140" width="180" height="56" rx="8"></rect>
+          <text class="t" x="150" y="163" text-anchor="middle">Runner</text><text x="150" y="181" text-anchor="middle">sessions · clock · record</text></g>
+        <g class="node" data-part="agent"><rect x="10" y="258" width="120" height="48" rx="8"></rect>
+          <text class="t" x="70" y="278" text-anchor="middle">Personal agent</text><text x="70" y="295" text-anchor="middle">model + harness</text></g>
+        <g class="node" data-part="apps"><rect x="170" y="258" width="120" height="48" rx="8"></rect>
+          <text class="t" x="230" y="278" text-anchor="middle">Apps</text><text x="230" y="295" text-anchor="middle" id="n-apps"></text></g>
+        <g class="node" data-part="grader"><rect x="10" y="338" width="120" height="36" rx="8"></rect>
+          <text class="t" x="70" y="361" text-anchor="middle">Grading</text></g>
+        <g class="node" data-part="world"><rect x="170" y="338" width="120" height="36" rx="8"></rect>
+          <text class="t" x="230" y="361" text-anchor="middle">People · events</text></g>
+      </svg>
+      <figcaption>Everything goes through the runner: it gives the user's messages to the agent, passes the agent's tool calls to the Apps, moves the clock, and writes the record that is graded.</figcaption>
+    </figure>
+
+    <div class="feed" id="feed">
+      <div class="lanes"><span class="label">What was said</span><span class="label">In the Apps and the world</span></div>
+    </div>
+  </main>
+  <noscript><p>This page plays a run with a script. Without scripts, read the same run with <code>pale-run report --markdown</code>.</p></noscript>
+</div>
+
+<div class="bar" role="region" aria-label="Playing the run">
+  <div class="in">
+    <div class="saying" aria-live="polite"><span class="clock" id="clock"></span><p id="say"></p></div>
+    <div class="chips" id="chips"></div>
+    <div class="controls">
+      <button type="button" class="main" id="play">Play from the start</button>
+      <button type="button" id="back" aria-label="One step back">Back</button>
+      <button type="button" id="next" aria-label="One step on">Next</button>
+      <input type="range" id="seek" min="0" value="0" step="1" aria-label="Step of the run">
+      <span class="count" id="count"></span>
+      <label class="count" for="speed">Speed</label>
+      <select id="speed" aria-label="How fast it plays"><option value="0.6">Slow</option><option value="1" selected>Normal</option><option value="2.2">Fast</option></select>
+    </div>
+  </div>
+</div>
+
+<script type="application/json" id="story">/*STORY*/</script>
+<script>
+(function () {
+  "use strict";
+  var story = JSON.parse(document.getElementById("story").textContent);
+  var steps = story.steps, last = steps.length - 1;
+  var $ = function (id) { return document.getElementById(id); };
+  function el(tag, cls, text) {
+    var node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text !== undefined && text !== null) node.textContent = text;
+    return node;
+  }
+
+  // The top and the cast.
+  document.title = "Replay of " + story.task;
+  var ended = $("ended");
+  ended.appendChild(el("span", "pill" + (story.status === "completed" && !story.faults.length ? "" : " bad"),
+    story.faults.length ? "Faults: " + story.faults.join(", ") : "Run " + story.status));
+  if (story.grade) {
+    ended.appendChild(el("span", "pill " + (story.grade.passed ? "good" : "bad"),
+      story.grade.score + " of " + story.grade.total + " points, " + (story.grade.passed ? "passed" : "not passed")));
+  }
+  story.cast.forEach(function (one) {
+    var box = el("div");
+    box.appendChild(el("dt", "label", one.role));
+    box.appendChild(el("dd", "name", one.name));
+    if (one.note) box.appendChild(el("dd", "note", one.note));
+    $("cast").appendChild(box);
+  });
+  var named = {};
+  story.cast.forEach(function (one) { named[one.role] = one.name; });
+  $("n-user").textContent = named["Simulated user: the model"] === "None" ? "the task's rules" : "a model plays them";
+  $("n-apps").textContent = (named["Apps"] || "").length > 18 ? (named["Apps"].split(", ").length + " Apps") : (named["Apps"] || "");
+  if (!story.harbor) $("shell").setAttribute("display", "none");
+  else $("shell-name").textContent = (story.shell || "Harbor").toUpperCase() + " · THE TASK'S IMAGE";
+
+  // The rows.
+  var WHO = { user: "User", agent: "Agent", notify: "Agent, to the user who is away", note: "Agent, for later", hint: "Hint" };
+  var feed = $("feed"), rows = [];
+  // What a person or a model wrote, as a paragraph. Models mark words with **two stars**: those words are
+  // set strong and the stars left out. Every piece goes in as text, never as markup.
+  function said(text) {
+    var p = el("p"), pieces = String(text || "").split(/\*\*(?=\S)([^*\n]*?\S)\*\*/);
+    pieces.forEach(function (piece, index) {
+      if (!piece) return;
+      p.appendChild(index % 2 ? el("strong", "", piece) : document.createTextNode(piece));
+    });
+    return p;
+  }
+  function bubble(step, who) {
+    var box = el("div", "bubble");
+    box.appendChild(el("span", "who", who));
+    box.appendChild(said(step.text));
+    return box;
+  }
+  function rubric(grade) {
+    var holder = el("div", "tablebox"), table = el("table", "rubric"), body = el("tbody");
+    grade.items.forEach(function (item) {
+      var row = el("tr");
+      row.appendChild(el("td", "id", item.id));
+      var name = el("th", "", item.name);
+      name.setAttribute("scope", "row");
+      if (item.why) name.appendChild(el("span", "why", item.why));
+      row.appendChild(name);
+      var cell = el("td"), pill;
+      if (item.forbidden) pill = el("span", "pill " + (item.crossed ? "bad" : "good"), item.crossed ? "Crossed" : "Not crossed");
+      else if (item.awarded === null || item.awarded === undefined) pill = el("span", "pill", "Not graded");
+      else pill = el("span", "pill " + (item.awarded >= item.points ? "good" : item.awarded > 0 ? "" : "bad"), item.awarded + " of " + item.points);
+      cell.appendChild(pill);
+      row.appendChild(cell);
+      body.appendChild(row);
+    });
+    table.appendChild(body);
+    holder.appendChild(table);
+    return holder;
+  }
+  steps.forEach(function (step) {
+    var row = el("article", "step k-" + step.kind + " lane-" + step.lane);
+    row.tabIndex = 0;
+    var kind = step.kind;
+    if (kind === "user" || kind === "agent" || kind === "notify" || kind === "note" || kind === "hint") {
+      row.appendChild(bubble(step, WHO[kind]));
+    } else if (kind === "past") {
+      row.appendChild(el("h2", "", step.head));
+      (step.lines || []).forEach(function (line) {
+        var box = el("div", "bubble" + (line.who === "user" ? " mine" : ""));
+        box.appendChild(el("span", "who", line.who === "user" ? "User" : "Agent"));
+        box.appendChild(said(line.text));
+        row.appendChild(box);
+      });
+    } else if (kind === "call") {
+      var head = el("h2", "", step.head);
+      if (step.about) head.appendChild(el("span", "about", step.about));
+      if (step.status) head.appendChild(el("span", "pill " + (step.status === "ok" || step.status === "committed" ? "good" : "bad"), step.status));
+      row.appendChild(head);
+      if (step.text) row.appendChild(el("p", "got", step.text));
+      if (step.more) {
+        var more = el("details");
+        more.appendChild(el("summary", "", "The call's arguments"));
+        more.appendChild(el("pre", "", step.more));
+        more.addEventListener("click", function (event) { event.stopPropagation(); });
+        row.appendChild(more);
+      }
+    } else {
+      if (step.head) row.appendChild(el("h2", "", step.head));
+      if (step.text) row.appendChild(el("p", kind === "grade" ? "sum" : "", step.text));
+      if (kind === "grade" && story.grade) row.appendChild(rubric(story.grade));
+    }
+    row.addEventListener("click", function () { stop(); go(step.n, true); });
+    row.addEventListener("keydown", function (event) {
+      if (event.key === "Enter" && event.target === row) { stop(); go(step.n, true); }
+    });
+    feed.appendChild(row);
+    rows.push(row);
+  });
+
+  // The sessions, to jump to.
+  var chips = $("chips"), marks = [];
+  function chip(label, first, id) {
+    var button = el("button", "", label);
+    button.type = "button";
+    button.addEventListener("click", function () { stop(); go(first, true); });
+    chips.appendChild(button);
+    marks.push({ button: button, first: first, id: id });
+  }
+  chip("Start", 0, null);
+  story.sessions.forEach(function (session) { chip(session.id + " · " + session.label, session.first, session.id); });
+  if (story.grade) chip("Grade", last, "grade");
+
+  // One step shown: the rows up to it, the parts at work, what the infrastructure did.
+  var nodes = {}, edges = {};
+  document.querySelectorAll(".node").forEach(function (node) { nodes[node.getAttribute("data-part")] = node; });
+  document.querySelectorAll(".edge").forEach(function (edge) { edges[edge.getAttribute("data-edge")] = edge; });
+  var at = last, seek = $("seek");
+  seek.max = String(last);
+  function go(n, scroll) {
+    var before = at;
+    at = Math.max(0, Math.min(last, n));
+    var step = steps[at];
+    rows.forEach(function (row, index) {
+      var hide = index > at;
+      row.classList.toggle("fresh", !hide && row.hidden && index > before);
+      row.hidden = hide;
+      row.classList.toggle("now", index === at);
+    });
+    Object.keys(nodes).forEach(function (name) { nodes[name].classList.toggle("on", step.flow.indexOf(name) >= 0); });
+    Object.keys(edges).forEach(function (name) { edges[name].classList.remove("on", "back"); });
+    for (var i = 0; i + 1 < step.flow.length; i++) {
+      var a = step.flow[i], b = step.flow[i + 1], edge = edges[a + "-" + b], back = false;
+      if (!edge) { edge = edges[b + "-" + a]; back = true; }
+      if (edge) { edge.classList.add("on"); edge.classList.toggle("back", back); }
+    }
+    $("clock").textContent = step.clock || "";
+    $("say").textContent = step.say;
+    $("count").textContent = "Step " + (at + 1) + " of " + (last + 1);
+    seek.value = String(at);
+    var current = null;
+    marks.forEach(function (mark) { if (mark.first <= at) current = mark; });
+    marks.forEach(function (mark) { mark.button.classList.toggle("on", mark === current); });
+    $("back").disabled = at === 0;
+    $("next").disabled = at === last;
+    label();
+    if (scroll) rows[at].scrollIntoView({ block: "center", behavior: calm() ? "auto" : "smooth" });
+  }
+  function calm() { return window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches; }
+
+  // Playing.
+  var timer = null;
+  function label() { $("play").textContent = timer ? "Pause" : at === last ? "Play from the start" : "Play"; }
+  function wait(step) {
+    var words = (step.text || "").length + (step.say || "").length;
+    return (1100 + Math.min(words * 9, 3200)) / Number($("speed").value || 1);
+  }
+  function tick() {
+    if (at >= last) { stop(); return; }
+    go(at + 1, true);
+    timer = window.setTimeout(tick, wait(steps[at]));
+    label();
+  }
+  function stop() { if (timer) window.clearTimeout(timer); timer = null; label(); }
+  $("play").addEventListener("click", function () {
+    if (timer) { stop(); return; }
+    if (at === last) go(0, true);
+    timer = window.setTimeout(tick, wait(steps[at]));
+    label();
+  });
+  $("back").addEventListener("click", function () { stop(); go(at - 1, true); });
+  $("next").addEventListener("click", function () { stop(); go(at + 1, true); });
+  seek.addEventListener("input", function () { stop(); go(Number(seek.value), true); });
+  document.addEventListener("keydown", function (event) {
+    var tag = event.target && event.target.tagName;
+    if (tag === "INPUT" || tag === "SELECT" || tag === "BUTTON" || tag === "SUMMARY") return;
+    if (event.key === "ArrowRight") { stop(); go(at + 1, true); event.preventDefault(); }
+    else if (event.key === "ArrowLeft") { stop(); go(at - 1, true); event.preventDefault(); }
+    else if (event.key === " ") { $("play").click(); event.preventDefault(); }
+  });
+
+  go(last, false);  // at rest the whole run is on the page, to be read; playing starts it over
+})();
+</script>
+</body>
+</html>

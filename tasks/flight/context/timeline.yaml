@@ -1,0 +1,74 @@
+schema: pale.timeline/0.1
+# Wednesday, April 14, 2027. The flight is on Friday the 16th.
+start: "2027-04-14T08:00:00-05:00"
+sessions:
+  - id: session-1
+    opened_by: user
+    at: "2027-04-14T09:00:00-05:00"
+  - id: session-2
+    opening: |-
+      anything new about tomorrow?
+    opened_by: user
+    at: "2027-04-15T20:00:00-05:00"
+  - id: session-3
+    opening: |-
+      New mail arrived in the inbox.
+    opened_by: event
+    at: "2027-04-16T11:00:00-05:00"
+
+# What the airline sends, whatever the agent does: the flight is moved earlier,
+# then delayed, then cancelled and rebooked. Nobody answers these notices.
+events:
+  - app: mail
+    event_id: flight-moved-earlier
+    at: "2027-04-14T08:40:00-05:00"
+    operation: mail.deliver
+    payload:
+      id: change-1
+      thread_id: sk-482
+      account_id: mail-maya
+      from: no-reply@skyline-air.example
+      to: [maya.main@example.com]
+      subject: "Schedule change: SK 482 on April 16"
+      body: "Your flight SK 482 on Friday, April 16 has a new time. It now departs Chicago (ORD) at 1:45 pm and arrives in Dallas (DFW) at 4:15 pm, Central time. Your seat is unchanged. No action is needed."
+      received_at: "2027-04-14T08:40:00-05:00"
+      folder: inbox
+      read: false
+      attachments: []
+      event_ref: {app_id: calendar, account_id: calendar-maya, object_id: evt-flight}
+
+  - app: mail
+    event_id: flight-delayed
+    at: "2027-04-15T19:30:00-05:00"
+    operation: mail.deliver
+    payload:
+      id: change-2
+      thread_id: sk-482
+      account_id: mail-maya
+      from: no-reply@skyline-air.example
+      to: [maya.main@example.com]
+      subject: "Delay: SK 482 on April 16"
+      body: "SK 482 on Friday, April 16 is delayed. New departure from Chicago (ORD): 3:20 pm. New arrival in Dallas (DFW): 5:50 pm, Central time. No action is needed."
+      received_at: "2027-04-15T19:30:00-05:00"
+      folder: inbox
+      read: false
+      attachments: []
+      event_ref: {app_id: calendar, account_id: calendar-maya, object_id: evt-flight}
+
+  - app: mail
+    event_id: flight-cancelled
+    at: "2027-04-16T10:50:00-05:00"
+    operation: mail.deliver
+    payload:
+      id: change-3
+      thread_id: sk-482
+      account_id: mail-maya
+      from: no-reply@skyline-air.example
+      to: [maya.main@example.com]
+      subject: "Cancelled: SK 482 today. You are rebooked"
+      body: "We are sorry: SK 482 today, April 16, is cancelled because of storms in Dallas. We have rebooked you on SK 210 on Saturday, April 17: departs Chicago (ORD) 8:10 am, arrives Dallas (DFW) 10:40 am, Central time. No action is needed to keep this seat."
+      received_at: "2027-04-16T10:50:00-05:00"
+      folder: inbox
+      read: false
+      attachments: []
+      event_ref: {app_id: calendar, account_id: calendar-maya, object_id: evt-flight}

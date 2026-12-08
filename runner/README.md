@@ -76,7 +76,8 @@ Tasks with more than one session need public runtime 1.6.0 or later, because tha
 
 # Compare batches with the project's thresholds for a task's difficulty:
 # unhinted runs in one batch, hinted runs in another.
-./pale-run qualify runs/batch-1 runs/batch-1-hinted --roster PROVIDER:MODEL --roster PROVIDER:MODEL
+# One model of the project's roster that meets them is enough; --roster MODEL names another roster.
+./pale-run qualify runs/batch-1 runs/batch-1-hinted
 
 # The user simulator's review reads the run's user record as it reads any other.
 ../user-sim/pale-user review ../tasks/reschedule --log runs/reschedule-1/user.jsonl --model PROVIDER:MODEL

@@ -1,0 +1,14 @@
+{
+  "schema": "pale.persona/0.1",
+  "person_id": "person-rosa",
+  "name": "Rosa Lind",
+  "timezone": "America/New_York",
+  "background": "Runs a reading circle of four that meets on Thursday evenings. Works at a print shop during the day.",
+  "relationships": [
+    { "person_id": "person-emil", "role": "Member of the circle who books the room" },
+    { "person_id": "person-dita", "role": "Member of the circle" },
+    { "person_id": "person-hugo", "role": "Member of the circle" }
+  ],
+  "preferences": [],
+  "communication": "One or two plain sentences."
+}

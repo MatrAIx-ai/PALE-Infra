@@ -219,7 +219,7 @@ When the entry is used, `say` is the opening, the item counts as answered (a fac
 
 The platform must take the opening from the simulator (`pale-user turn --start` prints it, with `opening_rule`), not from `instruction.md`, in a session that has entries here.
 
-What this does not cover: a reply that depends on what the agent did in an App, and an opening that depends on anything other than an unanswered question.
+What this does not cover: an opening that depends on what the agent did in an App. That is a `change` of the session ([task-world.md](task-world.md)).
 
 ### 5.8 `looks` and `arrivals`: what the user sees in their own Apps
 
@@ -377,7 +377,7 @@ sessions:
 
 ## 8. Coverage of what the open Task proposals ask for
 
-| Need | Where it goes | 0.1 |
+| Need | Where it goes | Now |
 | :--- | :--- | :--- |
 | Several sessions | Harbor steps and `timeline.yaml` | yes |
 | Fixed opening per session | `instruction.md`; `opening` in `timeline.yaml` | yes |
@@ -390,18 +390,21 @@ sessions:
 | Session opened by a schedule or an event | `timeline.yaml` `opened_by` | yes, user silent unless `when_away: reply` |
 | Replies to an agent notification while away | `when_away: reply` | yes |
 | Loses patience with an agent that asks too much or contacts them too often | `patience` | yes |
-| Changes their mind over time | new facts per session via `sessions` | partly |
+| Changes their mind over time | facts and approval rules per session (`sessions`, 5.3); a later session's opening and goal by what the agent did (`changes`, [task-world.md](task-world.md)) | yes |
 | Opens with the answer to a question the agent left open | `openings` | yes |
-| Other simulated people (landlord, relatives) | one persona per person, replies sent through an App | no |
-| The user acts in an App | `TurnResult.actions` | no |
+| Other simulated people (landlord, relatives) | `reactions` ([task-world.md](task-world.md)): each answers through an App, after a time, to the call the agent made | yes, as a script: every answer is the author's, and no model plays them |
+| The user acts in an App | `TurnResult.actions`, reserved | no. The user sees their own Apps (`looks`, `arrivals`, 5.8) and does not act in them |
 | Timestamps with UTC offsets for sessions | `timeline.yaml` `at` | yes, enforced |
 | Simulated and real time recorded apart | run record `virtual_time`, `wall_time` | yes |
 | Which Apps a task uses | `task.toml` `[metadata.pale] apps` | yes, optional |
-| Reply delay; rules that depend on the time | `reply_delay_s`, `Clock` | no |
-| Response and no-reply paths of one task (branches) | not designed | no |
-| A reply that depends on what the agent did in an App | not designed | no |
-| A session opened by an alert the agent set | not designed | no |
-| A session with no user, opened by another person | not designed | no |
+| How long the user takes to reply | `reply_after_minutes` in `goals.json` (section 4) | yes |
+| Rules that depend on the time | A rule is scoped by `sessions`, each with its time. A `when` in words is read by the model that plays the user, which is told the time | partly: no rule is checked against the clock by code |
+| The user writes while the agent works | `interjections` ([task-world.md](task-world.md)): a line set off by a call of the agent, given with that call's result | yes |
+| Response and no-reply paths of one task (branches) | `no_reply` and `when_away`; a later session that opens differently, or is not held, by what the agent did (`changes`, `end`) | partly: one run takes one path. Two runs that share a saved state are not there (the runtime's Core has no restore) |
+| A reply that depends on what the agent did in an App | Another person's: `reactions`, with `only_if` and `unless`. The user's: `interjections`, `changes`, and an objection to what a look showed (`looks` with `corrections`) | yes |
+| A session opened by an alert the agent set | `wakeups` and the tool `schedule_wakeup` ([task-world.md](task-world.md)) | yes |
+| A session with no user, opened by another person | `opened_by: event`; what the person then answers comes through an App, as a chain of `reactions` | partly: nobody plays the other person turn by turn |
+| A long history the agent has to search | `--memory search` ([memory.md](memory.md)) | yes |
 
 ## 9. Open points
 

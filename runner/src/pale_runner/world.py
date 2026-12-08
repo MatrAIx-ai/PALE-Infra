@@ -34,6 +34,11 @@ from typing import Any, Callable, Dict, List, Optional, Sequence
 
 from pale_runner.mcp import McpError, McpProcess
 
+try:  # Python 3.11+
+    import tomllib
+except ModuleNotFoundError:  # pragma: no cover
+    import tomli as tomllib
+
 ADVANCE = "env.advance_time"
 PUBLISH = "router.publish"
 ROUTER = "runtime/messaging/service.cjs"
@@ -138,6 +143,17 @@ def runtime_revision(runtime_root: Any) -> Dict[str, Any]:
 NOT_DIGESTED = ("README.md", "solution")
 
 
+def task_named(task_root: Any) -> Optional[str]:
+    """The task's own name, as its task.toml gives it ([task] name:
+    "pale-dev/flight"), or None. The folder's name does not say: in Harbor
+    every task is at /task."""
+    try:
+        name = (tomllib.loads((Path(task_root) / "task.toml").read_text(encoding="utf-8")).get("task") or {}).get("name")
+    except (OSError, ValueError):
+        return None
+    return " ".join(name.split())[:120] or None if isinstance(name, str) else None
+
+
 def task_digest(task_root: Any) -> str:
     """A SHA-256 of everything in a task that a run or its grade reads: the
     whole directory except its README and `solution/`, and except hidden
@@ -173,6 +189,14 @@ def infra_revision() -> Dict[str, Any]:
     except (OSError, subprocess.TimeoutExpired):
         pass
     return out
+
+
+def shell_named() -> Optional[str]:
+    """What the runner was started inside, as whoever started it says in
+    PALE_SHELL: "Harbor 0.27.0" when PALE's layer for Harbor started it
+    (harbor-agent/). None for a run on its own. It is written to the record
+    and changes nothing about the run."""
+    return " ".join((os.environ.get("PALE_SHELL") or "").split())[:80] or None
 
 
 class World:

@@ -170,7 +170,7 @@ def runner_line(agent: str, user: Optional[str] = None, hint: bool = False, seed
 
 
 def start_script(agent: str, user: Optional[str] = None, hint: bool = False, seed: Optional[int] = None,
-                 options: str = "", keys: bool = False, shared_logs: bool = False) -> str:
+                 options: str = "", keys: bool = False, shared_logs: bool = False, shell: str = "") -> str:
     """The shell script that starts the runner as root and leaves it running,
     to be driven session by session (CONTROL): it returns once the runner
     answers there, or with 1 when the runner ended before it did.
@@ -181,7 +181,8 @@ def start_script(agent: str, user: Optional[str] = None, hint: bool = False, see
     (PALE_TURN_OWNER), whose processes the runner ends after every turn.
     `agent` is the runner's `--agent` (agent_spec); `keys`: read the keys from
     KEYS, then remove it, before anything else; `shared_logs`: AGENT_USER
-    writes logs of its own in AGENT_LOGS (_logs)."""
+    writes logs of its own in AGENT_LOGS (_logs); `shell`: what the runner is
+    started inside ("Harbor 0.27.0"), which it writes to the record."""
     return "\n".join([
         "set -u",
         *([_keys()] if keys else []),
@@ -189,7 +190,8 @@ def start_script(agent: str, user: Optional[str] = None, hint: bool = False, see
         f"install -d -m 0711 {TURNS} || exit 1",
         f"rm -rf {STATE} && install -d -m 0700 {STATE} || exit 1",
         "umask 077",
-        f"export PALE_TURN_DIR={TURNS} PALE_TURN_OWNER={AGENT_UID}:{AGENT_UID}",
+        f"export PALE_TURN_DIR={TURNS} PALE_TURN_OWNER={AGENT_UID}:{AGENT_UID}"
+        + (f" PALE_SHELL={shlex.quote(shell)}" if shell else ""),
         # In a session of its own, with nothing of this shell's: it outlives the command that started it.
         f"setsid {runner_line(agent, user, hint, seed, options)} >{OUTPUT} 2>&1 </dev/null &",
         "runner=$!",

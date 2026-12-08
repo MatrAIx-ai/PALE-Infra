@@ -1,0 +1,28 @@
+# Sample task for developing the runner. Not an accepted PALE task.
+# It is the walk through the infrastructure in one run, with as few people as
+# a task can have: the user and the agent talk, and everything else is notices
+# from an airline that nobody answers. A conversation from before the task, two
+# Apps, a user played by a model who is asked and answers, mail that arrives
+# between the sessions, and a last session that a mail opens while the user is
+# away and has to be reached.
+schema_version = "1.4"
+
+[task]
+name = "pale-dev/flight"
+description = "An airline moves a flight three times in three days. The calendar has to follow, and two things on it that other people are part of may be moved only once the user has said where to."
+
+[metadata.pale]
+format = "lifepack-1.0"
+timezone = "America/Chicago"  # the IANA zone of its times, for `pale-run lifepack coverage`
+primary_domain = "Travel & commuting"
+provenance = "invented for this repository"
+apps = ["mail", "calendar"]
+
+# Harbor (docs/harbor.md): the task is at /task in its image, and the run's
+# record at /logs/agent/pale, where the reference's replay writes it and
+# tests/test.sh grades it.
+[verifier]
+env = { PALE_TASK = "/task", PALE_RUN_DIR = "/logs/agent/pale" }
+
+[solution]
+env = { PALE_TASK = "/task", PALE_OUT = "/logs/agent/pale" }

@@ -1,0 +1,8 @@
+# The task's directory as the build context of environment/Dockerfile, which
+# copies context/ (Harbor's default context is environment/ alone). Harbor
+# sets CONTEXT_DIR to this folder's absolute path.
+services:
+  main:
+    build:
+      context: ${CONTEXT_DIR:-.}/..
+      dockerfile: environment/Dockerfile

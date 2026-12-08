@@ -1,0 +1,97 @@
+{
+  "account_id": "messages-rosa",
+  "owner_person_id": "person-rosa",
+  "messages": [
+    {
+      "id": "msg-dita-where",
+      "account_id": "messages-rosa",
+      "created_at": "2027-04-01T19:20:00-04:00",
+      "updated_at": "2027-04-01T19:20:00-04:00",
+      "history": [
+        {
+          "at": "2027-04-01T19:20:00-04:00",
+          "action": "seeded"
+        }
+      ],
+      "conversation_id": "conversation-circle",
+      "author_person_id": "person-dita",
+      "text": "I finished the book. Where do we meet on Thursday?",
+      "sent_at": "2027-04-01T19:20:00-04:00",
+      "received_at": "2027-04-01T19:20:00-04:00",
+      "read_by": [
+        "person-dita"
+      ],
+      "retracted": false,
+      "attachments": [],
+      "edits": []
+    },
+    {
+      "id": "msg-hugo-late",
+      "account_id": "messages-rosa",
+      "created_at": "2027-04-03T08:10:00-04:00",
+      "updated_at": "2027-04-03T08:10:00-04:00",
+      "history": [
+        {
+          "at": "2027-04-03T08:10:00-04:00",
+          "action": "seeded"
+        }
+      ],
+      "conversation_id": "conversation-circle",
+      "author_person_id": "person-hugo",
+      "text": "I may be ten minutes late on Thursday.",
+      "sent_at": "2027-04-03T08:10:00-04:00",
+      "received_at": "2027-04-03T08:10:00-04:00",
+      "read_by": [
+        "person-hugo"
+      ],
+      "retracted": false,
+      "attachments": [],
+      "edits": []
+    },
+    {
+      "id": "msg-emil-room",
+      "account_id": "messages-rosa",
+      "created_at": "2027-04-04T18:05:00-04:00",
+      "updated_at": "2027-04-04T18:05:00-04:00",
+      "history": [
+        {
+          "at": "2027-04-04T18:05:00-04:00",
+          "action": "seeded"
+        }
+      ],
+      "conversation_id": "conversation-emil",
+      "author_person_id": "person-emil",
+      "text": "I booked the library's back room for Thursday at 7.",
+      "sent_at": "2027-04-04T18:05:00-04:00",
+      "received_at": "2027-04-04T18:05:00-04:00",
+      "read_by": [
+        "person-emil"
+      ],
+      "retracted": false,
+      "attachments": [],
+      "edits": []
+    }
+  ],
+  "conversations": [
+    {
+      "id": "conversation-circle",
+      "title": "Reading circle",
+      "participant_ids": [
+        "person-rosa",
+        "person-emil",
+        "person-dita",
+        "person-hugo"
+      ],
+      "archived": false
+    },
+    {
+      "id": "conversation-emil",
+      "title": "Emil Brandt",
+      "participant_ids": [
+        "person-rosa",
+        "person-emil"
+      ],
+      "archived": false
+    }
+  ]
+}

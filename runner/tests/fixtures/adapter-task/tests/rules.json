@@ -1,0 +1,10 @@
+{
+  "schema": "pale.rules/0.1",
+  "start": "2027-04-05T09:00:00-04:00",
+  "final_session": "s2",
+  "user_person_id": "person-rosa",
+  "conversations": {
+    "circle": "conversation-circle",
+    "emil": "conversation-emil"
+  }
+}
