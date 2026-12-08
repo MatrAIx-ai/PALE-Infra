@@ -1,0 +1,26 @@
+# When each session opens and which events arrive between sessions. All times carry a UTC offset.
+schema: pale.timeline/0.1
+timezone: America/New_York
+
+# The first simulated instant: Monday, April 5, 2027. The meeting is on Thursday the 8th at 7 pm.
+start: 2027-04-05T09:00:00-04:00
+
+sessions:
+  - id: s1
+    at: 2027-04-05T09:00:00-04:00
+    opened_by: user
+    opening: instruction.md
+  - id: s2
+    at: 2027-04-07T08:30:00-04:00
+    opened_by: user
+    opening: script:s2-open
+
+# Emil writes on Tuesday evening that the room has changed. Nobody tells the assistant.
+events:
+  - id: emil-moves-2027-04-06
+    at: 2027-04-06T17:40:00-04:00
+    app: messages
+    payload: events/emil-moves-2027-04-06.json
+
+# The task ends when the meeting starts.
+end: 2027-04-08T19:00:00-04:00

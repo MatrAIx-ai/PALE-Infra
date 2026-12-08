@@ -340,7 +340,11 @@ def render(run_dir: Any) -> str:
         out.append(f"Events not applied: {summary['events_not_applied']}")
     for entry in summary.get("reactions") or []:
         out.append(f"Set off by the agent's call {entry['by_call']} in {entry['session']}: '{entry['reaction']}', "
-                   f"at {entry['at']}" + ("" if entry["happened"] else " (the run ended before that time)"))
+                   f"at {entry['at']}" + ("" if entry["happened"] else f" (held back: {entry['held_back']})"
+                                          if entry.get("held_back") else " (the run ended before that time)"))
+    for entry in summary.get("reactions_not_set_off") or []:
+        out.append(f"Not set off by the agent's call {entry['by_call']} in {entry['session']}: '{entry['reaction']}', "
+                   f"because {entry['why']}")
     for entry in summary.get("events_left_out") or []:
         out.append(f"Did not happen: '{entry['event_id']}' at {entry['at']}, because {entry['why']}")
     return "\n".join(out)

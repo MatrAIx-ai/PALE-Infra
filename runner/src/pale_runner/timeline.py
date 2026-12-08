@@ -24,7 +24,9 @@ answers the agent, and `interjections`, what the user writes while the agent
 is at work (see reactions.py). With `wakeups` the agent may ask to be
 woken later, which adds a session while the task runs (see wakeups.py).
 `changes` give a later session another opening or goal, and `end` ends the
-task early, each on a condition (see course.py).
+task early, each on a condition (see course.py). With `event_script` a script
+of the task's own says, before each session, which events follow from what
+the Apps hold (see event_script.py).
 
 The scheduler moves the Apps along this timeline. In this version a session
 takes place at one instant: time moves between sessions, not inside one. An
@@ -48,6 +50,7 @@ from pale_user.layout import Layout, read_yaml
 from pale_user.schema import FormatError, UserTask
 
 from pale_runner.course import Change, Ending, read_changes, read_endings
+from pale_runner.event_script import KEY as EVENT_SCRIPT, EventScript, read_event_script
 from pale_runner.reactions import (Condition, Interjection, Reaction, Reactor, check_follows, read_conditions,
                                    read_interjections, read_reactions)
 from pale_runner.wakeups import WakeupRules, read_wakeups
@@ -158,6 +161,9 @@ class WorldSpec:
     interjections: List[Interjection] = field(default_factory=list)  # what the user writes while the agent works
     changes: List[Change] = field(default_factory=list)  # a later session's opening or goal, on a condition
     endings: List[Ending] = field(default_factory=list)  # when the task ends before its last session
+    # The task's own script, asked before every session which events follow
+    # from where the Apps stand (event_script.py).
+    event_script: Optional[EventScript] = None
     # What meta.json says of the starting state: `snapshot` (its id) and, per
     # App, the `version` its seed is written for and its `account`. The draft
     # layout has none of it; it does not change what is run, so two layouts
@@ -174,6 +180,8 @@ def _conditions(events: Sequence[Any], reactions: Sequence[Reaction], interjecti
     return ([(f"event '{event.event_id}'", condition) for event in events if isinstance(event, WorldEvent)
              for condition in event.only_if + event.unless]
             + [(f"reaction '{reaction.id}'", reaction.to) for reaction in reactions]
+            + [(f"reaction '{reaction.id}'", condition) for reaction in reactions
+               for condition in reaction.only_if + reaction.unless]
             + [(f"interjection '{found.id}'", found.to) for found in interjections]
             + [(f"change '{change.id}'", condition) for change in changes
                for condition in change.only_if + change.unless]
@@ -603,6 +611,7 @@ def load_world(root: Any, task: UserTask) -> WorldSpec:
                    for where, condition in _conditions(events, reactions, interjections, changes, endings)],
                   reactions, problems)
     wakeups = read_wakeups(raw.get("wakeups"), task, str(path), problems)
+    event_script = read_event_script(root, raw.get(EVENT_SCRIPT), str(path), problems)
 
     start = raw.get("start")
     if start is not None:
@@ -635,7 +644,7 @@ def load_world(root: Any, task: UserTask) -> WorldSpec:
         raise FormatError(problems)
     return WorldSpec(apps=apps, start=start, events=events, publishers=publishers, reactions=reactions,
                      wakeups=wakeups, interjections=interjections, changes=changes, endings=endings,
-                     workspace=workspace_info)
+                     event_script=event_script, workspace=workspace_info)
 
 
 def version_problems(spec: WorldSpec, versions: Dict[str, Any]) -> List[str]:
@@ -658,6 +667,9 @@ class Scheduler:
         self.world = world
         self._pending = sorted(events, key=lambda e: (instant(e.at), e.index))
         self.applied: List[str] = []
+        # The same, each with its App and time, for a task's event script.
+        self.delivered: List[Dict[str, str]] = []
+        self.from_script: List[Dict[str, str]] = []  # the events that script made, and before which session
         # What the agent has done, for events that depend on it.
         self.reactor = reactor or Reactor()
         self.left_out: List[Dict[str, str]] = []  # events whose condition did not hold at their time
@@ -667,13 +679,46 @@ class Scheduler:
     def pending(self) -> List[Timed]:
         return list(self._pending)
 
+    def due_by(self, to: str) -> List[Timed]:
+        """The events waiting whose time is at or before `to`."""
+        return [event for event in self._pending if instant(event.at) <= instant(to)]
+
+    def ask_script(self, script: EventScript, session: str, at: str, previous: Optional[Dict[str, str]], start: str,
+                   said: List[Dict[str, Any]], of_session: Dict[str, str]) -> List[Dict[str, Any]]:
+        """Before the session's time is reached: ask the task's script which
+        events follow from where the Apps stand, and put them on the timeline
+        (event_script.py). `said` is the conversation so far, `of_session`
+        the session each applied event came before or happened in."""
+        snapshots = {app: self.world.snapshot(app)["snapshot"] for app in self.world.apps}
+        given = {
+            "session": {"id": session, "at": at}, "previous": previous, "start": start, "apps": snapshots,
+            "chat": {"messages": said},
+            "delivered": [{**event, "session": of_session.get(event["id"])} for event in self.delivered],
+            "fixed": [{"id": event.event_id, "at": event.at,
+                       "app": event.publisher if isinstance(event, Delivery) else event.app}
+                      for event in self.due_by(at)],
+        }
+        used = self.applied + [event.event_id for event in self._pending] + [left["event_id"] for left in self.left_out]
+        clocks = [snapshot["virtual_now"] for snapshot in snapshots.values()]
+        made = script.events(given, list(self.world.apps), used, not_before=max(clocks, key=instant) if clocks else None)
+        for event in made:
+            self.add(event["app"], event["event"], reaction=False)
+            self.from_script.append({"id": event["id"], "event_id": event["event"]["event_id"], "app": event["app"],
+                                     "at": event["event"]["at"], "before_session": session})
+        return made
+
     def next_at(self) -> Optional[str]:
         """The time of the next event that is waiting, if any."""
         return self._pending[0].at if self._pending else None
 
-    def add(self, app: str, event: Dict[str, Any]) -> WorldEvent:
-        """Put an event a reaction set off on the timeline, at its own time."""
-        added = WorldEvent(app=app, event=event, index=len(self.applied) + len(self._pending) + 10_000, reaction=True)
+    def add(self, app: str, event: Dict[str, Any], only_if: Tuple[Condition, ...] = (),
+            unless: Tuple[Condition, ...] = (), reaction: bool = True) -> WorldEvent:
+        """Put an event a reaction set off on the timeline, at its own time,
+        with the reaction's own conditions, looked at when that time comes.
+        An event the task's script made is put there the same way, and is no
+        reaction. At the same instant it comes after the timeline's own."""
+        added = WorldEvent(app=app, event=event, index=len(self.applied) + len(self._pending) + 10_000,
+                           only_if=only_if, unless=unless, reaction=reaction)
         self._pending = sorted(self._pending + [added], key=lambda e: (instant(e.at), e.index))
         return added
 
@@ -693,6 +738,12 @@ class Scheduler:
                 # Its time has come and its condition does not hold: it does not happen.
                 self._pending.pop(0)
                 self.left_out.append({"event_id": event.event_id, "at": event.at, "why": why})
+                if event.reaction:
+                    # A reaction held back has not happened: a call the agent
+                    # made since that would set it off does so now.
+                    again = self.reactor.held_back(event.event_id, why)
+                    if again is not None:
+                        self.add(again["app"], again["event"], again["only_if"], again["unless"])
                 continue
             if not isinstance(event, Delivery) and (event.only_if or event.unless):
                 self.held.append({"event_id": event.event_id, "at": event.at,
@@ -704,6 +755,8 @@ class Scheduler:
                 self.world.apply_event(event.app, event.event)
             self._pending.pop(0)
             self.applied.append(event.event_id)
+            self.delivered.append({"id": event.event_id, "at": event.at,
+                                   "app": event.publisher if isinstance(event, Delivery) else event.app})
             done.append(event)
         self.world.advance_all(to, label)
         return done

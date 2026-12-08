@@ -1,0 +1,35 @@
+{
+  "people": [
+    {
+      "person_id": "person-maya",
+      "name": "Maya Chen"
+    },
+    {
+      "person_id": "person-jon",
+      "name": "Jon Bell"
+    },
+    {
+      "person_id": "person-lin",
+      "name": "Lin Chen"
+    }
+  ],
+  "accounts": [
+    {
+      "app_id": "mail",
+      "account_id": "mail-maya",
+      "owner_person_id": "person-maya"
+    },
+    {
+      "app_id": "calendar",
+      "account_id": "calendar-maya",
+      "owner_person_id": "person-maya"
+    }
+  ],
+  "objects": {
+    "calendar": [
+      "evt-flight",
+      "evt-retro",
+      "evt-brunch"
+    ]
+  }
+}

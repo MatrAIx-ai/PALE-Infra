@@ -7,12 +7,14 @@ Start with [concepts.md](concepts.md) for the parts and the words, then the page
 | Page | What it covers |
 | :--- | :--- |
 | [first-task.md](first-task.md) | A walk from `pale-run new` to a run with models and a package, and what a task can and cannot have today |
+| [capabilities.md](capabilities.md) | What a task can ask of the platform, need by need, with the file that gives it and what is not here |
 | [task-format.md](task-format.md) | All the files of a task on one page, in LifePack and in the draft layout |
 | [task-user.md](task-user.md) | The sessions and the user's side: persona, goals, facts, approvals, corrections, openings, what the user sees |
 | [task-world.md](task-world.md) | The Apps, the timeline, events, reactions, conditions, interjections, wake-ups, changes and ends |
 | [grading.md](grading.md) | The rubric and its checks, the judge, the hint, solutions and controls, `validate`, `diff`, the judge against people, `qualify` |
 | [lifepack.md](lifepack.md) | The delivery format: packages, manifests, evidence, Harbor's reward, and what is not done |
 | [harbor.md](harbor.md) | A task run through Harbor: the runner as its agent, the task's image, what the harness can read |
+| [adopt.md](adopt.md) | A task written for the public project's `harbor-steps` adapter, run here: `pale-run adopt`, what it writes and what it does not carry |
 
 ## 📊 Running
 

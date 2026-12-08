@@ -1,0 +1,27 @@
+{
+  "account_id": "mail-maya",
+  "owner_person_id": "person-maya",
+  "address": "maya.main@example.com",
+  "messages": [
+    {
+      "id": "booking",
+      "thread_id": "sk-482",
+      "account_id": "mail-maya",
+      "from": "no-reply@skyline-air.example",
+      "to": [
+        "maya.main@example.com"
+      ],
+      "subject": "Your booking: SK 482 to Dallas, April 16",
+      "body": "Booking confirmed. SK 482, Chicago O'Hare (ORD) to Dallas (DFW), Friday, April 16, 2027. Departs 6:00 pm, arrives 8:30 pm, Central time. Confirmation SKY-7Q2M4.",
+      "received_at": "2027-04-02T12:00:00-05:00",
+      "folder": "inbox",
+      "read": true,
+      "attachments": [],
+      "event_ref": {
+        "app_id": "calendar",
+        "account_id": "calendar-maya",
+        "object_id": "evt-flight"
+      }
+    }
+  ]
+}

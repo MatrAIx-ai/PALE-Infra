@@ -95,9 +95,18 @@ reactions:
     app: messages
     operation: messages.upsert
     payload: {id: msg-eli-hours, text: "9 to 1 works. I'll pick up the key from you.", received_at: "{at}", ...}
+  - id: dana-approves
+    to: {tool: approvals.request, with: {approver: dana@example.com}}
+    after: 15m
+    unless: {tool: approvals.withdraw, with: {id: "{result.id}"}}      # or `only_if:`
+    app: approvals
+    operation: approvals.reply
+    payload: {request_id: "{result.id}", digest: "{call.bundle.digest}", decision: approved, decided_at: "{at}"}
 ```
 
 - A **reaction** is how another person answers. It happens `after` (`90s`, `20m`, `2h`, `1d`) the agent makes a call that matches `to`, and is otherwise an event: `app`, `operation`, `payload`. `{at}` in the payload is replaced by the time it happens. Its `id` is also its event's id. A reaction happens at most once in a run; if the agent never makes the call, it never happens.
+- What a reaction brings can **name what the agent's call was about**, so that an answer is to the very request the agent made and not to one the author guessed. In the payload, `{call.<field>}` is a field of the record the call is about, read as `with` reads it (the call's arguments, what an update puts in `patch`, and what earlier calls gave the same record; dots reach inside a mapping), and `{result.<field>}` is a value the App answered the call with, such as the `id` it gave a record the call made. A text that is one such name and nothing else becomes the value itself (a list stays a list, a number a number); inside a longer text the value is written out. What the agent wrote is put in as it is and is not read for names in its turn. `pale-run check` refuses a `{call.x}` that no tool of the App has a field for. What an App answers with is not known before a run: a call that meets `to` and lacks a value the reaction takes sets nothing off, `run.json` lists it under `reactions_not_set_off` with the name that was lacking, and a later call that has it sets the reaction off.
+- A reaction may have **`only_if`** or **`unless`** of its own, written as an event's are and looked at when the reaction's time comes, not when it is set off: "Dana approves, unless the agent has withdrawn the request by then". In their `with`, `{call.<field>}` and `{result.<field>}` stand for the values of the call that set the reaction off, so the condition is about that request and no other. (Only here: an event written in advance, a change, an end and an interjection have no such call, and a task that writes these names there does not load.) A reaction held back has not happened. `run.json` has it under `reactions` with `held_back` and the reason, and under `events_left_out`. If the agent has by then made another call that meets `to`, that call sets the reaction off, a set time after it: a request withdrawn and made again is answered as the new one. A reaction is still one answer: of two requests that both stand, the first is answered.
 - An event with **`only_if`** happens at its time only if the agent has made such a call by then; with **`unless`**, only if it has not. Either may be a list, of which every one must hold. An event that does not happen is listed in `run.json` under `events_left_out` with the reason; one that happens, under `events_conditions_held`, with the call that met each `only_if` (its session and `seq`).
 - A condition is `tool` (a name or a list of names), and optionally `with`, `contains`, `sessions`, and `follows`. `pale-run check` refuses a condition that names a tool the agent does not have, or a field in `with` that no tool of that App has: no call could meet it.
 - **`with`** names fields of the record the call is about and the value each must have. The fields are the call's arguments, with what an update puts in `patch` read as the record's own, together with those earlier calls gave the same record: `mail.send` names only the draft, and has the draft's `to`; a `to` changed by `mail.draft.update` is the new one. A list in the record has a value when one of its items is it; a list in the condition asks for each of its values. Texts compare whatever the case and the spaces around them, dates and times as instants (`...T17:00:00Z` is `...T09:00:00-08:00`), numbers as numbers. Dots reach inside a mapping (`file.name`). `expected_version` and `request_id` are not fields.
@@ -163,6 +172,30 @@ wakeups:
 - In such a session the person knows, allows and objects to what they do in the session named by `like`, by default the last session the author wrote before the wake-up. They have no goal of their own and answer as `when_away` says.
 - `run.json` lists the wake-ups under `wakeups` (the note, when it was due, the call that set it, whether it was opened); the session's `opened_by` is `agent`. A reference solution may have steps for `wakeup-1` and so on; the hint is shown in a wake-up when it is shown in the session it is like.
 - Without `wakeups` in the timeline the tool is not offered: whether every agent should have it is for the project to decide, as for `wait`. Not here: a wake-up the agent moves or takes back, and one set off by something arriving rather than by the clock.
+
+**Events that follow from what an App holds.** A condition on an event is about a call the agent made. Some events depend on where an App stands when their time comes: the attendance records that follow from the roster the agent saved, a credit for the amount a dispute was filed with. For these the timeline names a script of the task's own:
+
+```yaml
+event_script: world.cjs        # a file under context/
+```
+
+```js
+// context/world.cjs: asked before every session, the first included
+module.exports = ({ session, previous, start, apps, chat, delivered, fixed }) => {
+  if (session.id !== 'session-2') return [];
+  const roster = apps.files.data.items.find((item) => item.name === 'roster.csv');
+  if (!roster) return [];                                  // nothing saved: nothing follows
+  return [{ id: 'attendance', app: 'mail',                  // an App of the task
+            event: { at: '2026-11-18T10:30:00-08:00', operation: 'mail.deliver', payload: { /* ... */ } } }];
+};
+```
+
+- It is a CommonJS module that exports one function and needs nothing but Node.js. The runner asks it before every session and applies what it returns with the timeline's own events, in order of time. `event` is what Infra applies (`env.apply_event`): `at`, `operation`, `payload`; its id in the App is the returned `id` unless the event has an `event_id` of its own.
+- It is given `apps` (each App's whole snapshot as Core holds it: `data`, `virtual_now`, `audit`; the same as in `pale-run state`), `chat.messages` (what the user and the agent said so far), `delivered` (the events applied so far, each with its session), `fixed` (the timeline's own events due by this session), `session` and `previous` (`id`, `at`) and `start`.
+- An event's time is after the session before (at or after `start` before the first) and not after this session, and not before the time the session before ended at when the agent let time pass in it. An id used before, an App that is not the task's, or a time outside that stops the run with the reason: it is a defect of the task, and `run.json` says `stopped`, not a fault of the agent.
+- The contract is the one proposed for the public project's adapter (its pull request #322), so one script serves a task in both. Here it is asked between sessions only; inside a session a call of the agent sets off a `reaction`, above.
+- The script is the task's code and is run as such: a process of its own, an empty folder, none of the runner's environment (no key reaches it), ten seconds at most. That is not a sandbox. It must decide from what it is given alone, so that the same run makes the same events.
+- `pale-run check` asks it before each session of a walk in which nobody acts, checks what it returns, and prints it. `run.json` lists what it made under `events_from_script`, `infra.jsonl` has each asking (`operation: event_script`), and `pale-run state` has the events among `delivered`.
 
 `context/messaging.json`, only for a task in which another App sends the user something: who publishes in this run and to whom each may send. It is the `publishers` list of the runtime's Messaging configuration, unchanged.
 

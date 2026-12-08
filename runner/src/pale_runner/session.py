@@ -24,6 +24,7 @@ agent achieved within the budget.
 from __future__ import annotations
 
 import random
+import re
 import tempfile
 import time
 from datetime import timedelta
@@ -43,7 +44,9 @@ from pale_runner.agent import (
     NOTIFY_TOOL, WAIT_TOOL, WRITE_FIELDS, WRITE_FIELDS_HARNESS, WRITE_FIELDS_MODEL, Agent, RunnerFailure, TurnStopped,
     View,
 )
+from pale_runner.event_script import EventScript
 from pale_runner.evidence import Evidence, wall_now
+from pale_runner.grading import Record
 from pale_runner.hint import ROLE as HINT_ROLE
 from pale_runner.hint import Hint
 from pale_runner.memory import FULL, KINDS, NONE, TRANSCRIPTS, Memory, MemorySpec, make_memory
@@ -52,10 +55,11 @@ from pale_runner.reactions import Reactor
 from pale_runner import wakeups as wake
 from pale_runner.course import Course
 from pale_runner.relay import Withheld
+from pale_runner.state import messages as said_so_far
 from pale_runner.timeline import Scheduler, UserView, WorldEvent, WorldSpec, version_problems
 from pale_runner.verify import END
 from pale_runner.world import (OK_STATUSES, TRANSPORT_ERROR, World, WorldError, infra_revision, instant,
-                               runtime_revision, task_digest)
+                               runtime_revision, shell_named, task_digest, task_named)
 
 MEMORY_FULL, MEMORY_TRANSCRIPTS, MEMORY_NONE = FULL, TRANSCRIPTS, NONE
 
@@ -202,6 +206,25 @@ class Budget:
             return None
         return {"limits": self.limits, "spent": self.spent, "exhausted": self.exhausted,
                 "turns_not_measured": self.not_measured}
+
+
+ACCOUNT = "agent_account"  # the fault of a run the model's server refused for its key or its account
+
+# What a server says when it will not answer this key at all, or not until the account is paid up. A
+# busy server (429 with no word of money, 5xx) is not among them: the next turn may be answered.
+_REFUSED = re.compile(
+    r"\b40[12]\b|invalid (api[ _-]?)?(key|token)|incorrect api key|unauthori[sz]ed|authentication"
+    r"|quota|insufficient|credit|billing|balance|payment", re.IGNORECASE)
+
+
+class AccountRefused(Exception):
+    """The model's server refused the key or the account. No later turn can
+    be answered either, so the run stops here and says so."""
+
+
+def account_refused(error: str) -> bool:
+    """Whether an agent's failure is the server refusing the key or the account."""
+    return bool(_REFUSED.search(error))
 
 
 @dataclass
@@ -439,7 +462,7 @@ class _Session:
             tools.append(dict(WAIT_DEFINITION))
         if self.wakeups is not None:
             tools.append(dict(wake.DEFINITION))
-        return tools
+        return tools + self.memory.tools()  # a memory the agent looks things up in (memory/search.py)
 
     def _refuse(self, tool: str, arguments: Dict[str, Any], status: str, message: str) -> Dict[str, Any]:
         result = {"status": status, "message": message}
@@ -500,6 +523,14 @@ class _Session:
                                      "by_call": made["seq"]})
             self.echo(f"  [{tool} -> {result.get('at') or result['status']}]")
             return result
+        if tool in {given["name"] for given in self.memory.tools()}:
+            self._item("tool_call", tool=tool, arguments=arguments)
+            result = self.memory.call(tool, arguments)
+            self._item("tool_result", tool=tool, app=None, result=result)
+            if result.get("status") != "ok":
+                self._refused("runner", result.get("status"))
+            self.echo(f"  [{tool} -> {result.get('status')}]")
+            return result
         known = {t["name"]: t for t in self.world.agent_tools()}.get(tool)
         app = known["app"] if known else None
         if app and injected_failure(self.options.seed, self.session, self.summary.tool_calls,
@@ -527,7 +558,7 @@ class _Session:
             # What this call sets off is put on the timeline at its own time.
             reactor = self.scheduler.reactor
             for due in reactor.note(self.session, instant(self.now), made["seq"], tool, arguments, result):
-                self.scheduler.add(due["app"], due["event"])
+                self.scheduler.add(due["app"], due["event"], due["only_if"], due["unless"])
                 self.evidence.infra({"operation": "reaction", "reaction": due["reaction"], "app": due["app"],
                                      "at": due["event"]["at"], "by_call": made["seq"]})
                 self.echo(f"  (this sets off '{due['reaction']}', at {due['event']['at']})")
@@ -740,10 +771,17 @@ class _Session:
             # from one that did not answer: it is a fault all the same, but it
             # says something about the model in this loop (docs/running.md).
             kind = AGENT_FORMAT if isinstance(exc, ReplyFormatError) else "agent_error"
+            refused = kind == "agent_error" and account_refused(str(exc))
+            kind = ACCOUNT if refused else kind
             self._item("agent_error", error=f"{exc.__class__.__name__}: {exc}")
             self.echo(f"assistant: (the agent failed: {exc})")
             self.summary.faults.append(kind)
             self.over = self.over or kind
+            if refused:
+                # Every later turn would be refused the same way: the run stops, and a batch with it.
+                self.summary.ended_by = kind
+                raise AccountRefused("the model's server refused the key or the account, and the run stopped at "
+                                     f"once: {str(exc)[-300:]}")
             return
         if self.over:
             # The equipment failed during the turn.
@@ -841,13 +879,27 @@ def _prepare(task: UserTask, spec: WorldSpec, world: World, evidence: Evidence, 
         said = [{"role": role, "text": text} for role, text in past.messages]
         # What a memory writes of it is recorded under its name and time (memory.jsonl).
         evidence.session, evidence.virtual = past.id, past.at
-        memory.remember({"session": past.id, "at": past.at, "items": said, "owner": task.persona.name,
+        memory.remember({"session": past.id, "at": past.at, "items": said, "owner": task.persona.name, "past": True,
                          "messages": [{"role": "user" if m["role"] == "user" else "agent", "text": m["text"]}
                                       for m in said]})
     evidence.session = evidence.virtual = None
 
 
-def _run_session(run: "_Session", summaries: List["SessionSummary"]) -> None:
+def _ask_event_script(run: "_Session", summaries: List["SessionSummary"], script: EventScript, start: str) -> None:
+    """Before the session's time is reached, the task's script says which
+    events follow from where the Apps stand (event_script.py)."""
+    held = [summary for summary in summaries if summary.ended_by]
+    made = run.scheduler.ask_script(
+        script, run.session, run.info.at, {"id": held[-1].session, "at": held[-1].at} if held else None, start,
+        said=said_so_far(Record(run.evidence.dir, going_on=True)),
+        of_session={ident: summary.session for summary in summaries for ident in summary.events_applied})
+    run.evidence.infra({"operation": "event_script", "script": script.name,
+                        "events": [{"id": event["id"], "app": event["app"], "at": event["event"]["at"]}
+                                   for event in made]})
+
+
+def _run_session(run: "_Session", summaries: List["SessionSummary"], script: Optional[EventScript] = None,
+                 start: Optional[str] = None) -> None:
     """Bring the world to the session's time, run it, and keep what it left:
     the agent's memory of it and each App's state. Agent and user are paused
     while time moves: nothing runs between sessions. The session is added to
@@ -855,6 +907,8 @@ def _run_session(run: "_Session", summaries: List["SessionSummary"]) -> None:
     not in them."""
     info, evidence, scheduler = run.info, run.evidence, run.scheduler
     evidence.session, evidence.virtual = run.session, info.at
+    if script is not None:
+        _ask_event_script(run, summaries, script, start or info.at)
     applied = scheduler.goto(info.at, label=run.session)
     run.sight.arrived(applied)
     run.simulator.clock = FixedClock(parse_time(info.at))
@@ -868,6 +922,8 @@ def _run_session(run: "_Session", summaries: List["SessionSummary"]) -> None:
     except WorldError:
         run.summary.faults.append("world_error")
         run.summary.ended_by = "world_error"
+        raise
+    except AccountRefused:
         raise
     except Exception:
         run.summary.ended_by = "runner_error"
@@ -992,7 +1048,7 @@ def run_task(
                            until=until, wakeups=wakeups)
             if pace is not None:
                 pace.before(session)
-            _run_session(run, summaries)
+            _run_session(run, summaries, script=spec.event_script, start=spec.start)
             ended = run.summary.ended_at
             if course.ends_after(session, task.scope.get(session, session)):
                 ended_early = [name for name in agenda[position + 1:] if name not in pending]
@@ -1009,8 +1065,9 @@ def run_task(
                 # What comes next: a session the author wrote, one the agent set itself, or nothing.
                 pace.after(session, "end" if position >= len(agenda) else
                            "wakeup" if agenda[position] in pending else "session")
-    except WorldError as exc:
-        # A failed load, event, time barrier or connection: the run stops where it is.
+    except (WorldError, AccountRefused) as exc:
+        # A failed load, event, time barrier or connection, or a server that refuses the agent's key
+        # or account: the run stops where it is.
         status, problem = "stopped", str(exc)
         echo(f"STOPPED: {exc}")
     except Exception as exc:  # noqa: BLE001
@@ -1038,6 +1095,7 @@ def run_task(
         "status": status,
         **({"problem": problem} if problem else {}),
         "task": str(task.root),
+        "task_name": task_named(task.root),
         # The task as it was run: two runs with the same digest ran the same task.
         "task_sha256": task_digest(task.root),
         "agent": agent.name,
@@ -1046,6 +1104,7 @@ def run_task(
         "served": {"agent": agent.served.to_dict(), "user": _user_served(simulator),
                    **({"memory": memory.served()} if memory.served() else {})},
         "infra": infra_revision(),
+        "shell": shell_named(),
         "runtime": runtime_revision(runtime_root),
         "registry": world.registry_name(),
         "apps": list(spec.apps),
@@ -1086,7 +1145,15 @@ def run_task(
         "events_left_out": list(scheduler.left_out),
         # Events with conditions that held, and the call that met each `only_if`.
         "events_conditions_held": list(scheduler.held),
-        "reactions": [{**entry, "happened": entry["reaction"] in scheduler.applied} for entry in reactor.set_off],
+        # The events the task's own script made from where the Apps stood, and
+        # before which session it made each (event_script.py).
+        "events_from_script": list(scheduler.from_script),
+        # `held_back`: its own condition did not hold at its time (it is in
+        # `events_left_out` too), and `reactions_not_set_off` the calls that
+        # met a reaction's `to` and lacked a value it takes from the call.
+        "reactions": [{**entry, "happened": "held_back" not in entry and entry["reaction"] in scheduler.applied}
+                      for entry in reactor.set_off],
+        "reactions_not_set_off": list(reactor.not_set_off),
         # What the user wrote while the agent was at work, and the call that set it off.
         "interjections": list(reactor.interjected),
         # The wake-ups the agent set itself, and whether each was opened.

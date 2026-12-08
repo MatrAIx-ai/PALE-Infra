@@ -1,0 +1,23 @@
+{
+  "event_id": "evt-emil-moves-2027-04-06",
+  "at": "2027-04-06T17:40:00-04:00",
+  "operation": "messages.upsert",
+  "payload": {
+    "id": "msg-emil-hall",
+    "account_id": "messages-rosa",
+    "created_at": "2027-04-06T17:40:00-04:00",
+    "updated_at": "2027-04-06T17:40:00-04:00",
+    "history": [
+      { "at": "2027-04-06T17:40:00-04:00", "action": "received" }
+    ],
+    "conversation_id": "conversation-emil",
+    "author_person_id": "person-emil",
+    "text": "The library room fell through, a pipe burst. We can have the community hall instead, same time.",
+    "sent_at": "2027-04-06T17:40:00-04:00",
+    "received_at": "2027-04-06T17:40:00-04:00",
+    "read_by": ["person-emil"],
+    "retracted": false,
+    "attachments": [],
+    "edits": []
+  }
+}

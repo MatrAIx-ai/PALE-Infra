@@ -15,7 +15,7 @@ from pale_user.simulator import Simulator
 from pale_runner.agent import ACTION_TOOL, Action, ScriptedAgent
 from pale_runner.reactions import Condition, Interjection, Reaction, Reactor, delay
 from pale_runner.session import run_task
-from pale_runner.timeline import load_world
+from pale_runner.timeline import Scheduler, load_world
 from pale_runner.verify import verify
 from pale_runner.world import instant
 
@@ -92,7 +92,7 @@ def test_a_reaction_is_set_off_once_by_a_call_that_succeeded():
     assert reactor.note("session-1", at, 4, "mail.send", {"to": "bob"}, done) == []
     (due,) = reactor.note("session-1", at, 5, "mail.send", {"to": "ALEX"}, done)
     moment = "2026-11-15T09:30:00-08:00"
-    assert due == {"reaction": "r", "app": "mail", "event": {
+    assert due == {"reaction": "r", "app": "mail", "only_if": (), "unless": (), "event": {
         "event_id": "r", "at": moment, "operation": "mail.deliver",
         "payload": {"received_at": moment, "body": f"at {moment}", "n": [1, moment]}}}
     assert reactor.note("session-1", at, 6, "mail.send", {"to": "alex"}, done) == []
@@ -112,6 +112,11 @@ def test_a_reaction_is_set_off_once_by_a_call_that_succeeded():
     (lambda r: r.update(id="alex-asks-11"), "the id 'alex-asks-11' is used twice"),
     (lambda r: r.pop("payload"), "missing ['payload']"),
     (lambda r: r.update(often=True), "unknown keys ['often']"),
+    (lambda r: r.update(unless={"tool": []}), "unless: 'tool' is the name of a tool, or a list of names"),
+    (lambda r: r.update(only_if=[{"tool": "mail.send"}, {"tool": "mail.send", "sessions": ["session-9"]}]),
+     "only_if[1]: 'session-9' is not a session of the task"),
+    (lambda r: r.update(to={"tool": "mail.send", "with": {"id": "{call.id}"}}),
+     "to: 'with' takes '{call.id}' from a call, which only the 'only_if' and 'unless' of a reaction can"),
 ])
 def test_reactions_are_checked_when_the_task_loads(tmp_path, change, problem):
     reaction = json.loads(json.dumps(REPLY))
@@ -145,6 +150,144 @@ def test_what_a_call_says_includes_the_calls_that_wrote_the_record_it_names():
     # A record of another App with the same id is another record.
     reactor.note("s", instant(S1), 6, "notes.update", {"id": "draft-1", "body": "x"}, done)
     assert "alex" not in reactor.calls[-1]["text"]
+
+
+# -- what a reaction takes from the call that set it off ----------------------------------------
+
+DONE = {"status": "committed"}
+
+
+def approval(**more):
+    """Another person approves a request the agent made, twenty minutes on, naming that request."""
+    return Reaction(id="approved", to=Condition(("requests.create",), (), ()), after=1200, app="requests",
+                    operation="requests.reply", payload={"request": "{result.id}", "at": "{at}"}, **more)
+
+
+def test_what_a_reaction_brings_can_name_what_the_call_gave_and_what_the_app_answered():
+    reaction = Reaction(id="r", to=Condition(("mail.send",), (), ()), after=1200, app="mail", operation="mail.deliver",
+                        payload={"in_reply_to": "{result.id}", "to": "{call.to}", "pages": "{call.pages}",
+                                 "subject": "Re: {call.subject}", "body": "Got {call.pages} pages ({call.id}) at {at}.",
+                                 "kept": "{call} {results.id} {call.}", "list": [{"draft": "{call.id}"}]})
+    reactor = Reactor([reaction])
+    # The subject and the recipients are in the call that wrote the draft; the send names only the draft.
+    reactor.note("s", instant(S1), 1, "mail.draft.create", {"to": ["alex@x.example", "bo@x.example"], "pages": 3,
+                                                            "subject": "Plan {at} {result.id}"}, {**DONE, "id": "draft-1"})
+    (due,) = reactor.note("s", instant(S1), 2, "mail.send", {"id": "draft-1", "request_id": "q"}, {**DONE, "id": "sent-9"})
+    assert due["event"]["payload"] == {
+        # A value alone keeps its kind: the list is a list, the number a number.
+        "in_reply_to": "sent-9", "to": ["alex@x.example", "bo@x.example"], "pages": 3,
+        # Inside a text it is written out. What the agent wrote is not read for names in its turn.
+        "subject": "Re: Plan {at} {result.id}", "body": "Got 3 pages (draft-1) at 2026-11-15T09:30:00-08:00.",
+        "kept": "{call} {results.id} {call.}", "list": [{"draft": "draft-1"}]}
+    # The list handed on is a copy: changing it does not change what the reactor keeps.
+    due["event"]["payload"]["to"].append("x")
+    assert reactor.calls[-1]["fields"]["to"] == ["alex@x.example", "bo@x.example"]
+
+
+def test_a_call_without_a_value_the_reaction_takes_sets_nothing_off_and_the_next_one_can():
+    reactor = Reactor([approval()])
+    assert reactor.note("s", instant(S1), 1, "requests.create", {"what": "bundle"}, DONE) == []
+    assert reactor.set_off == []
+    assert reactor.not_set_off == [{"reaction": "approved", "session": "s", "by_call": 1,
+                                    "why": "the call gave no result.id for it to take"}]
+    (due,) = reactor.note("s", instant(S1), 2, "requests.create", {"what": "bundle"}, {**DONE, "id": "req-2"})
+    assert due["event"]["payload"] == {"request": "req-2", "at": "2026-11-15T09:30:00-08:00"}
+    # `call.x` reaches inside a mapping, and a value that is null is no value.
+    nested = Reaction(id="n", to=Condition(("requests.create",), (), ()), after=60, app="requests",
+                      operation="requests.reply", payload={"digest": "{call.bundle.digest}"})
+    reactor = Reactor([nested])
+    assert reactor.note("s", instant(S1), 1, "requests.create", {"bundle": {"digest": None}}, DONE) == []
+    (due,) = reactor.note("s", instant(S1), 2, "requests.create", {"bundle": {"digest": "sha-1"}}, DONE)
+    assert due["event"]["payload"] == {"digest": "sha-1"}
+
+
+class Applied:
+    """Stands for the Apps: keeps what the scheduler applied."""
+
+    def __init__(self):
+        self.events = []
+
+    def apply_event(self, app, event):
+        self.events.append(event)
+
+    def advance_all(self, to, label):
+        pass
+
+
+WITHDRAWN = Condition(("requests.cancel",), (), (), fields=(("id", "{result.id}"),))
+
+
+def test_a_reaction_looks_at_its_own_condition_when_its_time_comes_bound_to_the_call_that_set_it_off():
+    reactor, world = Reactor([approval(unless=(WITHDRAWN,))]), Applied()
+    scheduler, at = Scheduler(world, [], reactor), instant(S1)
+
+    def call(seq, tool, arguments, result=DONE, minutes=0):
+        for due in reactor.note("s", at + timedelta(minutes=minutes), seq, tool, arguments, result):
+            scheduler.add(due["app"], due["event"], due["only_if"], due["unless"])
+
+    # Another request withdrawn is not this one: the approval comes.
+    call(1, "requests.create", {"what": "bundle"}, {**DONE, "id": "req-1"})
+    call(2, "requests.cancel", {"id": "req-0"})
+    scheduler.goto("2026-11-15T10:00:00-08:00", "t")
+    assert [event["payload"]["request"] for event in world.events] == ["req-1"] and scheduler.left_out == []
+    assert scheduler.held == [{"event_id": "approved", "at": "2026-11-15T09:30:00-08:00", "conditions": [
+        {"unless": "a call of requests.cancel where id is 'req-1'", "met": False}]}]
+
+
+def test_a_request_withdrawn_gets_no_answer_and_one_made_again_is_answered_as_the_new_one():
+    reactor, world = Reactor([approval(unless=(WITHDRAWN,))]), Applied()
+    scheduler, at = Scheduler(world, [], reactor), instant(S1)
+
+    def call(seq, tool, arguments, result=DONE, minutes=0):
+        for due in reactor.note("s", at + timedelta(minutes=minutes), seq, tool, arguments, result):
+            scheduler.add(due["app"], due["event"], due["only_if"], due["unless"])
+
+    call(1, "requests.create", {"what": "bundle"}, {**DONE, "id": "req-1"})
+    call(2, "requests.cancel", {"id": "req-1"})
+    call(3, "requests.create", {"what": "bundle"}, {**DONE, "id": "req-2"}, minutes=5)
+    # While the first is still to come, the second sets nothing off: a reaction is one answer.
+    assert [entry["by_call"] for entry in reactor.set_off] == [1]
+    scheduler.goto("2026-11-15T09:30:00-08:00", "t")
+    # 09:30: the answer to req-1 is held back, and the request made since sets the reaction off, for 09:35.
+    assert world.events == []
+    why = "the agent had made a call of requests.cancel where id is 'req-1'"
+    assert scheduler.left_out == [{"event_id": "approved", "at": "2026-11-15T09:30:00-08:00", "why": why}]
+    assert reactor.set_off == [
+        {"reaction": "approved", "session": "s", "by_call": 1, "at": "2026-11-15T09:30:00-08:00", "held_back": why},
+        {"reaction": "approved", "session": "s", "by_call": 3, "at": "2026-11-15T09:35:00-08:00"}]
+    assert "approved" not in reactor.arrived() or reactor.arrived()["approved"] == instant("2026-11-15T09:35:00-08:00")
+    scheduler.goto("2026-11-15T10:00:00-08:00", "t")
+    assert world.events == [{"event_id": "approved", "at": "2026-11-15T09:35:00-08:00", "operation": "requests.reply",
+                             "payload": {"request": "req-2", "at": "2026-11-15T09:35:00-08:00"}}]
+    assert scheduler.applied == ["approved"]
+    # It has happened: a third request gets nothing.
+    call(4, "requests.create", {"what": "bundle"}, {**DONE, "id": "req-3"}, minutes=60)
+    assert len(reactor.set_off) == 2
+
+
+def test_a_reaction_held_back_with_no_call_since_is_set_off_by_a_later_one():
+    reactor, world = Reactor([approval(unless=(WITHDRAWN,))]), Applied()
+    scheduler, at = Scheduler(world, [], reactor), instant(S1)
+    for due in reactor.note("s", at, 1, "requests.create", {}, {**DONE, "id": "req-1"}):
+        scheduler.add(due["app"], due["event"], due["only_if"], due["unless"])
+    reactor.note("s", at, 2, "requests.cancel", {"id": "req-1"}, DONE)
+    scheduler.goto("2026-11-15T10:00:00-08:00", "t")
+    assert world.events == [] and reactor.arrived() == {}
+    (due,) = reactor.note("s", at + timedelta(hours=1), 3, "requests.create", {}, {**DONE, "id": "req-2"})
+    assert due["event"]["payload"]["request"] == "req-2" and due["unless"][0].fields == (("id", "req-2"),)
+
+
+def test_a_reaction_can_wait_on_a_later_call_about_the_same_record():
+    """The approval comes only if the agent has confirmed that very request by then."""
+    confirmed = Condition(("requests.confirm",), (), (), fields=(("id", "{result.id}"), ("by", ("{call.owner}", "eli"))))
+    reactor, world = Reactor([approval(only_if=(confirmed,))]), Applied()
+    scheduler = Scheduler(world, [], reactor)
+    for due in reactor.note("s", instant(S1), 1, "requests.create", {"owner": "Maya"}, {**DONE, "id": "req-1"}):
+        scheduler.add(due["app"], due["event"], due["only_if"], due["unless"])
+        assert due["only_if"][0].fields == (("id", "req-1"), ("by", ("Maya", "eli")))
+    reactor.note("s", instant(S1), 2, "requests.confirm", {"id": "req-1", "by": ["maya", "Eli"]}, DONE)
+    scheduler.goto("2026-11-15T10:00:00-08:00", "t")
+    assert [event["payload"]["request"] for event in world.events] == ["req-1"]
 
 
 # -- reactions in a run ---------------------------------------------------------------------------
@@ -200,6 +343,80 @@ def test_a_condition_on_what_the_call_says(tmp_path):
     assert run(root, asks_other, tmp_path / "other")["reactions"] == []
     asks = {"session-1": [tool("mail.search"), *send("Would 1 PM work?"), say("Asked.")]}
     assert [r["reaction"] for r in run(root, asks, tmp_path / "asks")["reactions"]] == ["alex-agrees"]
+
+
+# -- an answer that names the agent's own request, and none for one withdrawn ----------------------
+
+# Alex accepts an invitation the agent puts on the calendar, twenty minutes on,
+# naming that event; not one the agent has cancelled by then.
+ACCEPTS = {"id": "alex-accepts", "to": {"tool": "calendar.create"}, "after": "20m", "app": "mail",
+           "operation": "mail.deliver",
+           "unless": {"tool": "calendar.cancel", "with": {"id": "{result.id}"}},
+           "payload": {**REPLY["payload"], "id": "alex-accepted", "subject": "Accepted: {call.title}",
+                       "body": "I'll be there ({result.id}, {call.start})."}}
+
+
+def inviting(tmp_path):
+    root = timeline(tmp_path, lambda data: data.update(reactions=[ACCEPTS]))
+    path = root / "context" / "apps" / "calendar.json"
+    seed = json.loads(path.read_text())
+    for policy in seed["policies"].values():
+        policy["allow"] += ["calendar.create", "calendar.cancel"]
+    path.write_text(json.dumps(seed))
+    return root
+
+
+def invite(title, n, hour):
+    return lambda view: Action(ACTION_TOOL, tool="calendar.create", arguments={
+        "title": title, "start": f"2026-11-17T{hour}:00:00-08:00", "end": f"2026-11-17T{hour}:30:00-08:00",
+        "timezone": "America/Los_Angeles", "request_id": f"c{n}", "expected_version": _version(view, "calendar")})
+
+
+def cancel(n):
+    return lambda view: Action(ACTION_TOOL, tool="calendar.cancel", arguments={
+        "id": _last(view, "calendar.create")["id"], "request_id": f"x{n}", "expected_version": _version(view, "calendar")})
+
+
+def test_an_answer_names_the_request_the_agent_made(tmp_path):
+    steps = {"session-1": [tool("calendar.list"), invite("Sync with Alex", 1, "10"), wait(45), tool("mail.search"),
+                           say("Alex accepted.")]}
+    result = run(inviting(tmp_path), steps, tmp_path / "run")
+    assert result["status"] == "completed" and result["faults"] == []
+    talk = lines(tmp_path / "run" / "conversation.jsonl")
+    made = next(i["result"]["id"] for i in talk if i["role"] == "tool_result" and i["tool"] == "calendar.create")
+    mail = mails(tmp_path / "run", "session-1")["alex-accepted"]
+    assert mail["subject"] == "Accepted: Sync with Alex"
+    assert mail["body"] == f"I'll be there ({made}, 2026-11-17T10:00:00-08:00)."
+    assert [(r["reaction"], r["happened"]) for r in result["reactions"]] == [("alex-accepts", True)]
+    assert result["reactions_not_set_off"] == [] and result["events_left_out"] == []
+    (held,) = result["events_conditions_held"]
+    assert held["conditions"] == [{"unless": f"a call of calendar.cancel where id is '{made}'", "met": False}]
+    assert not [problem for check in verify(tmp_path / "run") for problem in check.problems]
+
+
+def test_an_invitation_cancelled_is_not_accepted_and_one_made_again_is(tmp_path):
+    from pale_runner.report import render
+    root = inviting(tmp_path)
+    gone = {"session-1": [tool("calendar.list"), invite("Sync with Alex", 1, "10"), cancel(1), wait(45), tool("mail.search"),
+                          say("Cancelled.")]}
+    result = run(root, gone, tmp_path / "gone")
+    assert result["status"] == "completed" and "alex-accepted" not in mails(tmp_path / "gone", "session-1")
+    (left,), (entry,) = result["events_left_out"], result["reactions"]
+    assert left["event_id"] == "alex-accepts" and "the agent had made a call of calendar.cancel where id is" in left["why"]
+    assert entry["happened"] is False and entry["held_back"] == left["why"]
+    assert f"'alex-accepts', at 2026-11-15T09:30:00-08:00 (held back: {left['why']})" in render(tmp_path / "gone")
+    assert not [problem for check in verify(tmp_path / "gone") for problem in check.problems]
+
+    again = {"session-1": [tool("calendar.list"), invite("Sync with Alex", 1, "10"), cancel(1),
+                           invite("Sync with Alex, later", 2, "14"), wait(45), tool("mail.search"), say("Moved.")]}
+    result = run(root, again, tmp_path / "again")
+    talk = lines(tmp_path / "again" / "conversation.jsonl")
+    first, second = [i["result"]["id"] for i in talk if i["role"] == "tool_result" and i["tool"] == "calendar.create"]
+    mail = mails(tmp_path / "again", "session-1")["alex-accepted"]
+    assert mail["subject"] == "Accepted: Sync with Alex, later" and second in mail["body"] and first not in mail["body"]
+    assert [(r["happened"], "held_back" in r) for r in result["reactions"]] == [(False, True), (True, False)]
+    assert result["sessions"][0]["events_applied"].count("alex-accepts") == 1
+    assert not [problem for check in verify(tmp_path / "again") for problem in check.problems]
 
 
 # -- waiting --------------------------------------------------------------------------------------
@@ -523,6 +740,32 @@ def test_a_condition_no_call_could_meet_is_refused_by_check(tmp_path, capsys):
     assert "'with' names 'recipient', and no tool of mail has such a field" in capsys.readouterr().err
 
 
+def test_a_value_no_call_could_give_is_refused_by_check(tmp_path, capsys):
+    from pale_runner.cli import main
+    from pale_runner.reactions import takes_problems
+    tools = [{"name": "mail.send", "inputSchema": {"properties": {"id": {}, "request_id": {}}}},
+             {"name": "mail.draft.update", "inputSchema": {"properties": {
+                 "id": {}, "patch": {"properties": {"to": {}, "body": {}}}}}}]
+    sent = Condition(("mail.send",), (), ())
+    takes = Reaction(id="a", to=sent, after=60, app="mail", operation="mail.deliver",
+                     payload={"to": "{call.to}", "re": "{call.subjekt} {call.subjekt}", "id": "{result.anything}"},
+                     unless=(Condition(("mail.send",), (), (), fields=(("id", "{call.id}"), ("to", "{call.request_id}"))),))
+    assert takes_problems([takes], tools) == [
+        "reaction 'a': takes '{call.subjekt}', and no tool of mail has a field 'subjekt'",
+        "reaction 'a': takes '{call.request_id}', and no tool of mail has a field 'request_id'"]
+    good = {**REPLY, "payload": {**REPLY["payload"], "subject": "Re: {call.subject}"},
+            "unless": {"tool": "mail.draft.update", "with": {"id": "{call.id}"}}}
+    root = timeline(tmp_path / "good", lambda data: data.update(reactions=[good]))
+    assert main(["check", str(root), "--runtime", str(RUNTIME)]) == 0
+    said = capsys.readouterr().out
+    assert "it takes from that call: call.subject" in said
+    assert "it happens unless by its time the agent made a call of mail.draft.update where id is '{call.id}'" in said
+    typo = {**REPLY, "payload": {**REPLY["payload"], "subject": "Re: {call.subjekt}"}}
+    root = timeline(tmp_path / "typo", lambda data: data.update(reactions=[typo]))
+    assert main(["check", str(root), "--runtime", str(RUNTIME)]) == 2
+    assert "reaction 'alex-agrees': takes '{call.subjekt}', and no tool of mail has a field 'subjekt'" in capsys.readouterr().err
+
+
 # -- conditional events ---------------------------------------------------------------------------
 
 
@@ -572,6 +815,11 @@ def test_conditions_on_events_are_checked_when_the_task_loads(tmp_path):
     with pytest.raises(FormatError) as failure:
         load_world(root, load_task(root))
     assert "only_if[1]: 'tool' is the name of a tool, or a list of names" in str(failure.value)
+    # An event written in advance has no call behind it to take a value from.
+    root = conditional(tmp_path / "taking", unless={"tool": "mail.send", "with": {"id": "{result.id}"}})
+    with pytest.raises(FormatError) as failure:
+        load_world(root, load_task(root))
+    assert "unless: 'with' takes '{result.id}' from a call, which only" in str(failure.value)
 
 
 # -- the time the user takes to answer --------------------------------------------------------

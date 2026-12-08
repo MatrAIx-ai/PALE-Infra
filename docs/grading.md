@@ -149,7 +149,9 @@ A judge is trusted as far as it agrees with people on the same questions. `pale-
 
 ## The difficulty thresholds: `qualify`
 
-The project's contribution rules ("Task difficulty and validation") set what a task must show, for each designated model separately. `qualify` reads the runs of one or more batches and says for each task and model which of these hold:
+`pale-run handin <task> --agent NAME:MODEL --out DIR` makes the runs this section is about and compares them, in one go ([first-task.md](first-task.md), section 5a). What follows is the comparison itself.
+
+The project's contribution rules ("Task difficulty and validation") set what a task must show with one model of the project's roster, by that model's own runs. `qualify` reads the runs of one or more batches and says for each task and model which of these hold:
 
 | Asked for | How it is read from the runs |
 | :--- | :--- |
@@ -159,9 +161,9 @@ The project's contribution rules ("Task difficulty and validation") set what a t
 | A hinted run reaches 100% and passes | One clean hinted run with every point and `passed`. |
 | Task, rubric, configuration and budget frozen | One rubric hash, one judge, and the same settings in every counted run, the seed apart: the task's digest, this repository's commit, the runtime's commit, the agent and the user as named and as their providers reported them (the models that answered, the program's version, the effort), and the options. |
 
-Each line is `met`, `not met` or `open`. `open` means the runs there are do not settle it. Nothing is selected: the rules ask for every trace and score, so a clean run without a whole grade leaves the question open and is not dropped. Runs that are not clean are left out and listed, since the rules say infrastructure faults do not establish difficulty. With `--roster`, given once for each designated model, a task qualifies when every model of the roster meets the thresholds; without it each model is judged by itself. The command ends with status 0 only when everything is met. `--out FILE` writes the result as JSON.
+Each line is `met`, `not met` or `open`. `open` means the runs there are do not settle it. Nothing is selected: the rules ask for every trace and score, so a clean run without a whole grade leaves the question open and is not dropped. Runs that are not clean are left out and listed, since the rules say infrastructure faults do not establish difficulty. A task qualifies when one model of the roster meets every line by itself; the other models of the roster need not be run, runs of different models are never pooled, and a model that is not on the roster is reported and decides nothing, whether it passes the task or not. The roster is the project's, as the public repository's README gives it (the one of 2026-12-01: `gpt-6.2-astra`, `gpt-6-astra`, `claude-opus-5-5`, `claude-fable-5`, `claude-fable-5-1`, `gemini-4-argon`); `--roster MODEL`, repeated, gives another, for a trial with a model of your own or when the project's list has changed. A run is of a model when the agent was named with it (`openai-tools:claude-opus-5-5`) or the provider reported it as the one that answered. The command ends with status 0 only when every task is met. `--out FILE` writes the result as JSON.
 
-Three readings are this runner's and are for the project to confirm: one hinted run at 100% is enough when there are several; "frozen" is checked as in the last line of the table; a run that used up its budget counts, because the rules name the budget among the task's conditions. The roster itself is the project's to publish.
+Three readings are this runner's and are for the project to confirm: one hinted run at 100% is enough when there are several; "frozen" is checked as in the last line of the table; a run that used up its budget counts, because the rules name the budget among the task's conditions. Until 0.3.1 a roster was met only when every model of it met the thresholds; the project's rules now say one is sufficient.
 
 **Refused calls, and the task's own share in them.** A refused call is a tool call that did not succeed: its result has a status other than `ok` or `committed`, and nothing was changed. Each session in `run.json` counts them under `refusals`, by who refused and with what status. `apps`: the call reached an App, and Core or the App refused it (`permission_denied` for a call outside the task's policy, `stale_version`, `not_found`). `runner`: it reached no App (`unknown_tool`, `step_limit`, a `notify_user` with the user already in the conversation).
 

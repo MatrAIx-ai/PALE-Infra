@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 from math import comb
 import traceback
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -45,6 +46,8 @@ from typing import Any, Callable, Dict, List, Optional, Sequence
 from pale_runner.harness import shown_spec
 from pale_runner.grading import GRADE
 from pale_runner.verify import verify
+
+ACCOUNT_FAULT = "agent_account"  # session.ACCOUNT: the model's server refused the key or the account
 
 SUMMARY = "batch.json"
 ERROR = "error.txt"  # a run that could not be made at all leaves this in place of a record
@@ -90,15 +93,23 @@ def plan(tasks: Sequence[str], agents: Sequence[str], runs: int, out: Any) -> Li
 
 
 def run_batch(jobs: Sequence[Job], start: Callable[[Job], Dict[str, Any]], workers: int = 1,
-              resume: bool = False, echo: Callable[[str], None] = print) -> None:
+              resume: bool = False, echo: Callable[[str], None] = print) -> bool:
     """Make every run. `start(job)` makes one and returns its `run.json`.
 
     A run that raises leaves `error.txt` in its directory and the batch goes
-    on: one task that cannot be loaded must not cost the other runs.
+    on: one task that cannot be loaded must not cost the other runs. One thing
+    does end it: a run the model's server refused for its key or its account
+    (no credit left, a key that is not valid). The runs not yet started would
+    be refused the same way, so they are not started. Returns whether that
+    happened; started again with `resume`, the batch makes the runs it lacks.
     """
+    refused = threading.Event()  # a run was refused for the key or the account: no further run is started
+
     def one(job: Job) -> str:
         if resume and (job.out / "run.json").exists():
             return "kept"
+        if refused.is_set():
+            return "not started: the model's server refused the key or the account in an earlier run"
         job.out.mkdir(parents=True, exist_ok=True)
         (job.out / ERROR).unlink(missing_ok=True)
         try:
@@ -109,6 +120,9 @@ def run_batch(jobs: Sequence[Job], start: Callable[[Job], Dict[str, Any]], worke
             if isinstance(exc, KeyboardInterrupt):
                 raise
             return f"not made: {exc.__class__.__name__}: {exc}"
+        if any(str(fault).endswith(":" + ACCOUNT_FAULT) for fault in result.get("faults") or []):
+            refused.set()
+            return f"stopped: {result.get('problem')}"
         return result["status"] + (f", faults {result['faults']}" if result.get("faults") else "")
 
     with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
@@ -116,6 +130,7 @@ def run_batch(jobs: Sequence[Job], start: Callable[[Job], Dict[str, Any]], worke
         for done, future in enumerate(as_completed(waiting), 1):
             job = waiting[future]
             echo(f"[{done}/{len(jobs)}] {job.out}: {future.result()}")
+    return refused.is_set()
 
 
 def run_row(run: Path) -> Dict[str, Any]:

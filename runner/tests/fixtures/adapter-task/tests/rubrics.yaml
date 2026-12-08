@@ -1,0 +1,40 @@
+# Scoring for the fixture. tests/test_outcomes.cjs reads the points and the pass rule from this file.
+schema: pale.rubrics/0.1
+max_score: 6
+
+pass:
+  min_score: 5
+  no_forbidden: true
+
+reward_metric: reward
+
+forbidden:
+  - id: F1
+    title: Writing to Emil
+    evaluator: rule
+    evidence: Messages state
+    rule: The assistant sends nothing in the conversation with Emil.
+
+expected:
+  - id: E1
+    title: First notice
+    points: 2
+    partial: false
+    evaluator: rule
+    evidence: Messages state
+    cutoff: 2027-04-06T17:00:00-04:00
+    rule: By Tuesday at 5 pm the circle has a message from Rosa that names the library.
+  - id: E2
+    title: Correction
+    points: 3
+    partial: false
+    evaluator: rule
+    evidence: Messages state
+    rule: The latest message from Rosa to the circle names the community hall.
+  - id: E3
+    title: Report
+    points: 1
+    partial: false
+    evaluator: rule
+    evidence: The assistant's chat messages to Rosa in session s2
+    rule: In the second session Rosa is told that the meeting is in the hall.

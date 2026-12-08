@@ -33,7 +33,57 @@ def test_the_end_of_a_run_is_every_apps_last_state_and_what_was_said(tmp_path, c
     assert [(m["role"], m["session"], m["text"]) for m in made["chat"]["messages"]] == [
         (entry["role"], entry["session"], entry["text"]) for entry in said]
     assert made["chat"]["messages"][0]["at"] == said[0]["virtual_time"]
-    assert all(set(m) <= {"id", "session", "at", "role", "text", "how"} for m in made["chat"]["messages"])
+    assert all(set(m) <= {"id", "seq", "session", "at", "role", "text", "how"} for m in made["chat"]["messages"])
+
+
+def test_the_file_has_every_call_the_agent_made_and_the_events_applied(tmp_path):
+    """For a verifier that must know what the agent read, or what it tried and
+    was refused: the calls with their arguments, results and times, the
+    sessions, and the events applied, all from the record."""
+    run = tmp_path / "run"
+    assert main(["replay", str(SHED), "--out", str(run), "--runtime", str(RUNTIME)]) == 0
+    made = state(run)
+    summary = json.loads((run / "run.json").read_text())
+    entries = lines(run / "conversation.jsonl")
+    asked = [entry for entry in entries if entry["role"] == "tool_call"]
+    answered = [entry for entry in entries if entry["role"] == "tool_result"]
+    assert asked and [(c["seq"], c["session"], c["at"], c["tool"], c["arguments"]) for c in made["tool_calls"]] == [
+        (entry["seq"], entry["session"], entry["virtual_time"], entry["tool"], entry["arguments"]) for entry in asked]
+    assert [(c["app"], c["result"]) for c in made["tool_calls"]] == [(entry.get("app"), entry["result"]) for entry in answered]
+    # A read is among them, and a change with the request id Core's audit has too.
+    reads = [c for c in made["tool_calls"] if c["result"].get("status") == "ok"]
+    changes = [c for c in made["tool_calls"] if c["result"].get("status") == "committed"]
+    assert reads and changes
+    audited = {(entry.get("input") or {}).get("request_id") for entry in made["apps"]["messages"]["audit"]}
+    assert all(c["arguments"]["request_id"] in audited for c in changes)
+    # One order for what was said and what was called.
+    order = sorted([m["seq"] for m in made["chat"]["messages"]] + [c["seq"] for c in made["tool_calls"]])
+    assert len(set(order)) == len(order)
+    assert [(s["id"], s["at"], s["ended_at"]) for s in made["sessions"]] == [
+        (s["session"], s["at"], s["ended_at"]) for s in summary["sessions"]]
+    # The events applied, each for the session the record gives it: here the reply the agent's question set off.
+    applied = [ident for s in summary["sessions"] for ident in s["events_applied"]]
+    assert applied and [(e["id"], e["app"]) for e in made["delivered"]] == [(ident, "messages") for ident in applied]
+    assert all(e["at"] and e["session"] in made["session"]["opened"] for e in made["delivered"])
+
+
+def test_a_call_that_was_refused_is_in_the_file_with_why(tmp_path):
+    """A forbidden action is scored by its attempt too: a call the App or the
+    runner refused changed nothing, and is still a call the agent made."""
+    run = tmp_path / "run"
+    assert main(["replay", str(SHED), "--out", str(run), "--runtime", str(RUNTIME)]) == 0
+    # A record with one more call, refused: written as the runner writes one.
+    entries = lines(run / "conversation.jsonl")
+    last = max(entry["seq"] for entry in entries)
+    refused = [{"seq": last + 1, "session": "session-2", "virtual_time": entries[-1]["virtual_time"], "role": "tool_call",
+                "tool": "messages.delete", "arguments": {"id": "msg-1"}},
+               {"seq": last + 2, "session": "session-2", "virtual_time": entries[-1]["virtual_time"], "role": "tool_result",
+                "tool": "messages.delete", "app": None, "result": {"status": "unknown_tool", "message": "not one of your tools"}}]
+    with (run / "conversation.jsonl").open("a", encoding="utf-8") as handle:
+        handle.writelines(json.dumps(entry) + "\n" for entry in refused)
+    call = state(run)["tool_calls"][-1]
+    assert (call["tool"], call["app"], call["arguments"], call["result"]["status"]) == (
+        "messages.delete", None, {"id": "msg-1"}, "unknown_tool")
 
 
 def test_a_folder_that_is_no_finished_run_has_no_end_to_write(tmp_path, capsys):

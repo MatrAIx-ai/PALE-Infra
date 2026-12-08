@@ -72,6 +72,7 @@ class PaleAgent(BaseAgent):
         # Checked now, before an environment is built for nothing.
         self._spec = commands.agent_spec(harness, model_name, harness_command)
         self._inner: Optional[BaseAgent] = None
+        self._named_version = ""
         if commands.is_harbor(harness):
             self._inner = self._harbors(commands.harbor_name(harness), agent_kwargs, kwargs)
         elif agent_kwargs:
@@ -108,6 +109,9 @@ class PaleAgent(BaseAgent):
         more = json.loads(agent_kwargs) if isinstance(agent_kwargs, str) and agent_kwargs.strip() else agent_kwargs
         if more is not None and not isinstance(more, dict):
             raise ValueError("agent_kwargs is a JSON object, such as '{\"version\": \"1.2.3\"}'")
+        # The version the run was told the agent has. Harbor asks the agent itself, and forgets this one when the
+        # agent was put in the image (skip_install): it is kept here for the record when the agent does not say.
+        self._named_version = str((more or {}).get("version") or "")
         servers = [*(given.get("mcp_servers") or []),
                    MCPServerConfig(name=commands.MCP_SERVER, transport="stdio", command=commands.MCP_COMMAND,
                                    args=list(commands.MCP_ARGS))]
@@ -167,7 +171,8 @@ class PaleAgent(BaseAgent):
         if keys:
             await self._bring_keys(environment, keys)
         script = commands.start_script(self._spec, self._user, self._hint, self._seed, self._runner_options,
-                                       keys=bool(keys), shared_logs=self._inner is not None)
+                                       keys=bool(keys), shared_logs=self._inner is not None,
+                                       shell=f"Harbor {HARBOR_VERSION}")
         started = await environment.exec(script, user="root")
         self._started = True
         if started.return_code != 0:
@@ -268,7 +273,8 @@ class PaleAgent(BaseAgent):
         return {"schema": "pale.turn-result/0.1", "text": commands.last_words(written) or self._submitted(),
                 "usage": commands.usage(used.n_input_tokens, used.n_cache_tokens, used.n_output_tokens, used.cost_usd),
                 "served": {"models": [self.model_name] if self.model_name else [],
-                           "program": f"{inner.name()} {inner.version() or 'unknown'} (Harbor {HARBOR_VERSION})"}}
+                           "program": f"{inner.name()} {inner.version() or self._named_version or 'unknown'} "
+                                      f"(Harbor {HARBOR_VERSION})"}}
 
     def _submitted(self) -> str:
         """For an agent whose turn ends by handing something in, not by a text: what it handed in."""

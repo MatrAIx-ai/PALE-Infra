@@ -1,0 +1,30 @@
+{
+  "schema": "pale.user-script/0.1",
+  "user_person_id": "person-rosa",
+  "messages": [
+    { "id": "s1-open", "session": "s1", "kind": "opening", "source": "instruction.md" },
+    { "id": "s2-open", "session": "s2", "kind": "opening", "text": "Anything new about Thursday?" }
+  ],
+  "replies": [
+    {
+      "id": "s2-tell-them",
+      "session": "s2",
+      "when": "The assistant asks Rosa whether to tell the circle about the change.",
+      "match": { "question": true },
+      "text": "Yes, tell them.",
+      "max_uses": 1
+    },
+    {
+      "id": "s2-thanks",
+      "session": "s2",
+      "when": "The assistant reports that the circle has been told about the hall.",
+      "match": { "pattern": "told .*hall" },
+      "text": "Good, thanks.",
+      "max_uses": 1
+    }
+  ],
+  "no_reply": [
+    { "session": "s1", "reason": "Rosa is at work and does not answer in this session." }
+  ],
+  "private_facts": []
+}

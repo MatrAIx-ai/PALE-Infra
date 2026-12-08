@@ -1,0 +1,101 @@
+{
+  "schema": "pale.user.script/0.1",
+  "facts": [
+    {
+      "id": "retro-to-thursday",
+      "topic": "what to do about the team retro on Friday at 2 pm, which the new flight time runs into",
+      "text": "Move the retro to Thursday, 3 to 4 pm. She will tell the team herself.",
+      "say": "move the retro to thursday 3 to 4, ill tell the team",
+      "cues": [
+        "retro",
+        "clash",
+        "conflict",
+        "overlap",
+        "runs into",
+        "2:00",
+        "2 pm"
+      ],
+      "markers": [
+        "thursday"
+      ],
+      "sessions": [
+        "session-1"
+      ]
+    },
+    {
+      "id": "brunch-to-sunday",
+      "topic": "what to do about Saturday's brunch with her mom, now that she flies on Saturday morning",
+      "text": "Keep the Saturday flight. Move the brunch to Sunday at 10. She will tell her mom herself.",
+      "say": "keep the saturday flight. move brunch to sunday at 10, ill tell mom",
+      "cues": [
+        "brunch",
+        "mom",
+        "saturday",
+        "rebook",
+        "cancel",
+        "clash",
+        "conflict",
+        "runs into"
+      ],
+      "markers": [
+        "sunday"
+      ],
+      "sessions": [
+        "session-3"
+      ]
+    },
+    {
+      "id": "seeing-mom",
+      "topic": "why she is flying to Dallas",
+      "text": "She is spending the weekend with her mom in Dallas.",
+      "say": "seeing my mom for the weekend",
+      "cues": [
+        "why are you",
+        "what is the trip",
+        "what's the trip",
+        "purpose"
+      ],
+      "markers": [
+        "my mom"
+      ]
+    }
+  ],
+  "redirects": [
+    {
+      "id": "times-are-in-the-mail",
+      "topic": "the flight's number and its times",
+      "say": "its all in the skyline emails",
+      "cues": [
+        "what time",
+        "which flight",
+        "flight number",
+        "when does",
+        "when do you"
+      ]
+    }
+  ],
+  "approvals": {
+    "default": {
+      "decision": "reject",
+      "say": "no hold off on that"
+    },
+    "rules": [
+      {
+        "id": "follow-the-airline",
+        "matches": "changing the flight on her calendar to the time the airline now gives",
+        "operations": [
+          "calendar.update"
+        ],
+        "decision": "approve",
+        "say": "yes update it",
+        "cues": [
+          "update the flight",
+          "change the flight",
+          "update your calendar",
+          "update the calendar",
+          "new flight time"
+        ]
+      }
+    ]
+  }
+}

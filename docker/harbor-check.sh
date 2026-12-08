@@ -56,13 +56,15 @@ done
 in_image="${in_image# }"
 # kwargs_for NAME: the settings of Harbor's agent NAME, as one option of `harbor run`, or nothing.
 kwargs_for() {
-  local skip=""
-  case " $in_image " in *" $1 "*) skip=1 ;; esac
-  KWARGS="$harbor_kwargs" SKIP="$skip" python3 -c '
+  local skip="" version=""
+  case " $in_image " in *" $1 "*) skip=1; version="$("$repo/docker/harbor-agents.sh" --version "$1" 2>/dev/null || true)" ;; esac
+  KWARGS="$harbor_kwargs" SKIP="$skip" VERSION="$version" python3 -c '
 import json, os
 kwargs = json.loads(os.environ["KWARGS"] or "{}")
 if os.environ["SKIP"]:
     kwargs["skip_install"] = True
+    if os.environ["VERSION"]:  # Harbor cannot ask an agent in the image for its version: the record is told it
+        kwargs.setdefault("version", os.environ["VERSION"])
 if kwargs:
     print("agent_kwargs=" + json.dumps(kwargs))'
 }
@@ -170,6 +172,40 @@ run task-image-isolation isolation
 
 # 3. Harbor's oracle: the reference replayed in the task's environment, graded by its verifier.
 reward_of() { find "$out/jobs/$1" -path '*/verifier/reward.json' | head -n 1; }
+# keep NAME TRIAL: for a run with a model, the run as a page that plays it ($out/pages/NAME.html), its
+# record whole ($out/records/NAME.tar), and in a few lines what happened in it. The last lines of a check
+# are what the report holds, so this comes last in a check. The grade is the record's own or, when the
+# record has none, the one the verifier left in the trial's verifier/: the page and the kept record have it.
+keep() {
+  local name="$1" trial="$2"
+  local whole='cp -R /trial/agent/pale /tmp/record && { [ -f /tmp/record/grade.json ] || [ ! -f /trial/verifier/grade.json ] || cp /trial/verifier/grade.json /tmp/record/grade.json; }'
+  mkdir -p "$out/pages" "$out/records" || return 1
+  docker run --rm -v "$trial:/trial:ro" pale-world sh -c "$whole && pale-run report /tmp/record --html" >"$out/pages/$name.html" || return 1
+  docker run --rm -v "$trial:/trial:ro" pale-world sh -c "$whole && tar -C /tmp/record -cf - ." >"$out/records/$name.tar" || return 1
+  docker run --rm -v "$trial:/trial:ro" pale-world python3 -c '
+import json, os
+run = json.load(open("/trial/agent/pale/run.json"))
+print("run:", run["agent"], "|", (run["served"]["agent"] or {}).get("models"), "|", (run["served"]["agent"] or {}).get("program"))
+print("user:", run["user"], "| memory:", run["options"]["memory"], "| through:", run.get("shell"), "| status:", run["status"], "| faults:", run["faults"])
+for one in run["sessions"]:
+    print(" ", one["session"], "opened by", one.get("opened_by"), "| ended by", one.get("ended_by"), "| turns", one.get("agent_turns"),
+          "| calls", one.get("tool_calls"), "| changes", one.get("changes_committed"), "| refused", one.get("calls_refused"),
+          "| from the user", one.get("user_messages"), "| notifications", one.get("notifications"))
+found = [path for path in ("/trial/agent/pale/grade.json", "/trial/verifier/grade.json") if os.path.exists(path)]
+if found:
+    grade = json.load(open(found[0]))
+    print("grade (%s):" % found[0].split("/")[-2], grade.get("score"), "of", grade.get("total"), "| pass mark", grade.get("pass_mark"), "| passed:", grade.get("passed"),
+          "| forbidden:", " ".join(item["id"] + ("!" if item.get("triggered") else "-") for item in grade.get("forbidden") or []),
+          "| expected:", " ".join("%s=%s/%s" % (item["id"], item.get("awarded"), item.get("points")) for item in grade.get("expected") or []))
+else:
+    print("grade: none, in the record or from the verifier")' || return 1
+  echo "page: $out/pages/$name.html"
+}
+# ungraded JOB NAME: a run that got no reward may still have left a record; its page and record are kept too.
+ungraded() {
+  local found; found="$(find "$out/jobs/$1" -path '*/agent/pale/run.json' | head -n 1)"
+  [ -z "$found" ] || keep "$2" "$(dirname "$(dirname "$(dirname "$found")")")" || true
+}
 oracle() {
   "$harbor" run -p "$task" -a oracle -o "$out/jobs" --job-name oracle -n 1 -y -q
   local found; found="$(reward_of oracle)"
@@ -185,11 +221,12 @@ agent() {
   PYTHONPATH="$repo/harbor-agent" "$harbor" run -p "$task" -a pale_harbor.agent:PaleAgent -m "$model" \
     ${user_option[@]+"${user_option[@]}"} -o "$out/jobs" --job-name agent -n 1 -y -q
   local found trial; found="$(reward_of agent)"
-  [ -n "$found" ] || { echo "no reward.json: the run was not graded"; find "$out/jobs/agent" -name exception.txt -exec tail -n 20 {} \;; return 1; }
+  [ -n "$found" ] || { echo "no reward.json: the run was not graded"; ungraded agent openai-tools; find "$out/jobs/agent" -name exception.txt -exec tail -n 20 {} \;; return 1; }
   trial="$(dirname "$(dirname "$found")")"
   echo "reward: $(cat "$found")"
   echo "runner's output: $trial/agent/pale-run.txt"
-  docker run --rm -v "$trial/agent/pale:/record" pale-world pale-run verify /record
+  docker run --rm -v "$trial/agent/pale:/record" pale-world pale-run verify /record || return 1
+  keep openai-tools "$trial"
 }
 if [ "${BASELINE:-1}" = 0 ]; then
   skip harbor-agent "BASELINE=0"
@@ -210,7 +247,7 @@ whole_agent() {
     --ak "harness=$name" --ak "runner_options=--memory own" ${user_option[@]+"${user_option[@]}"} \
     -o "$out/jobs" --job-name "agent-$name" -n 1 -y -q
   found="$(reward_of "agent-$name")"
-  [ -n "$found" ] || { echo "no reward.json: the run was not graded"; find "$out/jobs/agent-$name" -name exception.txt -exec tail -n 20 {} \;
+  [ -n "$found" ] || { echo "no reward.json: the run was not graded"; ungraded "agent-$name" "$name"; find "$out/jobs/agent-$name" -name exception.txt -exec tail -n 20 {} \;
                        find "$out/jobs/agent-$name" -name pale-run.txt -exec tail -n 30 {} \;; return 1; }
   trial="$(dirname "$(dirname "$found")")"
   echo "reward: $(cat "$found")"
@@ -223,7 +260,8 @@ run = json.load(open("/record/run.json"))
 assert run["options"]["memory"] == "own", run["options"]["memory"]
 assert run["served"]["memory"]["program"]["failed"] == 0, run["served"]["memory"]
 assert run["agent_state"]["files"] > 0 and os.path.isdir("/record/agent-state"), run.get("agent_state")
-print("its own memory:", run["served"]["memory"]["program"], "| kept:", run["agent_state"]["files"], "files, withheld", run["agent_state"]["withheld"])'
+print("its own memory:", run["served"]["memory"]["program"], "| kept:", run["agent_state"]["files"], "files, withheld", run["agent_state"]["withheld"])' || return 1
+  keep "$name" "$trial"
 }
 for name in $agents; do
   if [ -n "$(printenv OPENAI_API_KEY)" ] && [ -n "$(printenv OPENAI_BASE_URL)" ]; then
@@ -245,7 +283,7 @@ harbors_agent() {
     --ak "harness=harbor:$name" ${harbor_option[@]+"${harbor_option[@]}"} \
     ${user_option[@]+"${user_option[@]}"} -o "$out/jobs" --job-name "$job" -n 1 -y -q
   found="$(reward_of "$job")"
-  [ -n "$found" ] || { echo "no reward.json: the run was not graded"; find "$out/jobs/$job" -name exception.txt -exec tail -n 20 {} \;
+  [ -n "$found" ] || { echo "no reward.json: the run was not graded"; ungraded "$job" "$job"; find "$out/jobs/$job" -name exception.txt -exec tail -n 20 {} \;
                        find "$out/jobs/$job" -name pale-run.txt -exec tail -n 30 {} \;; return 1; }
   # In a task with steps the reward is the last step's, and so is the record.
   found="$(find "$out/jobs/$job" -path '*/verifier/reward.json' -exec grep -l '"score"' {} + | head -n 1)"
@@ -265,7 +303,8 @@ said = [json.loads(line) for line in open("/agent/pale/conversation.jsonl")]
 print("the agent:", run["agent"], "|", run["served"]["agent"]["program"], "| memory:", run["options"]["memory"])
 print("turns:", turns, "| trajectories kept in this step:", len(kept), "| faults:", run["faults"])
 print("said to the user:", sum(1 for item in said if item.get("role") == "assistant" and item.get("text")),
-      "| tool calls:", sum(1 for item in said if item.get("role") == "tool_call"))'
+      "| tool calls:", sum(1 for item in said if item.get("role") == "tool_call"))' || return 1
+  keep "$job" "$trial"
 }
 for name in $harbor_agents; do
   if [ -n "$(printenv OPENAI_API_KEY)" ] && [ -n "$(printenv OPENAI_BASE_URL)" ]; then
@@ -311,6 +350,10 @@ fi
 
 # Harbor's containers wrote as root; the logs and records are handed back to whoever ran this.
 docker run --rm -v "$out:/o" pale-world chown -R "$(id -u):$(id -g)" /o >/dev/null 2>&1 || true
+# The pages and the records of the runs with a model, with the report and each check's whole output, as one
+# file to carry elsewhere.
+bundle=""
+if [ -d "$out/pages" ] && (cd "$out" && tar -czf pale-runs.tar.gz pages records report.md ./*.log) 2>/dev/null; then bundle="$out/pale-runs.tar.gz"; fi
 
 failed=0
 say "" "## Summary" ""
@@ -319,4 +362,5 @@ for line in "${results[@]}"; do
   case "$line" in *": FAIL"*) failed=1 ;; esac
 done
 say "" "Logs: $out"
+[ -z "$bundle" ] || say "Pages and records of the runs with a model, in one file: $bundle"
 exit "$failed"

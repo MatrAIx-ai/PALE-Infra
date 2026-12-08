@@ -448,6 +448,16 @@ def test_harbors_agents_are_made_by_harbor_with_the_runners_mcp_server(tmp_path,
                      runner_options="--memory transcripts")._runner_options == "--memory transcripts"
 
 
+def test_a_version_named_for_an_agent_in_the_image_is_kept_for_the_record(tmp_path, monkeypatch):
+    # Harbor asks an agent in the image for its version and forgets the one it was given; where the agent
+    # does not say (Hermes has no `hermes version`), the record still names the version the image was built with.
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test-not-a-key")
+    named = PaleAgent(tmp_path, "openai/gpt-4.1", harness="harbor:hermes",
+                      agent_kwargs={"skip_install": True, "version": "v0.23.5"})
+    assert named._named_version == "v0.23.5" and type(named._inner).__name__ == "Hermes"
+    assert PaleAgent(tmp_path, "openai/gpt-4.1", harness="harbor:hermes")._named_version == ""
+
+
 def test_how_harbors_agent_reaches_its_model_is_a_setting_of_that_agent(tmp_path, monkeypatch):
     # A relay or a server of one's own. Given to `harbor run` (--base-url) these are checked against the
     # agent Harbor starts, which is this layer, and refused; given as agent_kwargs they reach Harbor's agent.

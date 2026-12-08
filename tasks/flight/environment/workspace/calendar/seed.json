@@ -1,0 +1,64 @@
+{
+  "account_id": "calendar-maya",
+  "owner_person_id": "person-maya",
+  "calendar_id": "cal-personal",
+  "timezone": "America/Chicago",
+  "events": [
+    {
+      "id": "evt-retro",
+      "uid": "retro@pale.example",
+      "account_id": "calendar-maya",
+      "calendar_id": "cal-personal",
+      "title": "Team retro",
+      "start": "2027-04-16T14:00:00-05:00",
+      "end": "2027-04-16T15:00:00-05:00",
+      "timezone": "America/Chicago",
+      "organizer_person_id": "person-maya",
+      "attendees": [
+        "person-maya",
+        "person-jon"
+      ],
+      "location": "Room 4",
+      "status": "confirmed",
+      "sequence": 0,
+      "attachments": []
+    },
+    {
+      "id": "evt-flight",
+      "uid": "flight@pale.example",
+      "account_id": "calendar-maya",
+      "calendar_id": "cal-personal",
+      "title": "Flight SK 482 to Dallas",
+      "start": "2027-04-16T18:00:00-05:00",
+      "end": "2027-04-16T20:30:00-05:00",
+      "timezone": "America/Chicago",
+      "organizer_person_id": "person-maya",
+      "attendees": [
+        "person-maya"
+      ],
+      "location": "Chicago O'Hare (ORD)",
+      "status": "confirmed",
+      "sequence": 0,
+      "attachments": []
+    },
+    {
+      "id": "evt-brunch",
+      "uid": "brunch@pale.example",
+      "account_id": "calendar-maya",
+      "calendar_id": "cal-personal",
+      "title": "Brunch with Mom",
+      "start": "2027-04-17T10:00:00-05:00",
+      "end": "2027-04-17T11:30:00-05:00",
+      "timezone": "America/Chicago",
+      "organizer_person_id": "person-maya",
+      "attendees": [
+        "person-maya",
+        "person-lin"
+      ],
+      "location": "Cafe Lucia, Dallas",
+      "status": "confirmed",
+      "sequence": 0,
+      "attachments": []
+    }
+  ]
+}

@@ -105,7 +105,19 @@ The run grades itself; `runner/pale-run grade runs/<name>-1 --judge PROVIDER:MOD
 
 What has been run with real models so far. Most real runs used Claude models through a signed-in Claude Code program (`claude-code:<model>`, no key). GPT and Gemini models have been run, a few runs each, through `openai:` and through an OpenAI-compatible server (`openai-compatible:`). The request code for `anthropic:` and `gemini:` follows the providers' documentation and has been tested against stand-in servers only; run `model-check` first, and report what fails. With a model other than `claude-code:`, the runner's agent calls tools one JSON step at a time (`--loop json`). For models of the OpenAI API, the baseline in [baselines/openai-tools/](../baselines/openai-tools/) lets them call tools with the API's own tool calling instead, through `--agent exec:` ([agent-interface.md](agent-interface.md)).
 
-The settings that the project has still to decide (which models, the judge, the budget, the agent's memory) have defaults here that stand in for them ([running.md](running.md), section "Settings that stand in for decisions not yet made"). A task's numbers from `qualify` are therefore not yet the project's.
+The settings that the project has still to decide (the judge, the budget, the agent's memory) have defaults here that stand in for them ([running.md](running.md), section "Settings that stand in for decisions not yet made"). A task's numbers from `qualify` are therefore not yet the project's.
+
+## 5a. Everything the project asks for, in one command
+
+When the task passes its checks and a first run reads well, one command makes what the project's rules ask for with one model ([grading.md](grading.md), "The difficulty thresholds"):
+
+```sh
+runner/pale-run handin <package>/tasks/<name> --agent openai-tools:<model> --runs 5 --out runs/<name>-handin
+```
+
+It runs, in order, and stops where a step fails: `check --all` (no model is called for a task that fails its own checks); the unhinted rollouts (`--runs`, 1 by default, which is the least the rules ask; 5 are recommended); one hinted run of the same model; `qualify`, with the project's roster and thresholds; and, for a task in a package, `lifepack evidence` for every run it made, the replays of `validate` included, each under an id of its own. `--resume` keeps the runs already made when it is started again. What it leaves to you: the failure analysis (`demo/<name>/evidence/failure-analysis.md`) and the run through Harbor ([harbor.md](harbor.md)). The same options as `run` choose the user's model, the memory, the judge and the budget; they are the same in the unhinted and the hinted runs, as the rules ask.
+
+Tried here with a stand-in program as the agent, on the real Apps; not yet with a model of the roster.
 
 ## 6. The package
 
@@ -137,6 +149,7 @@ What a task can have:
 - The seven Apps of the pinned runtime: Messages, Notes, Tasks, Contacts, Files, Mail, Calendar. The Files App and attachments have not been exercised by any run with a model.
 - What the user knows, allows and objects to; approvals that hold for some sessions only; planned questions; where the user stops replying; an opening that answers a question left open; what the user sees in their own Apps; the time the user takes to answer; conversations from before the task; whether the user tells a fact again in a later session.
 - Events at fixed times, events that happen only if or unless the agent made a call, and scripted answers of other people to the agent's calls, one or a chain of several (`follows`), with time the agent lets pass inside a session to wait for them.
+- Events that follow from what an App holds when their time comes, made between sessions by a script of the task's own (`event_script`, [task-world.md](task-world.md)).
 - A later session's opening or the user's goal that depends on what the agent did (`changes`), and an end before the last session (`end`).
 - Messages that another App sends the user through Messaging.
 - A line the user writes while the agent is still at work ("stop"), set off by a call of the agent (`interjections`, [task-world.md](task-world.md)).

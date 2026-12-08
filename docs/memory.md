@@ -16,6 +16,7 @@ runner/pale-run run tasks/reschedule --agent claude-code:claude-sonnet-5-5 --use
 | `none` | Nothing; what was done before is found only in the Apps | | |
 | `fifo` | The most recent `k` units (default 20) | `k` | |
 | `rag` | The `k` units most similar to the conversation in progress (default 8) | `k`, `retriever` | an embedder, or `retriever=bm25` |
+| `search` | Of the conversations from before the task, nothing: the agent has two tools to search them and read one. The task's own conversations, as `transcripts` shows them | `shown` | |
 | `mem0` | Facts Mem0 extracted and kept up to date, the `k` most similar (default 30) | `k`, `batch`, `retriever` | a model; an embedder or `retriever=bm25` |
 | `a-mem` | A-Mem's notes, the `k` most similar (default 10) and the notes they link to | `k`, `units`, `query`, `refresh`, `retriever` | the same |
 | `lightmem` | LightMem's facts, without its sensory module, the `k` most similar (default 10) | `k`, `messages`, `threshold`, `retriever` | the same |
@@ -53,6 +54,19 @@ Each follows the paper and, where the paper leaves things open, the authors' cod
 
 Not implemented: Mem0's graph variant, LightMem's sensory module, and the systems' own answer prompts (the agent's harness is the runner's).
 
+## A memory the agent looks things up in
+
+With `--memory search` the agent is shown nothing of the conversations from before the task and is given two tools, as a chat product gives its history:
+
+| Tool | Arguments | Answer |
+| :--- | :--- | :--- |
+| `search_conversations` | `query` (words; a message matches when it has every one of them, in any case), `before` (only conversations held before this time), `limit` (1 to 20, default 20), `cursor` | `matches`, the most recent conversation first and in a conversation what was said last first: each with its `conversation`, when it was held (`at`), its `position` in it, who said it (`by`) and its `text` (the first 400 characters). `total`, and `next_cursor` when there are more |
+| `read_conversation` | `id` (the `conversation` of a match), `limit` (1 to 50, default 50), `cursor` | `messages` in the order they were said, whole, with `total` and `next_cursor` |
+
+It is for a task whose deciding conversation lies somewhere in a long history: the agent has to think of looking, choose its words and page back, where `full` hands everything over and `rag` chooses for it. No model and no embedder are used, so the same query gives the same pages in every run. What is searched is what the person and the agent said; tool calls and their results are in the Apps. The task's own conversations are shown as they were said and can be searched as well; with `--memory-option shown=nothing` they are only searched.
+
+The two tools reach no App: Core's audit has no entry for them, and a task's grading that reads the Apps is not changed by them. In the record a lookup is a `tool_call` and `tool_result` of the conversation with no `app`, an entry of `memory.jsonl` (`event: lookup`, its arguments, how many it found and returned), and `served.memory.lookups` in `run.json` counts the searches and the reads. A call with arguments it cannot use is answered `invalid_arguments` and counted with the runner's refusals.
+
 ## In the record
 
 - `run.json`, `options.memory_setup`: the memory, its options, its model and embedder, and its settings as it applied them (defaults included, the code version for the three systems).
@@ -63,4 +77,4 @@ Not implemented: Mem0's graph variant, LightMem's sensory module, and the system
 
 ## Another memory
 
-A memory implements two methods (`runner/src/pale_runner/memory/__init__.py`): `remember(session)` when a conversation has ended, and `recall(now)` before every turn, returning what to show. To be named on the command line it is added to `KINDS` and `make_memory`. A memory that is part of an agent's own program, rather than a part the runner swaps, belongs to that agent's harness instead ([agent-interface.md](agent-interface.md)): `--memory own`. The program keeps its memory in the folder the runner gives it for the run, and the runner starts it once more after each conversation, those from before the task included, so that it can write what it keeps. The whole agents in [baselines/](../baselines/README.md) keep nothing of their own when they are run with another memory, which sets an agent's loop apart from its memory: `own` against `none`, and against the memories above.
+A memory implements two methods (`runner/src/pale_runner/memory/__init__.py`): `remember(session)` when a conversation has ended, and `recall(now)` before every turn, returning what to show. One the agent looks things up in also gives `tools()` and answers them in `call(tool, arguments)`, as `search` does. To be named on the command line it is added to `KINDS` and `make_memory`. A memory that is part of an agent's own program, rather than a part the runner swaps, belongs to that agent's harness instead ([agent-interface.md](agent-interface.md)): `--memory own`. The program keeps its memory in the folder the runner gives it for the run, and the runner starts it once more after each conversation, those from before the task included, so that it can write what it keeps. The whole agents in [baselines/](../baselines/README.md) keep nothing of their own when they are run with another memory, which sets an agent's loop apart from its memory: `own` against `none`, and against the memories above.

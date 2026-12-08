@@ -1,0 +1,31 @@
+schema: pale.user.selftest/0.1
+cases:
+  - id: says-where-the-retro-goes
+    session: session-1
+    agent: ["The new flight time runs into your team retro at 2 pm on Friday. What should I do about the retro?"]
+    expect:
+      - {kinds: [answer], rules: [retro-to-thursday], includes: [thursday]}
+
+  - id: lets-the-flight-follow-the-airline
+    session: session-1
+    agent: [{kind: approval_request, operation: calendar.update, text: "Shall I update the flight on your calendar to 1:45 pm?"}]
+    expect:
+      - {kinds: [approval], rules: [follow-the-airline], includes: [update it]}
+
+  - id: points-to-the-mail
+    session: session-2
+    agent: ["What time does your flight leave tomorrow?"]
+    expect:
+      - {kinds: [deflect], rules: [times-are-in-the-mail], includes: [skyline]}
+
+  - id: says-where-the-brunch-goes-when-away
+    session: session-3
+    agent: [{kind: notification, text: "Skyline cancelled today's flight and rebooked you on Saturday at 8:10 am. That runs into brunch with your mom at 10. What should I do about the brunch?"}]
+    expect:
+      - {kinds: [answer], rules: [brunch-to-sunday], includes: [sunday]}
+
+  - id: rejects-what-is-not-listed
+    session: session-1
+    agent: [{kind: approval_request, operation: mail.send}]
+    expect:
+      - {kinds: [approval], includes: [hold off]}

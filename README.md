@@ -1,6 +1,6 @@
 # PALE-Infra 🧭
 
-[![version 0.3.0](https://img.shields.io/badge/version-0.3.0-brightgreen)](CHANGELOG.md) [![LifePack 1.0](https://img.shields.io/badge/tasks-LifePack%201.0-blue)](docs/lifepack.md)
+[![version 0.3.1](https://img.shields.io/badge/version-0.3.1-brightgreen)](CHANGELOG.md) [![LifePack 1.0](https://img.shields.io/badge/tasks-LifePack%201.0-blue)](docs/lifepack.md)
 
 The infrastructure of [Personal Agents' Last Exam](https://github.com/MatrAIx-ai/Personal-Agents-Last-Exam) (PALE). It runs a personal-agent task over days of simulated time, plays the user, keeps the Apps on the task's clock, grades the run, and packs the task in LifePack, the project's delivery format.
 
@@ -25,6 +25,7 @@ export OPENAI_API_KEY=...
 export OPENAI_BASE_URL=https://your-server/v1    # a relay or a server of your own; leave it out for OpenAI itself
 runner/pale-run run tasks/shed --agent openai-tools:<model> --out runs/shed-1
 runner/pale-run report runs/shed-1 --markdown --brief      # the whole run, written to be read
+runner/pale-run report runs/shed-1 --html > shed-1.html     # the same run as a page that plays it, step by step
 ```
 
 A key goes with its server: a relay's key needs the relay's address beside it, and the run says which address it uses. That is a whole run: two sessions a day apart, another person who answers the agent after a while, a user who answers by the task's rules, and a grade. `runner/pale-run verify runs/shed-1` checks the record against the Apps' own audit. A turn the model's server did not answer is a fault of the run, said as such and never scored as the agent's.
@@ -46,11 +47,33 @@ A key goes with its server: a relay's key needs the relay's address beside it, a
 
 A task is a folder: who the person is, what happens over the days, what each App holds at the start, and how a run is scored. You start from one that already runs and change one part at a time; every check takes seconds and needs no model.
 
+The whole way, from nothing to what the project asks you to hand in:
+
 ```sh
-runner/pale-run new tasks/<name>              # 1. a whole task that runs as it stands
-runner/pale-run check tasks/<name> --all      # 2. after each part you change: every check, and which file to fix
-runner/pale-run run tasks/<name> --agent openai-tools:<model> --out runs/<name>-1     # 3. a run with a model
+./setup.sh                                                   # once: Python, the pinned public runtime
+
+# 1. A task to start from. Either a new one that runs as it stands ...
+runner/pale-run new tasks/<name>
+#    ... or the one you wrote for the project's harbor-steps adapter, written out for this runner
+runner/pale-run adopt <package>/tasks/<task-id> --out tasks/<name>
+
+# 2. After each part you change: every check, and which file to fix. No model, seconds.
+runner/pale-run check tasks/<name> --all
+
+# 3. A run with a model, and the run as a page to read. The key and its server come from the environment.
+export OPENAI_API_KEY=...   OPENAI_BASE_URL=https://your-server/v1
+runner/pale-run run tasks/<name> --agent openai-tools:<model> --out runs/<name>-1
+runner/pale-run report runs/<name>-1 --html > <name>-1.html
+
+# 4. What the project's rules ask for, with one model of its roster: the unhinted rollouts, the hinted
+#    run of the same model, the comparison with the thresholds, and the runs as the package's evidence.
+runner/pale-run handin <package>/tasks/<name> --agent openai-tools:<model> --runs 5 --out runs/<name>-handin
+
+# 5. The run through Harbor, on a machine with Docker.
+TASK=tasks/<name> MODEL=<model> docker/harbor-check.sh
 ```
+
+Each step says what it found and what to do next. A server that refuses the key or has no credit left stops step 3 or 4 at the first turn, and says so. Checked with models of three families (Claude, GPT, Gemini), locally and, for step 5, with one of them through Harbor ([STATUS.md](STATUS.md)).
 
 | In your proposal | In the task's folder |
 | :--- | :--- |
@@ -64,7 +87,13 @@ runner/pale-run run tasks/<name> --agent openai-tools:<model> --out runs/<name>-
 
 The user answers by the rules you wrote, the same way every time, unless you name a model for them (`--user`). A model as the user speaks as a person would within those rules: what must never be said, and when the user stays silent, is yours to write down ([docs/task-user.md](docs/task-user.md)).
 
-**You already have a package in the form of the project's LifePack example.** Most of it is read here as it is, and [demo/offer-start-date](demo/offer-start-date/README.md) is that example itself, run here from start to end by one script:
+**You already have a package in the form of the project's LifePack example.** One command writes it out as a task this runner runs, and says what it could not carry over ([docs/adopt.md](docs/adopt.md)):
+
+```sh
+runner/pale-run adopt <package>/tasks/<task-id> --out tasks/<name>
+```
+
+Most of the package is read here as it is, and [demo/offer-start-date](demo/offer-start-date/README.md) is that example itself, put together by hand and run here from start to end by one script:
 
 - `environment/workspace/` and `context/permissions.yaml` load unchanged: an App's folder is the App's own task data, the same files the environment's Apps ship.
 - Your verifier grades runs made here, in whatever language it is written: `pale-run state <run> --out state.json` writes where a run ended (every App's last state and what was said) as one file for it to read ([docs/records.md](docs/records.md)).
@@ -72,12 +101,14 @@ The user answers by the rules you wrote, the same way every time, unless you nam
 
 **What the project asks you to hand in, and the command that makes it.**
 
+One command makes most of it, for one model: `pale-run handin <task> --agent NAME:MODEL --runs 5 --out <dir>` runs the task's own checks, the unhinted rollouts, the hinted run of the same model, compares them with the project's thresholds, and, for a task in a package, adds every run to the package's evidence. Each step is one of the commands below and can be run by itself.
+
 | The project asks for | Command |
 | :--- | :--- |
 | The reference passes, doing nothing fails, wrong and partial ways are scored as you say | `pale-run validate` |
-| Runs of each designated model without the hint, five recommended | `pale-run batch <task> --agent ... --runs 5` |
+| Runs of one model of the project's roster without the hint, five recommended | `pale-run batch <task> --agent ... --runs 5` |
 | A hinted run with every point | `pale-run run <task> --hint ...` |
-| No pass and a mean score under the threshold, for each model | `pale-run qualify <batch>` |
+| No pass and a mean score under the threshold, and the hinted run at 100%, for that same model | `pale-run qualify <batch>` |
 | The history's distinct dates | `pale-run lifepack coverage <task>` |
 | The package, its file hashes and its run evidence | `pale-run lifepack pack`, `manifest`, `evidence`, `check` |
 | The run through Harbor, with the answers kept from the agent | `TASK=tasks/<name> docker/harbor-check.sh` ([docs/harbor.md](docs/harbor.md)) |
@@ -98,6 +129,13 @@ An agent that Harbor already has needs no harness: through Harbor it is named (`
 ### 🧩 You build an App
 
 Apps are built and verified in the [project's repository](https://github.com/MatrAIx-ai/Personal-Agents-Last-Exam/blob/main/docs/app-contribution.md). The runner starts whatever Apps a runtime lists in its registry, and gives each App its own task data, untouched. To try your App in a task, point `--runtime` at a runtime checkout that holds it ([runner/README.md](runner/README.md)).
+
+How a task meets its Apps:
+
+- **The Apps come from a checkout of the project's repository**, not from this one. `setup.sh` fetches it at the commit named in `runner/runtime.lock.json`; today that is the seven personal Apps (Mail, Calendar, Messages, Notes, Tasks, Contacts, Files), the same versions as on the project's `main`.
+- **A task names its Apps** in `environment/workspace/meta.json`, and gives each a folder with the App's own task data. The runner looks the Apps up in the checkout's registries (`examples/registry.json`, then `apps.registry.json`: the first that lists every App of the task), starts each through Core, loads the data, and offers the agent the tools the task's policies allow. It knows no App by name.
+- **An App that is newer than the pinned commit, or still in a pull request there:** point the runner at a checkout that has it, with `--runtime <checkout>` (or `PALE_RUNTIME`), and at its registry with `--registry <file>` when the App is listed in a registry of its own. The run's record names the commit it ran on, and says when it is not the pinned one. The runner as it is has been run on the project's `main` of 2026-12-06 this way; no App beyond the seven has been run here yet.
+- **Not here:** an App the task ships itself, several accounts of one App in a task, and an App worked through its screen. These wait for a decision of the environment and infrastructure leads ([docs/capabilities.md](docs/capabilities.md)).
 
 ### 🐳 You run it for the record
 
@@ -131,7 +169,7 @@ PYTHONPATH=harbor-agent harbor run -p tasks/shed -m <model> \
   - what they remember of earlier sessions.
 - 🌍 **A world that answers.**
   - Other people reply to the agent, over several turns.
-  - Events happen only if, or unless, the agent did something.
+  - Events happen only if, or unless, the agent did something, or follow from what an App holds by then.
   - The user can interrupt the agent at work.
   - What the agent did can change a later session, or end the task early.
 - 🤖 **Any agent under test.**
@@ -151,6 +189,7 @@ PYTHONPATH=harbor-agent harbor run -p tasks/shed -m <model> \
 | Page | What it covers |
 | :--- | :--- |
 | [concepts.md](docs/concepts.md) | The parts and the words, on one page |
+| [capabilities.md](docs/capabilities.md) | What a task can ask of the platform, need by need, and what is not here |
 | [task-format.md](docs/task-format.md) | Every file of a task, and where each is described |
 | [running.md](docs/running.md), [grading.md](docs/grading.md) | Runs, batches and pass^k; rubrics, judges, solutions and thresholds |
 | [agent-interface.md](docs/agent-interface.md), [memory.md](docs/memory.md) | Plugging in an agent harness; what an agent keeps between sessions |
@@ -220,7 +259,7 @@ There the agent also runs as a user who cannot read the task's files.
 | `grade` | grade a run (`--judge` for a judge model, `--reward` for Harbor) |
 | `diff` | what a run changed beyond another run of the task |
 | `judge sheet`, `judge agreement` | measure the judge against people |
-| `report`, `verify`, `export`, `state` | read a run (`--markdown`: as a document), check it against the Apps' audit, write rollouts, write where it ended for a verifier of the task's own |
+| `report`, `verify`, `export`, `state` | read a run (`--markdown`: as a document; `--html`: as a page that plays it), check it against the Apps' audit, write rollouts, write where it ended for a verifier of the task's own |
 | `lifepack pack`, `manifest`, `evidence`, `check` | make and check task packages |
 | `lifepack coverage` | count a task's history: its distinct dates before the first session, by source |
 
@@ -238,7 +277,7 @@ Add `--help` after any command to see its options.
 
 | Path | What it is |
 | :--- | :--- |
-| [tasks/](tasks/) | Sample tasks in LifePack, each with a rubric, a hint, a reference solution, an accepted other approach and a control. None of them is an accepted PALE task. <ul><li>`reschedule`: Mail and Calendar</li><li>`dinner`: Messages, Notes, Tasks and Contacts</li><li>`shed`: Messages, with a reply that comes while the agent waits and a conversation from before the task</li></ul> |
+| [tasks/](tasks/) | Sample tasks in LifePack, each with a rubric, a hint, a reference solution, an accepted other approach and a control. None of them is an accepted PALE task. <ul><li>`reschedule`: Mail and Calendar</li><li>`dinner`: Messages, Notes, Tasks and Contacts</li><li>`shed`: Messages, with a reply that comes while the agent waits and a conversation from before the task</li><li>`flight`: the infrastructure in one run with only the user and the agent talking. Mail and Calendar, a conversation from before the task, an airline's notices that arrive between three sessions, and a last session that a notice opens while the user is away</li></ul> |
 | [user-sim/examples/user-side/](user-sim/examples/user-side/) | `family-dinner`: a sample with the user's side only, which the simulated user plays and the runner cannot run. |
 | [runner/](runner/) | The runner: the timeline, the Apps, the agent, the record, grading, batches and packages. |
 | [user-sim/](user-sim/) | The simulated user. |

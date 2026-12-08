@@ -105,6 +105,119 @@ def test_bm25_ranks_the_text_with_the_rarer_shared_word_first():
     assert scores[1] > 0 and scores[0] == 0 and scores[2] == 0
 
 
+# -- search: the agent looks things up ----------------------------------------------------------
+
+
+def history(count):
+    """`count` conversations from before the task, a day apart, the oldest first."""
+    from pale_runner.memory.search import Search
+    memory = Search({})
+    for day in range(count):
+        topic = "the dentist" if day % 10 == 3 else "lunch"
+        memory.remember({**session(f"past-{day:03d}", f"2026-{1 + day // 28:02d}-{1 + day % 28:02d}T09:00:00-08:00",
+                                   say("user", f"About {topic}: note number {day}."),
+                                   say("assistant", f"Noted, {topic} number {day}.")), "past": True})
+    return memory
+
+
+def test_a_search_returns_what_has_every_word_the_most_recent_first_a_page_at_a_time():
+    from pale_runner.memory.search import READ_TOOL, SEARCH_TOOL
+    memory = history(300)
+    written = []
+    memory.journal = written.append
+    assert [tool["name"] for tool in memory.tools()] == [SEARCH_TOOL, READ_TOOL]
+    assert all(tool["read_only"] is True and tool["app"] is None for tool in memory.tools())
+    # Nothing of them is shown: the agent has to ask.
+    assert memory.recall(now("Which dentist was it?")) == [] and memory.last["to_search"] == 300
+
+    first = memory.call(SEARCH_TOOL, {"query": "DENTIST number", "limit": 5})
+    assert first["status"] == "ok" and first["total"] == 60 and first["next_cursor"] == "5"
+    # In a conversation what was said last comes first, and the newest conversation before the older.
+    assert [(m["conversation"], m["by"]) for m in first["matches"]] == [
+        ("past-293", "assistant"), ("past-293", "Maya"), ("past-283", "assistant"), ("past-283", "Maya"),
+        ("past-273", "assistant")]
+    assert first["matches"][0] == {"conversation": "past-293", "at": "2026-11-14T09:00:00-08:00", "position": 1,
+                                   "by": "assistant", "text": "Noted, the dentist number 293."}
+    second = memory.call(SEARCH_TOOL, {"query": "dentist number", "limit": 5, "cursor": first["next_cursor"]})
+    assert [m["conversation"] for m in second["matches"]][0] == "past-273" and second["next_cursor"] == "10"
+    # Every page together is every match, once.
+    seen, cursor = [], None
+    while True:
+        page = memory.call(SEARCH_TOOL, {"query": "dentist", **({"cursor": cursor} if cursor else {})})
+        seen += [(m["conversation"], m["position"]) for m in page["matches"]]
+        cursor = page["next_cursor"]
+        if cursor is None:
+            break
+        assert len(page["matches"]) == 20
+    assert len(seen) == len(set(seen)) == 60
+    # Only what is older than a time; a word that is not there; a word inside another is found, as in a chat's search.
+    older = memory.call(SEARCH_TOOL, {"query": "dentist", "before": "2026-02-01T00:00:00-08:00"})
+    assert {m["conversation"] for m in older["matches"]} == {"past-003", "past-013", "past-023"}
+    assert memory.call(SEARCH_TOOL, {"query": "dentist peanuts"}) == {"status": "ok", "total": 0, "matches": [],
+                                                                      "next_cursor": None}
+    assert memory.call(SEARCH_TOOL, {"query": "dent"})["total"] == 60
+    # What a lookup asked and found is in the record; what served says how often the agent looked.
+    assert written[0] == {"event": "lookup", "tool": SEARCH_TOOL, "arguments": {"query": "DENTIST number", "limit": 5},
+                          "status": "ok", "found": 60, "returned": 5}
+    assert memory.served() == {"lookups": {"searches": memory.searches, "reads": 0}} and memory.searches == len(written)
+
+
+@pytest.mark.parametrize("arguments, message", [
+    ({}, "'query' is the words to look for"), ({"query": "  "}, "'query' is the words to look for"),
+    ({"query": "x", "limit": 21}, "'limit' is a whole number from 1 to 20"),
+    ({"query": "x", "limit": True}, "'limit' is a whole number from 1 to 20"),
+    ({"query": "x", "cursor": "next"}, "'cursor' is the next_cursor"),
+    ({"query": "x", "before": "last week"}, "'before' is a date and time with its offset"),
+])
+def test_a_search_that_cannot_be_made_says_why(arguments, message):
+    from pale_runner.memory.search import SEARCH_TOOL
+    memory = history(3)
+    result = memory.call(SEARCH_TOOL, arguments)
+    assert result["status"] == "invalid_arguments" and message in result["message"] and memory.searches == 0
+
+
+def test_one_conversation_is_read_in_the_order_it_was_said_a_page_at_a_time():
+    from pale_runner.memory.search import READ_TOOL, Search
+    memory = Search({})
+    said = [say("user" if n % 2 == 0 else "assistant", f"line {n} " + "x" * 500) for n in range(7)]
+    memory.remember({**session("past-1", "2026-03-01T09:00:00-08:00", *said), "past": True})
+    first = memory.call(READ_TOOL, {"id": "past-1", "limit": 3})
+    assert first["total"] == 7 and first["next_cursor"] == "3"
+    assert [m["position"] for m in first["messages"]] == [0, 1, 2]
+    # Whole, where a match is cut.
+    assert first["messages"][0]["by"] == "Maya" and len(first["messages"][0]["text"]) > 500
+    last = memory.call(READ_TOOL, {"id": "past-1", "cursor": "6"})
+    assert [m["position"] for m in last["messages"]] == [6] and last["next_cursor"] is None
+    assert memory.call(READ_TOOL, {"id": "past-9"})["status"] == "not_found"
+    assert memory.call(READ_TOOL, {"id": "past-1", "limit": 51})["status"] == "invalid_arguments"
+    assert memory.reads == 2
+    from pale_runner.memory.search import SEARCH_TOOL
+    assert memory.call(SEARCH_TOOL, {"query": "line 0"})["matches"][0]["text"].endswith(" ...")
+
+
+def test_the_tasks_own_conversations_are_shown_as_said_and_those_before_it_only_searched():
+    from pale_runner.memory.search import SEARCH_TOOL, Search
+    memory = Search({})
+    memory.remember({**S2, "session": "past-1", "past": True})
+    memory.remember(S1)
+    shown = memory.recall(now("And the dinner?"))
+    assert [(s["session"], [i["role"] for i in s["items"]]) for s in shown] == [("session-1", ["user", "assistant"])]
+    assert memory.last == {"conversations": 2, "shown": 1, "to_search": 2}
+    # Both can be searched; tool calls are not what was said and are not searched.
+    assert [m["conversation"] for m in memory.call(SEARCH_TOOL, {"query": "allergic peanuts"})["matches"]] == ["past-1"]
+    assert memory.call(SEARCH_TOOL, {"query": "friday"})["total"] == 2
+    assert memory.call(SEARCH_TOOL, {"query": "calendar.update"})["total"] == 0
+    nothing = Search({"shown": "nothing"})
+    nothing.remember(S1)
+    assert nothing.recall(now("x")) == [] and nothing.settings()["shown"] == "nothing"
+    with pytest.raises(ValueError, match="shown is task"):
+        Search({"shown": "all"})
+    with pytest.raises(ValueError, match="has no option k"):
+        make_memory(MemorySpec("search", {"k": "3"}))
+    with pytest.raises(ValueError, match="uses no model"):
+        MemorySpec("search", model="claude-code:x").check()
+
+
 # -- fifo, rag ------------------------------------------------------------------------------
 
 
@@ -352,6 +465,7 @@ def test_lightmem_with_bm25_does_not_run_an_update_it_cannot_threshold():
 # -- in a whole run -------------------------------------------------------------------------------------
 
 from test_runner import GOOD, RUNTIME, TASK, lines, pytestmark as needs_runtime  # noqa: E402
+from test_runner import say as answer, tool as act  # noqa: E402
 
 
 @needs_runtime
@@ -443,3 +557,51 @@ def test_a_conversation_only_the_user_has_is_not_given_to_the_agents_memory(tmp_
     memory.journal = evidence.memory
     _prepare(task, SimpleNamespace(apps={}, publishers=[], start=None), World(), evidence, memory)
     assert not (tmp_path / "memory.jsonl").exists() or lines(tmp_path / "memory.jsonl") == []
+
+
+@needs_runtime
+def test_an_agent_with_the_search_memory_looks_up_a_conversation_from_before_the_task(tmp_path):
+    from pathlib import Path
+
+    from pale_user.schema import load_task
+    from pale_user.simulator import Simulator
+    from pale_runner.agent import ScriptedAgent
+    from pale_runner.session import RunOptions, run_task
+    from pale_runner.timeline import load_world
+    from pale_runner.verify import verify
+
+    root = Path(__file__).resolve().parents[2] / "tasks" / "shed"
+    task = load_task(root)
+    (past,) = task.past
+    word = past.messages[0][1].split()[0]
+    seen = {}
+
+    def look(view):
+        seen["tools"] = [t["name"] for t in view.tools]
+        seen["earlier"] = [s["session"] for s in view.earlier]
+        return act("search_conversations", query=word, limit=1)
+
+    def read(view):
+        found = next(i["result"] for i in reversed(view.items) if i["role"] == "tool_result")
+        seen["match"] = found["matches"][0]
+        return act("read_conversation", id=found["matches"][0]["conversation"])
+
+    first = list(task.sessions)[0]
+    steps = {first: [look, read, act("search_conversations", query=""), answer("I looked it up.")]}
+    result = run_task(task, load_world(root, task), ScriptedAgent(steps), Simulator(task), tmp_path / "run", RUNTIME,
+                      options=RunOptions(memory="search"), echo=lambda line: None)
+    assert result["faults"] == [] and result["options"]["memory"] == "search"
+    assert {"search_conversations", "read_conversation"} <= set(seen["tools"]) and seen["earlier"] == []
+    assert seen["match"]["conversation"] == past.id and seen["match"]["at"] == past.at
+    talk = lines(tmp_path / "run" / "conversation.jsonl")
+    results = [i for i in talk if i["role"] == "tool_result"
+               and i["tool"] in ("search_conversations", "read_conversation")]
+    assert [(r["result"]["status"], r["app"]) for r in results] == [("ok", None), ("ok", None),
+                                                                    ("invalid_arguments", None)]
+    assert len(results[1]["result"]["messages"]) == len(past.messages)
+    assert result["served"]["memory"]["lookups"] == {"searches": 1, "reads": 1}
+    assert result["sessions"][0]["refusals"]["runner"] == {"invalid_arguments": 1}
+    assert [e["tool"] for e in lines(tmp_path / "run" / "memory.jsonl") if e.get("event") == "lookup"] == [
+        "search_conversations", "read_conversation", "search_conversations"]
+    # Calls that reach no App are not expected in any App's audit.
+    assert not [problem for check in verify(tmp_path / "run") for problem in check.problems]
