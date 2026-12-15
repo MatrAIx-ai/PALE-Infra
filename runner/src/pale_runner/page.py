@@ -109,10 +109,12 @@ def cast(summary: Dict[str, Any]) -> List[Dict[str, str]]:
         {"role": "Personal agent: the model", "name": models or "None", "note": "" if models else "No model took the agent's turns."},
         {"role": "Personal agent: the harness", "name": harness, "note": program or ""},
         {"role": "Simulated user: the model", "name": plays or "None",
-         "note": "" if plays else "The user answers by the task's rules, the same way every time."},
+         "note": "" if plays else "The task's own code answers for the user." if summary.get("user_code")
+                 else "The user answers by the task's rules, the same way every time."},
         {"role": "Simulated user: the harness",
          "name": "PALE's simulated user" + (f" {infra['version']}" if infra.get("version") else ""),
-         "note": "A model plays the person; code holds each message to the task's script." if plays
+         "note": f"The task's own code plays the person ({summary['user_code']['file']})." if summary.get("user_code")
+                 else "A model plays the person; code holds each message to the task's script." if plays
                  else "The task's script, played by rules."},
         {"role": "Apps", "name": ", ".join(str(app).capitalize() for app in summary.get("apps") or []) or "None",
          "note": f"The project's runtime {runtime.get('runtime_version') or ''}".strip()
@@ -182,7 +184,7 @@ def story(run_dir: Any) -> Dict[str, Any]:
     labels, made = _labels(run, apps), _made(talk)
     harbor, harbors_own = bool(shell(summary)), str(summary.get("agent") or "").startswith(HARBOR)
     player = str(summary.get("user") or "rules")
-    spoken = "by the task's rules" if player == "rules" else "played by a model, each message held to the task's script by code"
+    spoken = "by the task's own code" if summary.get("user_code") else "by the task's rules" if player == "rules" else "played by a model, each message held to the task's script by code"
     memory = str((summary.get("options") or {}).get("memory") or "")
     reactions = {entry.get("at"): entry for entry in summary.get("reactions") or [] if entry.get("happened")}
     steps: List[Dict[str, Any]] = []

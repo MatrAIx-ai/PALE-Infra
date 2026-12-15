@@ -15,7 +15,14 @@ and why, and every problem are in the report; nothing is dropped silently.
 
 A source is `<app>.<collection>`. A field is a top-level field of the record,
 `versions[].at` for one date per version of a file, or "" to leave the
-source out. Several fields separated by `|` are tried in order.
+source out. Several fields separated by `|` are tried in order and the first
+the record has dates it; several separated by `,` each date it, as a pull
+request is opened, closed and merged: `"forge.pulls" = "created_at, merged_at"`.
+
+A record is named in the report by its `id`. One that has none, or an id a
+record of the source had before it, is named by its place in the source
+(`#1` is the first), so that every record is counted, whatever an App calls
+its identifier.
 """
 
 from __future__ import annotations
@@ -61,7 +68,7 @@ class Source:
     sha256: str
     field: str
     records: int = 0
-    counted: Dict[str, List[str]] = field(default_factory=dict)  # record id: its dates
+    counted: Dict[str, List[str]] = field(default_factory=dict)  # record (_named): its dates
     excluded: List[Dict[str, str]] = field(default_factory=list)  # {"id", "reason"}
 
     def dates(self) -> List[str]:
@@ -92,8 +99,11 @@ def _when(value: Any, zone: ZoneInfo) -> Tuple[Optional[date], Optional[datetime
 
 
 def _values(record: Dict[str, Any], spec: str) -> List[Any]:
-    """The record's dates by its field spec: the first field of `a|b` that it has, or one per version."""
-    for name in spec.split("|"):
+    """The record's dates by its field spec: of `a|b` the first field that it has, of `a, b` every one it
+    has, and of `versions[].at` one per version."""
+    if "," in spec:
+        return [value for part in spec.split(",") for value in _values(record, part.strip())]
+    for name in (part.strip() for part in spec.split("|")):
         if name.endswith("[].at"):
             items = record.get(name[: -len("[].at")]) or []
             found = [item.get("at") for item in items if isinstance(item, dict) and item.get("at")]
@@ -104,11 +114,20 @@ def _values(record: Dict[str, Any], spec: str) -> List[Any]:
     return []
 
 
+def _named(rows: List[Dict[str, Any]]) -> List[str]:
+    """What the report calls each record: its `id`, or its place in the source where that would not tell it apart."""
+    out: List[str] = []
+    for index, row in enumerate(rows, 1):
+        ident = row.get("id")
+        ident = "" if ident is None else str(ident)
+        out.append(ident if ident and ident not in out else f"#{index}")
+    return out
+
+
 def _date_records(source: Source, rows: List[Dict[str, Any]], zone: ZoneInfo, cutoff: datetime,
                   problems: List[str]) -> None:
     """Count each record's dates that come before the cutoff; say why the others do not count."""
-    for row in rows:
-        ident = str(row.get("id", "?"))
+    for ident, row in zip(_named(rows), rows):
         source.records += 1
         if source.name == "files.files" and row.get("kind") == "folder":
             source.excluded.append({"id": ident, "reason": "a folder"})
@@ -196,7 +215,7 @@ def coverage(task_dir: Any, timezone: Optional[str] = None) -> Dict[str, Any]:
                 source.records = len(rows)
                 why = "left out by task.toml" if name in chosen else NOT_DATED.get(
                     name, f"no date field known for it; name one in task.toml's history, \"{name}\" = \"<field>\"")
-                source.excluded = [{"id": str(row.get("id", "?")), "reason": why} for row in rows]
+                source.excluded = [{"id": ident, "reason": why} for ident in _named(rows)]
             else:
                 _date_records(source, rows, zone, cutoff, problems)
             sources.append(source)

@@ -248,6 +248,8 @@ class ReferenceAgent(Agent):
     def left_over(self, result: Dict[str, Any]) -> List[str]:
         """Steps that were never played, with how their session ended."""
         ended = {s["session"]: s.get("ended_by") or "not run" for s in result.get("sessions", [])}
+        ended.update({entry["session"]: "not being held: " + entry["why"]
+                      for entry in result.get("optional_sessions") or [] if not entry["held"]})
         return [f"{session}: {len(steps)} step(s) were not played, from {steps[0].where} on "
                 f"(the session ended by {ended.get(session, 'not run')})"
                 for session, steps in self._left.items() if steps]

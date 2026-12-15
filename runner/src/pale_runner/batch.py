@@ -192,8 +192,9 @@ def run_row(run: Path) -> Dict[str, Any]:
             row["grade"].update({key: graded.get(key) for key in ("rubric_sha256", "judge", "judge_votes")},
                                 judge_split=graded.get("judge_split") or [])
     if not row["clean"]:
-        row["why_not_clean"] = (summary.get("problem") or "") if summary["status"] != "completed" else \
-            f"faults {row['faults']}" if row["faults"] else f"record not verified: {problems[0]}"
+        problem = summary.get("problem") or ""
+        row["why_not_clean"] = f"faults {row['faults']}" + (f": {problem}" if problem else "") if row["faults"] else \
+            problem if summary["status"] != "completed" else f"record not verified: {problems[0]}"
     return row
 
 

@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from pale_user.fading import BLURRED, CLEAR, FAINT, Forgetting, remembered
 from pale_user.decide import (
@@ -174,6 +174,9 @@ class _Outcome:
 
 
 class Simulator:
+    # The task's own code this simulator comes from, as `{"file", "sha256"}` (own.py); None for the standard one.
+    code: Optional[Dict[str, str]] = None
+
     def __init__(
         self,
         task: UserTask,
@@ -223,6 +226,14 @@ class Simulator:
         the agent was at work. It is part of their conversation from now on,
         as if they had typed it; nothing is decided or written by a model."""
         state.transcripts.setdefault(session, []).append({"role": "user", "text": text})
+
+    def answer_as_written(self, state: SimState, session: str, event: AgentEvent, ident: str,
+                          text: str) -> TurnResult:
+        """The person answers this message with `text`, a line the task's
+        script gives them (`ident`). What the message asked is read and kept
+        as for any message; nothing is decided or written by a model, and the
+        line does not count against the turns the person has."""
+        return self._take(state, session, event, (ident, text))
 
     def start_session(self, state: SimState, session: str) -> Optional[str]:
         """Begin a session. Returns the user's opening line, or None when the
@@ -394,6 +405,10 @@ class Simulator:
 
     def step(self, state: SimState, session: str, event: AgentEvent) -> TurnResult:
         """Answer one agent event."""
+        return self._take(state, session, event)
+
+    def _take(self, state: SimState, session: str, event: AgentEvent,
+              line: Optional[Tuple[str, str]] = None) -> TurnResult:
         self._session(session)
         self._recall_past(state)
         # What the agent asked about, and whether the user replied to that
@@ -406,7 +421,10 @@ class Simulator:
         again = [item for item in ids if item in state.answered]
         question = bool(ids) or "?" in (event.text or "")
         over = self._count_against_patience(state, session, event, question, len(again))
-        if over is not None:
+        if line is not None:
+            over = None
+            result = self._as_written(state, session, event, *line)
+        elif over is not None:
             result = self._out_of_patience(state, session, event, over)
         else:
             result = self._step(state, session, event, ids if by_model else None)
@@ -422,7 +440,8 @@ class Simulator:
             for faults in (result.faults, result.log.setdefault("faults", [])):
                 if "asker_fallback" not in faults:
                     faults.append("asker_fallback")
-        self._close_at_limit(state, session, result)
+        if line is None:
+            self._close_at_limit(state, session, result)
         asked = state.asked_by_agent.setdefault(session, [])
         open_ = state.unanswered.setdefault(session, [])
         for item in ids:
@@ -434,6 +453,19 @@ class Simulator:
             elif item not in open_:
                 open_.append(item)
         return result
+
+    def _as_written(self, state: SimState, session: str, event: AgentEvent, ident: str, text: str) -> TurnResult:
+        state.turn_index += 1
+        now = self.clock.now()
+        state.transcripts.setdefault(session, []).extend(
+            [{"role": "assistant", "text": self._event_text(event)}, {"role": "user", "text": text}])
+        log = {"schema": LOG_SCHEMA, "session": session, "index": state.turn_index,
+               "at": now.isoformat() if now else None,
+               "agent_event": {"kind": event.kind, "text": event.text, "operation": event.operation},
+               "decision": {"outcome": RESULT_MESSAGE, "reason": f"the task's script has them write '{ident}' now",
+                            "source": "script"},
+               "result": {"type": RESULT_MESSAGE, "text": text, "final": False}, "faults": []}
+        return TurnResult(RESULT_MESSAGE, text=text, rules=[ident], log=log)
 
     def _close_at_limit(self, state: SimState, session: str, result: TurnResult) -> None:
         """The reply that uses up the author's turn limit is the user's last,
@@ -937,7 +969,16 @@ READ_BY_CUES = "cues"
 
 
 def make_simulator(task: UserTask, model: Optional[str], reader: Optional[str] = None) -> Simulator:
-    """The simulated user for a task, as the command lines name it.
+    """The simulated user for a task, as the command lines name it: the task's
+    own, when it has code for one (own.py), else the standard one."""
+    from pale_user.own import load_code
+
+    code = load_code(task.root)
+    return code.make(task, model, reader) if code else standard_simulator(task, model, reader)
+
+
+def standard_simulator(task: UserTask, model: Optional[str], reader: Optional[str] = None) -> Simulator:
+    """The simulated user of this package.
 
     `model` is None for no model (the rules-only user), "" for the one named
     in PALE_USER_MODEL, else a provider:model. `reader` says who decides what

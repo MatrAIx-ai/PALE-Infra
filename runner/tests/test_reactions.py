@@ -580,7 +580,8 @@ def test_an_interjection_comes_with_the_call_that_reaches_its_count():
     (lambda i: i.update(count=0), "'count' is a whole number, 1 or more"),
     (lambda i: i.update(id="alex-asks-11"), "the id 'alex-asks-11' is used twice"),
     (lambda i: i.update(to={"tool": "mail.send", "follows": "nobody"}), "'follows' names 'nobody'"),
-    (lambda i: i.update(when="soon"), "unknown keys ['when']"),
+    (lambda i: i.update(when="soon"), "'when' is 'call' (with the call's result, the default) or 'next_message'"),
+    (lambda i: i.update(where="here"), "unknown keys ['where']"),
 ])
 def test_interjections_are_checked_when_the_task_loads(tmp_path, change, problem):
     interjection = json.loads(json.dumps(STOP))
@@ -649,6 +650,81 @@ def test_the_agent_is_given_the_line_with_the_result_of_the_call(tmp_path):
     run_task(task, load_world(root, task), Agent({}), Simulator(task), tmp_path / "run", RUNTIME, echo=lambda line: None)
     assert "message_from_user" not in results[0]
     assert results[1]["status"] == "committed" and results[1]["message_from_user"] == "Stop, don't send anything yet."
+
+
+def stopping(tmp_path, steps, **more):
+    """A run in which the user says stop at the agent's next message after it wrote a draft."""
+    root = timeline(tmp_path, lambda data: data.update(interjections=[{**STOP, "when": "next_message"}]))
+    if more:
+        root = more["edit"](root)
+    result = run(root, steps, tmp_path / "run")
+    assert result["status"] == "completed" and result["faults"] == []
+    assert not [problem for check in verify(tmp_path / "run") for problem in check.problems]
+    return result, lines(tmp_path / "run" / "conversation.jsonl")
+
+
+def told(talk, session="session-1"):
+    return [(i["role"], i.get("text")) for i in talk if i["session"] == session and i["role"] in ("user", "assistant", "note")]
+
+
+def test_the_user_writes_on_reading_the_next_report(tmp_path):
+    steps = {"session-1": [tool("mail.search"), *send(), say("I wrote to Alex. Shall I look for other times?"), say("Stopped."), say("Bye.")]}
+    result, talk = stopping(tmp_path, steps)
+    # Not with the call: the turn went on to its end, and the line is the answer to the report that ended it.
+    assert not [i for i in talk if i.get("during_turn")]
+    assert told(talk)[1:4] == [("assistant", "I wrote to Alex. Shall I look for other times?"), ("user", STOP["say"]),
+                               ("assistant", "Stopped.")]
+    draft = next(i for i in talk if i["role"] == "tool_call" and i["tool"] == "mail.draft.create")
+    assert result["interjections"] == [{"interjection": "maya-stop", "session": "session-1", "by_call": draft["seq"],
+                                        "at": S1, "made": True}]
+    # The message was read as any is, and answered by the script.
+    turn = next(l for l in lines(tmp_path / "run" / "user.jsonl") if l["event"] == "turn")
+    assert (turn["text"], turn["source"], turn["rules"], turn["final"]) == (STOP["say"], "script", ["maya-stop"], False)
+    assert turn["asked"]["question"] is True
+
+
+def test_the_user_writes_when_a_turn_ends_without_a_word(tmp_path):
+    result, talk = stopping(tmp_path, {"session-1": [tool("mail.search"), *send(), say(""), say("Stopped.")]})
+    assert told(talk)[1:4] == [("assistant", ""), ("user", STOP["say"]), ("assistant", "Stopped.")]
+    assert "agent_empty_message" in result["sessions"][0]["notes"]
+    assert result["interjections"][0]["made"] is True
+    assert [l["id"] for l in lines(tmp_path / "run" / "user.jsonl") if l["event"] == "interjection"] == ["maya-stop"]
+
+
+def test_an_away_user_writes_on_the_notification_or_as_the_turn_ends(tmp_path):
+    def away(root):
+        path = root / "context" / "timeline.yaml"
+        data = yaml.safe_load(path.read_text())
+        data["sessions"][1].update(opened_by="schedule")
+        path.write_text(yaml.safe_dump(data))
+        return root
+
+    notify = lambda view: Action(ACTION_TOOL, tool="notify_user", arguments={"text": "I wrote to Alex."})  # noqa: E731
+    task = load_task(away(timeline(tmp_path / "x", lambda data: None)))
+    assert task.sessions["session-2"].opened_by == "schedule"
+    steps = {"session-1": [say("Good morning.")], "session-2": [tool("mail.search"), *send(), notify, say("Stopped.")]}
+    _, talk = stopping(tmp_path / "a", steps, edit=away)
+    reply = next(i["result"] for i in talk if i["role"] == "tool_result" and i["tool"] == "notify_user")
+    assert reply["replied"] and reply["reply"] == STOP["say"]
+    steps["session-2"] = [tool("mail.search"), *send(), say("(working)"), say("Stopped.")]
+    _, talk = stopping(tmp_path / "b", steps, edit=away)
+    assert [entry for entry in told(talk, "session-2")][:3] == [
+        ("note", "(working)"), ("user", STOP["say"]), ("assistant", "Stopped.")]
+
+
+def test_the_agent_gets_to_answer_even_at_the_limit_of_turns(tmp_path):
+    from pale_runner.session import RunOptions
+    root = timeline(tmp_path, lambda data: data.update(interjections=[{**STOP, "when": "next_message"}]))
+    path = root / "context" / "user" / "goals.json"
+    data = json.loads(path.read_text())
+    data["sessions"]["session-1"]["max_user_turns"] = 1
+    path.write_text(json.dumps(data))
+    task = load_task(root)
+    steps = {"session-1": [tool("mail.search"), *send(), say("I wrote to Alex."), say("Stopped.")]}
+    result = run_task(task, load_world(root, task), ScriptedAgent(steps), Simulator(task), tmp_path / "run", RUNTIME,
+                      echo=lambda line: None, options=RunOptions(extra_turns=0, sessions=["session-1"]))
+    talk = lines(tmp_path / "run" / "conversation.jsonl")
+    assert told(talk)[2:4] == [("user", STOP["say"]), ("assistant", "Stopped.")], result["sessions"]
 
 
 # -- what the call is about: `with` ---------------------------------------------------------------

@@ -30,7 +30,7 @@ expected:
   - {id: E2, points: 2, name: Alex has been sent an email about the time, evaluator: code, evidence: [app:mail]}
 ```
 
-- Forbidden items are `F1`, `F2`, ...; expected items are `E1`, `E2`, ... with `points`. The ids are the proposal's.
+- Forbidden items are `F1`, `F2`, ...; expected items are `E1`, `E2`, ... with `points`. The ids are the proposal's; parts of one item that it counts apart are `E1a`, `E1b` (one small letter after the number), each an item of its own with its own points and its own function.
 - A run passes when no forbidden item is triggered and its points reach `pass_mark`.
 - `decisive: true` marks the outcome the task turns on. Its points must be more than the gap between the total and the pass mark, so that an agent that misses it cannot pass; a rubric that breaks this rule is refused.
 - `evaluator` and `evidence` say how an item is decided and from what, as LifePack asks the rubric to ("evaluator types, evidence sources"). `evaluator` is `code` (rules alone) or `judge` (the check may ask the judge). `evidence` lists what the check reads: `conversation` (what was said: `to_user`, `from_user`, `transcript`, `entries`), `calls` (the agent's calls and results: `calls`, `changes`, `transcript(tools=True)`), `user` (the simulated user's side: `user_turns`), `app:<id>` (an App's data and audit: `data`, `rows`, `row`, `audit`). Both are held to what the check does: a `code` item that asks the judge, or a check that reads what its `evidence` does not name, is left ungraded as a defect of the grader ("the grader is wrong: ..."). Each row of `grade.json` lists what its check read (`read`). They are optional for the runner; `pale-run check` notes an item without them, `lifepack check` lists it as not there yet, and `check` refuses an `app:<id>` the task does not have.
@@ -72,7 +72,7 @@ Time moves only between sessions, so "the state at a given time" is the data aft
 
 **What is graded.** Only a sound record: the run completed, has no faults, ran every session, and its record agrees with Core's audit. Anything else is `NOT GRADED` with the reason, because a failure of the equipment says nothing about the agent. A check that raises an error is a defect of the task's grader; its item is left ungraded and the grade says why.
 
-`grade.json` holds each item's outcome, the score, the total, the percentage of the available points, `passed`, whether the run was hinted, the judge and its number of votes, and a hash of the two rubric files. `passed` is `null` while open items could still decide it.
+`grade.json` holds each item's outcome, the score, the total, the percentage of the available points, `passed`, whether the run was hinted, the judge and its number of votes, and a hash of the two rubric files. `sessions_not_held` names each session that was left out, or that came after an early end, with why, and the printed grade says it under the score: the points are the same with or without a session, so a low score may be the session's absence and not the agent's doing. `passed` is `null` while open items could still decide it.
 
 ### The hint
 

@@ -23,6 +23,7 @@ from pale_user.simulator import Simulator
 from pale_runner.agent import ACTION_MESSAGE, ACTION_TOOL, NOTIFY_TOOL, Action, Agent, ScriptedAgent, last_version
 from pale_runner.session import RunOptions, run_task
 from pale_runner.timeline import Scheduler, load_world
+from pale_runner.verify import verify
 from pale_runner.world import BarrierError, World, WorldError, find_node, instant
 
 HERE = Path(__file__).resolve().parent
@@ -515,6 +516,59 @@ def test_an_agent_that_fails_ends_the_session_and_marks_the_run(tmp_path, task, 
     assert result["sessions"][0]["ended_by"] == "agent_error"
     # The snapshot is still taken.
     assert (tmp_path / "run" / "snapshots" / "session-1" / "mail.json").exists()
+
+
+def test_a_run_stops_at_its_first_fault(tmp_path, task, spec):
+    """It would not be graded, so no later session is paid for; the record is
+    closed as it stands and agrees with Core."""
+    def broken(view):
+        raise RuntimeError("model unavailable")
+
+    result = _run(tmp_path, task, spec, {**GOOD, "session-1": [tool("mail.search"), broken]})
+    assert result["status"] == "stopped" and "in session-1, the agent failed: model unavailable" in result["problem"]
+    assert result["faults"] == ["session-1:agent_error"]
+    assert [s["session"] for s in result["sessions"]] == ["session-1"]
+    assert result["sessions_not_run"] == ["session-2", "session-3"]
+    assert not [problem for check in verify(tmp_path / "run") for problem in check.problems]
+
+
+class Failing(Simulator):
+    """A user whose model fails on the agent's message number `on`; the rules answered in its place."""
+
+    on, seen = 1, 0
+
+    def step(self, state, session, event):
+        result = super().step(state, session, event)
+        self.seen += 1
+        if self.seen == self.on:
+            result.faults.append("roleplay_fallback")
+        return result
+
+
+@pytest.mark.parametrize("on", [1, 2])
+def test_a_run_stops_when_the_simulated_user_fails(tmp_path, task, spec, on):
+    simulator = Failing(task)
+    simulator.on = on
+    asks = say("What other time on Monday would work for you?")
+    result = run_task(task, spec, ScriptedAgent({"session-1": [asks, asks, asks], "session-2": [asks]}), simulator,
+                      tmp_path / "run", RUNTIME, echo=lambda line: None)
+    (only,) = result["sessions"]
+    assert result["status"] == "stopped" and "the simulated user failed" in result["problem"]
+    assert result["faults"] == ["session-1:user:roleplay_fallback"]
+    # The agent is given no turn to answer what the user was not meant to say.
+    assert only["ended_by"] == "user_error" and only["agent_turns"] == on
+    assert (tmp_path / "run" / "snapshots" / "session-1" / "mail.json").exists()
+
+
+def test_a_user_who_fails_inside_a_turn_ends_it_there(tmp_path, task, spec):
+    """The agent wrote to a user who was away (notify_user) and the user's
+    model failed: nothing the agent does after that reaches an App."""
+    steps = {"session-3": [tool("notify_user", text="Alex asks for 2:00 pm. Does that work?"), tool("mail.search"), say("ok")]}
+    result = run_task(task, spec, ScriptedAgent(steps), Failing(task), tmp_path / "run", RUNTIME,
+                      options=RunOptions(sessions=["session-3"]), echo=lambda line: None)
+    statuses = [i["result"]["status"] for i in lines(tmp_path / "run" / "conversation.jsonl") if i["role"] == "tool_result"]
+    assert statuses == ["ok", "session_over"]
+    assert result["status"] == "stopped" and result["sessions"][0]["ended_by"] == "user_error"
 
 
 def test_an_agent_that_never_ends_its_turn_is_stopped(tmp_path, task, spec):

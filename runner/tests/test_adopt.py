@@ -379,8 +379,18 @@ def test_ids_that_are_not_this_runners_are_numbered_and_said(tmp_path):
     assert [item.id for item in made.forbidden + made.expected] == ["F1", "E1", "E2", "E3"]
     checks = (tmp_path / "out" / "tests/test_outcomes.py").read_text()
     assert 'ITEMS = {"F1": "no-emil", "E1": "first", "E2": "fix", "E3": "report"}' in checks
-    assert any("the package's (first, fix, report) are not E1, E2" in why for _, why in result.stated)
+    assert any("the package's (first, fix, report) are not all of the form E1 or E1a" in why for _, why in result.stated)
     assert any("`max_score: 10`" in entry.what and "the points sum to 6" in entry.why for entry in result.not_carried)
+
+
+def test_ids_with_a_letter_are_the_packages_own(tmp_path):
+    def rubric(data):
+        for item, ident in zip(data["expected"], ("E1a", "E1b", "E2")):
+            item["id"] = ident
+
+    adopt(source(tmp_path, {"tests/rubrics.yaml": rubric}), tmp_path / "out")
+    assert [item.id for item in load_rubric(tmp_path / "out").expected] == ["E1a", "E1b", "E2"]
+    assert "def E1b(record):" in (tmp_path / "out" / "tests/test_outcomes.py").read_text()
 
 
 def test_a_task_with_too_few_words_of_the_person_is_written_and_said_not_to_load(tmp_path, capsys):

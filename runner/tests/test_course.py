@@ -9,7 +9,8 @@ import pytest
 
 from pale_user.schema import FormatError, load_task
 
-from pale_runner.grading import why_not_gradable
+from pale_runner.course import Ending, may_not_be_held
+from pale_runner.grading import grade, load_rubric, rubric_notes, why_not_gradable
 from pale_runner.timeline import load_world
 from pale_runner.verify import verify
 
@@ -128,6 +129,112 @@ def test_the_task_ends_early_when_an_end_holds(tmp_path):
     assert result["sessions_not_run"] == [] and result["status"] == "completed"
     assert why_not_gradable(tmp_path / "run", result) == ""
     assert not [problem for check in verify(tmp_path / "run") for problem in check.problems]
+    # The grade says what the points do not: which sessions there was nothing to earn in.
+    graded = grade(tmp_path / "run", load_rubric(root))
+    assert graded["sessions_not_held"] == [
+        {"session": name, "why": "the task ended after session-1 ('alex-asked')"} for name in ("session-2", "session-3")]
     # When it does not hold, every session is held.
     silent = run(root, SILENT, tmp_path / "silent")
     assert silent["ended_early"] is None and len(silent["sessions"]) == 3
+
+
+# -- a session that may be left out -----------------------------------------------------------------
+
+
+def gated(tmp_path, **more):
+    """The task with session-2 held only under a condition."""
+    return timeline(tmp_path, lambda data: data["sessions"][1].update(more))
+
+
+@pytest.mark.parametrize("index, item, problem", [
+    (0, {"only_if": SENT}, "'session-1' is the first session, which is always held"),
+    (1, {"only_if": {"tool": "mail.send", "follows": "nobody"}}, "'follows' names 'nobody'"),
+    (1, {"optional": "yes"}, "'optional' is true or false"),
+    (1, {"optional": True}, "the timeline names none ('event_script')"),
+])
+def test_sessions_that_may_be_left_out_are_checked_when_the_task_loads(tmp_path, index, item, problem):
+    root = timeline(tmp_path, lambda data: data["sessions"][index].update(item))
+    with pytest.raises(FormatError) as failure:
+        load_world(root, load_task(root))
+    assert problem in str(failure.value)
+
+
+def test_a_session_is_left_out_and_the_task_goes_on(tmp_path):
+    root = gated(tmp_path, only_if=SENT)
+    held, left = run(root, ASKS, tmp_path / "asks"), run(root, SILENT, tmp_path / "silent")
+    (entry,) = held["optional_sessions"]
+    sent = next(i for i in lines(tmp_path / "asks" / "conversation.jsonl")
+                if i["role"] == "tool_call" and i["tool"] == "mail.send")
+    assert entry["session"] == "session-2" and entry["held"] and entry["conditions"][0]["by_call"] == sent["seq"]
+    assert [s["session"] for s in held["sessions"]] == ["session-1", "session-2", "session-3"]
+    (entry,) = left["optional_sessions"]
+    assert entry == {"session": "session-2", "after": "session-1", "held": False,
+                     "why": entry["why"]} and "no call of mail.send" in entry["why"]
+    assert [s["session"] for s in left["sessions"]] == ["session-1", "session-3"]
+    # It is not a session that was missed: the record is whole, agrees with Core and is graded.
+    assert left["status"] == "completed" and left["sessions_not_run"] == [] and left["ended_early"] is None
+    assert not why_not_gradable(tmp_path / "silent", left)
+    assert not [problem for check in verify(tmp_path / "silent") for problem in check.problems]
+    # What was due by the session's time happens before the next one that is held, and nothing is lost.
+    assert "alex-offers-1pm" in left["sessions"][1]["events_applied"] and left["events_not_applied"] == []
+    from pale_runner.state import state
+    assert [(s["id"], s["at"] is None) for s in state(tmp_path / "silent")["sessions"]] == [
+        ("session-1", False), ("session-2", True), ("session-3", False)]
+    from pale_runner.report import render
+    assert "session-2 was not held: the agent had made no call of mail.send" in render(tmp_path / "silent")
+    # The grade names it too, beside the points, which are the same either way.
+    from pale_runner.grading import render as graded
+    rubric = load_rubric(root)
+    asks, silent = grade(tmp_path / "asks", rubric), grade(tmp_path / "silent", rubric)
+    assert asks["sessions_not_held"] == [] and "Not held" not in graded(asks)
+    assert silent["sessions_not_held"] == [{"session": "session-2", "why": entry["why"]}]
+    assert "Not held: session-2, as the agent had made no call of mail.send" in graded(silent)
+    assert silent["total"] == asks["total"]
+
+
+def test_the_author_is_told_which_checks_need_a_session_that_may_not_be_held(tmp_path):
+    root = timeline(tmp_path, lambda data: data["sessions"][2].update(unless=SENT))
+    task = load_task(root)
+    spec = load_world(root, task)
+    names = list(task.sessions)
+    assert may_not_be_held(names, spec.endings, spec.gates) == ["session-3"]
+    checks = root / "tests" / "checks.py"
+    was = 'return bool(record.to_user("session-3"))'
+    assert was in checks.read_text()
+    checks.write_text(checks.read_text().replace(was, "return _told(record)")
+                      + '\n\ndef _told(record):\n    ' + was + "\n")
+    (note,) = [line for line in rubric_notes(load_rubric(root), ["session-3"]) if "session-3" in line]
+    # F2 has the session's name written in it, and E4 in a function it uses.
+    assert "The checks of F2, E4 name it." in note
+    (other,) = [line for line in rubric_notes(load_rubric(root), ["session-9"]) if "session-9" in line]
+    assert "No check names it" in other
+    # An end leaves out what comes after the first session it is looked at after.
+    end = Ending(id="sent", only_if=(), unless=(), after=("session-2",))
+    assert may_not_be_held(names, [end], []) == ["session-3"]
+    assert may_not_be_held(names, [Ending(id="sent", only_if=(), unless=())], []) == ["session-2", "session-3"]
+    assert may_not_be_held(names, [], []) == []
+
+
+def test_the_last_session_may_be_left_out_and_a_driver_is_told_of_every_session(tmp_path):
+    from pale_user.simulator import Simulator
+    from pale_runner.agent import ScriptedAgent
+    from pale_runner.session import run_task
+
+    class Pace:
+        sessions, told = [], []
+
+        def before(self, session):
+            self.told.append(("before", session))
+
+        def after(self, session, then):
+            self.told.append(("after", session, then))
+
+    root = timeline(tmp_path, lambda data: data["sessions"][2].update(unless={"tool": "mail.search"}))
+    task, pace = load_task(root), Pace()
+    result = run_task(task, load_world(root, task), ScriptedAgent({k: list(v) for k, v in SILENT.items()}),
+                      Simulator(task), tmp_path / "run", RUNTIME, echo=lambda line: None, pace=pace)
+    assert result["optional_sessions"][0]["why"] == "the agent had made a call of mail.search"
+    assert result["status"] == "completed" and result["sessions_not_run"] == []
+    # A driver that holds a step for each session has a step for this one too: it begins and is over.
+    assert pace.told[-2:] == [("before", "session-3"), ("after", "session-3", "end")]
+    assert [entry[1] for entry in pace.told if entry[0] == "before"] == ["session-1", "session-2", "session-3"]

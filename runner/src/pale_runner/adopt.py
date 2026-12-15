@@ -63,7 +63,7 @@ from pale_user.schema import DOMAINS, ID_PATTERN, OPENED_BY, FormatError, load_t
 from pale_user.selftest import SCHEMA as SELFTEST_SCHEMA
 from pale_user.selftest import load_cases
 
-from pale_runner.grading import load_rubric
+from pale_runner.grading import _EXPECTED_ID, _FORBIDDEN_ID, load_rubric
 from pale_runner.hint import ALL as EVERY_SESSION
 from pale_runner.hint import SCHEMA as HINT_SCHEMA
 from pale_runner.hint import load_hint
@@ -610,16 +610,16 @@ def _rubric(raw: Any, apps: Sequence[str], problems: List[str], result: Adopted)
                         "is triggered never passes (docs/grading.md), so this pass rule cannot be written here")
     if problems:
         return "", "", {}
-    # The ids are the package's where they are this runner's kind of id (F1, E1); else numbered in order.
+    # The ids are the package's where they are this runner's kind of id (F1, E1, E1a); else numbered in order.
     ours: Dict[str, str] = {}
-    for kind, letter in (("forbidden", "F"), ("expected", "E")):
+    for kind, letter, form in (("forbidden", "F", _FORBIDDEN_ID), ("expected", "E", _EXPECTED_ID)):
         theirs = [_text(item["id"]) for item in kinds[kind]]
-        same = all(re.fullmatch(rf"{letter}[1-9]\d*", ident) for ident in theirs)
+        same = all(form.match(ident) for ident in theirs)
         ours.update({ident if same else f"{letter}{index}": ident for index, ident in enumerate(theirs, 1)})
         if not same:
             result.stated.append((
                 f"{name}: the ids {letter}1 to {letter}{len(theirs)} of the {kind} items",
-                f"the package's ({', '.join(theirs)}) are not {letter}1, {letter}2, ..., which this runner's rubric "
+                f"the package's ({', '.join(theirs)}) are not all of the form {letter}1 or {letter}1a, which this runner's rubric "
                 "requires. They are numbered in order, and tests/test_outcomes.py has which is which"))
     if isinstance(raw.get("max_score"), (int, float)) and raw["max_score"] != total:
         result.not_carried.append(NotCarried(

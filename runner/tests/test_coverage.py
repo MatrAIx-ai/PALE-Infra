@@ -97,3 +97,38 @@ def test_the_command_prints_the_report_writes_it_and_fails_on_a_problem(shed, tm
     _messages(shed, ["soon"])
     assert main(["lifepack", "coverage", str(shed)]) == 1
     assert "'soon' is not a date" in capsys.readouterr().out
+
+
+def _change(root, edit):
+    path = root / "environment" / "workspace" / "messages" / "seed.json"
+    seed = json.loads(path.read_text())
+    edit(seed["messages"])
+    path.write_text(json.dumps(seed))
+
+
+def test_records_without_an_id_are_counted_one_by_one(shed):
+    """An App may know its records by another name (a commit by its hash): each is a record all the same."""
+    from pale_runner.coverage import Source, _date_records
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    zone, problems = ZoneInfo("America/New_York"), []
+    rows = [{"sha": "a1", "at": "2027-03-01T09:00:00-05:00"}, {"sha": "b2", "at": "2027-03-02T09:00:00-05:00"},
+            {"id": "c", "at": "2027-03-03T09:00:00-05:00"}, {"id": "c", "at": "2027-03-04T09:00:00-05:00"},
+            {"sha": "d4"}]
+    source = Source("forge.commits", "x.json", "0", "at")
+    _date_records(source, rows, zone, datetime(2027, 3, 11, 10, tzinfo=zone), problems)
+    assert source.counted == {"#1": ["2027-03-01"], "#2": ["2027-03-02"], "c": ["2027-03-03"], "#4": ["2027-03-04"]}
+    assert source.records == 5 and source.excluded == [{"id": "#5", "reason": "no at"}]
+    assert problems == ["forge.commits #5: has no at"]
+
+
+def test_a_record_may_be_dated_by_several_of_its_fields(shed):
+    _messages(shed, ["2027-03-01T09:00:00-05:00", "2027-03-02T09:00:00-05:00"])
+    _change(shed, lambda rows: rows[0].update(edited_at="2027-03-05T09:00:00-05:00"))
+    toml = shed / "task.toml"
+    toml.write_text(toml.read_text().replace('timezone = "America/New_York"', 'timezone = "America/New_York"\n'
+                                             'history = { "messages.messages" = "sent_at, edited_at" }'))
+    found = next(s for s in coverage(shed)["sources"] if s["source"] == "messages.messages")
+    # Each field the record has is a day of its history; one it lacks is no problem while another dates it.
+    assert found["counted_records"] == {"m0": ["2027-03-01", "2027-03-05"], "m1": ["2027-03-02"]}
+    assert coverage(shed)["problems"] == []

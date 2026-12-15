@@ -23,8 +23,9 @@ event with `only_if` or `unless`, and `reactions`, which is how another person
 answers the agent, and `interjections`, what the user writes while the agent
 is at work (see reactions.py). With `wakeups` the agent may ask to be
 woken later, which adds a session while the task runs (see wakeups.py).
-`changes` give a later session another opening or goal, and `end` ends the
-task early, each on a condition (see course.py). With `event_script` a script
+`changes` give a later session another opening or goal, `end` ends the
+task early, and a session with `only_if`, `unless` or `optional` may be left
+out, each on a condition (see course.py). With `event_script` a script
 of the task's own says, before each session, which events follow from what
 the Apps hold (see event_script.py).
 
@@ -37,6 +38,7 @@ time, so the agent sees it from that session on.
 from __future__ import annotations
 
 import base64
+import copy
 import json
 import re
 from dataclasses import dataclass, field
@@ -49,7 +51,7 @@ from pale_user.interfaces import EnvironmentView
 from pale_user.layout import Layout, read_yaml
 from pale_user.schema import FormatError, UserTask
 
-from pale_runner.course import Change, Ending, read_changes, read_endings
+from pale_runner.course import Change, Ending, Gate, read_changes, read_endings, read_gates
 from pale_runner.event_script import KEY as EVENT_SCRIPT, EventScript, read_event_script
 from pale_runner.reactions import (Condition, Interjection, Reaction, Reactor, check_follows, read_conditions,
                                    read_interjections, read_reactions)
@@ -111,8 +113,8 @@ class UserView(EnvironmentView):
     at the moment of the look.
     """
 
-    def __init__(self, world: World) -> None:
-        self.world = world
+    def __init__(self, world: World, reactor: Optional[Reactor] = None) -> None:
+        self.world, self.reactor = world, reactor
         self._arrived: List[Dict[str, Any]] = []
 
     def arrived(self, events: List[Timed]) -> None:
@@ -134,6 +136,11 @@ class UserView(EnvironmentView):
         if app not in self.world.apps:
             return None
         return self.world.snapshot(app)["snapshot"].get("data")
+
+    def calls(self) -> List[Dict[str, Any]]:
+        return [{"session": call["session"], "seq": call["seq"], "at": call["at"].isoformat(), "tool": call["tool"],
+                 "arguments": copy.deepcopy(call["arguments"]), "result": copy.deepcopy(call["result"])}
+                for call in (self.reactor.calls if self.reactor else ())]
 
 
 def look_problems(task: UserTask, view: EnvironmentView) -> List[str]:
@@ -161,6 +168,7 @@ class WorldSpec:
     interjections: List[Interjection] = field(default_factory=list)  # what the user writes while the agent works
     changes: List[Change] = field(default_factory=list)  # a later session's opening or goal, on a condition
     endings: List[Ending] = field(default_factory=list)  # when the task ends before its last session
+    gates: List[Gate] = field(default_factory=list)  # the sessions that may be left out
     # The task's own script, asked before every session which events follow
     # from where the Apps stand (event_script.py).
     event_script: Optional[EventScript] = None
@@ -172,11 +180,12 @@ class WorldSpec:
 
     def conditions(self) -> List[Tuple[str, Condition]]:
         """Every condition on a call of the agent, with where it is written."""
-        return _conditions(self.events, self.reactions, self.interjections, self.changes, self.endings)
+        return _conditions(self.events, self.reactions, self.interjections, self.changes, self.endings, self.gates)
 
 
 def _conditions(events: Sequence[Any], reactions: Sequence[Reaction], interjections: Sequence[Interjection],
-                changes: Sequence[Change] = (), endings: Sequence[Ending] = ()) -> List[Tuple[str, Condition]]:
+                changes: Sequence[Change] = (), endings: Sequence[Ending] = (),
+                gates: Sequence[Gate] = ()) -> List[Tuple[str, Condition]]:
     return ([(f"event '{event.event_id}'", condition) for event in events if isinstance(event, WorldEvent)
              for condition in event.only_if + event.unless]
             + [(f"reaction '{reaction.id}'", reaction.to) for reaction in reactions]
@@ -186,7 +195,9 @@ def _conditions(events: Sequence[Any], reactions: Sequence[Reaction], interjecti
             + [(f"change '{change.id}'", condition) for change in changes
                for condition in change.only_if + change.unless]
             + [(f"end '{ending.id}'", condition) for ending in endings
-               for condition in ending.only_if + ending.unless])
+               for condition in ending.only_if + ending.unless]
+            + [(f"session '{gate.session}'", condition) for gate in gates
+               for condition in gate.only_if + gate.unless])
 
 
 # The form Core's date-time check accepts: date, "T", time with seconds, offset.
@@ -607,11 +618,12 @@ def load_world(root: Any, task: UserTask) -> WorldSpec:
         goals = None  # load_task reports it
     changes = read_changes(goals, list(task.sessions), taken, str(goals_path), problems)
     endings = read_endings(raw.get("end"), list(task.sessions), taken + [c.id for c in changes], str(path), problems)
+    event_script = read_event_script(root, raw.get(EVENT_SCRIPT), str(path), problems)
+    gates = read_gates(raw.get("sessions"), list(task.sessions), raw.get(EVENT_SCRIPT) is not None, str(path), problems)
     check_follows([(f"{path}: {where}", condition)
-                   for where, condition in _conditions(events, reactions, interjections, changes, endings)],
+                   for where, condition in _conditions(events, reactions, interjections, changes, endings, gates)],
                   reactions, problems)
     wakeups = read_wakeups(raw.get("wakeups"), task, str(path), problems)
-    event_script = read_event_script(root, raw.get(EVENT_SCRIPT), str(path), problems)
 
     start = raw.get("start")
     if start is not None:
@@ -643,7 +655,7 @@ def load_world(root: Any, task: UserTask) -> WorldSpec:
     if problems:
         raise FormatError(problems)
     return WorldSpec(apps=apps, start=start, events=events, publishers=publishers, reactions=reactions,
-                     wakeups=wakeups, interjections=interjections, changes=changes, endings=endings,
+                     wakeups=wakeups, interjections=interjections, changes=changes, endings=endings, gates=gates,
                      event_script=event_script, workspace=workspace_info)
 
 
@@ -689,23 +701,42 @@ class Scheduler:
         events follow from where the Apps stand, and put them on the timeline
         (event_script.py). `said` is the conversation so far, `of_session`
         the session each applied event came before or happened in."""
-        snapshots = {app: self.world.snapshot(app)["snapshot"] for app in self.world.apps}
         given = {
-            "session": {"id": session, "at": at}, "previous": previous, "start": start, "apps": snapshots,
-            "chat": {"messages": said},
-            "delivered": [{**event, "session": of_session.get(event["id"])} for event in self.delivered],
+            **self._given(session, at, previous, start, said, of_session),
             "fixed": [{"id": event.event_id, "at": event.at,
                        "app": event.publisher if isinstance(event, Delivery) else event.app}
                       for event in self.due_by(at)],
         }
         used = self.applied + [event.event_id for event in self._pending] + [left["event_id"] for left in self.left_out]
-        clocks = [snapshot["virtual_now"] for snapshot in snapshots.values()]
+        clocks = [snapshot["virtual_now"] for snapshot in given["apps"].values()]
         made = script.events(given, list(self.world.apps), used, not_before=max(clocks, key=instant) if clocks else None)
         for event in made:
             self.add(event["app"], event["event"], reaction=False)
             self.from_script.append({"id": event["id"], "event_id": event["event"]["event_id"], "app": event["app"],
                                      "at": event["event"]["at"], "before_session": session})
         return made
+
+    def ask_opens(self, script: EventScript, session: str, at: str, previous: Optional[Dict[str, str]],
+                  following: Optional[Dict[str, str]], start: str, said: List[Dict[str, Any]],
+                  of_session: Dict[str, str], not_before: Optional[str] = None) -> Optional[Dict[str, str]]:
+        """Ask the task's script whether an optional session is held. What is
+        due by its time has not been applied. A time it gives before
+        `not_before`, where the session before ended (the agent let time pass
+        in it), is that one."""
+        answer = script.opens({**self._given(session, at, previous, start, said, of_session), "next": following})
+        if answer and "at" in answer and not_before is not None and instant(answer["at"]) < instant(not_before):
+            answer["at"] = not_before
+        return answer
+
+    def _given(self, session: str, at: str, previous: Optional[Dict[str, str]], start: str,
+               said: List[Dict[str, Any]], of_session: Dict[str, str]) -> Dict[str, Any]:
+        """What the task's script is given, whatever it is asked."""
+        return {
+            "session": {"id": session, "at": at}, "previous": previous, "start": start,
+            "apps": {app: self.world.snapshot(app)["snapshot"] for app in self.world.apps},
+            "chat": {"messages": said},
+            "delivered": [{**event, "session": of_session.get(event["id"])} for event in self.delivered],
+        }
 
     def next_at(self) -> Optional[str]:
         """The time of the next event that is waiting, if any."""

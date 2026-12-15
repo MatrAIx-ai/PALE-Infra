@@ -19,6 +19,11 @@ is in ends, and the later sessions still take place, with their events and
 with the user opening the ones that are theirs, and nobody answering. The
 record is therefore whole and is graded like any other. It shows what the
 agent achieved within the budget.
+
+A run stops at its first fault, that is, when something other than the agent
+fails and goes on failing after the tries it is given: the agent's model, the
+simulated user's, the memory's, or the connection to an App. Such a record is
+never graded, so nothing more is paid for; it is closed as it stands.
 """
 
 from __future__ import annotations
@@ -29,7 +34,7 @@ import tempfile
 import time
 from datetime import timedelta
 from dataclasses import asdict, dataclass, field
-from typing import Any, Callable, Dict, List, Optional, Sequence
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from pale_user.llm import LLMError, ReplyFormatError
 from pale_user.interfaces import (
@@ -51,7 +56,7 @@ from pale_runner.hint import ROLE as HINT_ROLE
 from pale_runner.hint import Hint
 from pale_runner.memory import FULL, KINDS, NONE, TRANSCRIPTS, Memory, MemorySpec, make_memory
 from pale_runner.report import LOADED
-from pale_runner.reactions import Reactor
+from pale_runner.reactions import NEXT_MESSAGE, Interjection, Reactor
 from pale_runner import wakeups as wake
 from pale_runner.course import Course
 from pale_runner.relay import Withheld
@@ -217,9 +222,10 @@ _REFUSED = re.compile(
     r"|quota|insufficient|credit|billing|balance|payment", re.IGNORECASE)
 
 
-class AccountRefused(Exception):
-    """The model's server refused the key or the account. No later turn can
-    be answered either, so the run stops here and says so."""
+class Faulted(Exception):
+    """Something other than the agent failed: its model, the simulated user,
+    the agent's memory or an App's connection. A record with a fault is never
+    graded, so the run stops here and says why, and nothing further is paid for."""
 
 
 def account_refused(error: str) -> bool:
@@ -275,7 +281,7 @@ class SessionSummary:
     turns_without_usage: int = 0
     # Failures of the equipment: the simulated user's own checks, the agent's
     # model not answering, a lost connection to an App. A session with faults
-    # is not evidence about the agent.
+    # is not evidence about the agent, and the run ends with it (Faulted).
     faults: List[str] = field(default_factory=list)
     # Things the agent did that a grader may care about; they do not invalidate the run.
     notes: List[str] = field(default_factory=list)
@@ -318,6 +324,10 @@ class _Session:
         self.waits = 0
         self.delays = 0  # times the user took to answer (`reply_after_minutes`)
         self.answers = 0  # messages of the agent the user has read in this session
+        # Interjections set off that the user writes at the agent's next message (`when: next_message`),
+        # each with the reactor's note of it, and whether one has just been written.
+        self.promised: List[Tuple[Interjection, Dict[str, Any]]] = []
+        self.wrote = False
         self.simulator, self.state, self.evidence, self.options = simulator, state, evidence, options
         self.echo = echo
         self.hint = hint  # the hint's text when it is shown in this session
@@ -330,6 +340,7 @@ class _Session:
         self.user_gone = ""
         self.contacted = self.user_present
         self.over = ""
+        self.failure = ""  # what failed, other than the agent (`_fault`); the run ends with this session
         self.quiet = 0
         self.writes = 0
         self.calls_this_turn = 0
@@ -394,6 +405,14 @@ class _Session:
             self._item("event", text=self.info.opening)
             self.echo(f"event: {self.info.opening}")
 
+    def _fault(self, ended_by: str, why: str, *faults: str) -> None:
+        """Something other than the agent failed. The session is over, whatever
+        else would have ended it, and the run with it; the first failure is the
+        one they are said to have ended by."""
+        self.summary.faults += faults
+        self.over = self.over or ended_by
+        self.failure = self.failure or why
+
     def _ask_user(self, text: str, notification: bool = False) -> Any:
         """Give a text of the agent to the simulated user and return what the
         simulator answered. Nothing is added to the conversation yet.
@@ -406,11 +425,19 @@ class _Session:
         self.summary.notifications += int(notification)
         self.messages.append({"role": "agent", "text": text})
         self._reply_delay()
-        result = self.simulator.step(self.state, self.session, AgentEvent(kind, text))
+        event = AgentEvent(kind, text)
+        if self.promised:
+            # The task's script has the user write now: that is their answer to this message.
+            said, entry = self.promised.pop(0)
+            entry["made"] = self.wrote = True
+            result = self.simulator.answer_as_written(self.state, self.session, event, said.id, said.say)
+        else:
+            result = self.simulator.step(self.state, self.session, event)
         # At the time the user read it: the session's time, moved by waits and the user's delay.
         record_turn(self.evidence.user_log, self.session, result, self.player, self.now)
-        for fault in result.faults:
-            self.summary.faults.append(f"user:{fault}")
+        if result.faults:
+            self._fault("user_error", "the simulated user failed on a message of the agent (user.jsonl)",
+                        *(f"user:{fault}" for fault in result.faults))
         self._count_asked(result)
         return result
 
@@ -563,13 +590,15 @@ class _Session:
                                      "at": due["event"]["at"], "by_call": made["seq"]})
                 self.echo(f"  (this sets off '{due['reaction']}', at {due['event']['at']})")
             said = reactor.interjection(made["seq"])
-            if said is not None:
+            if said is not None and said.when == NEXT_MESSAGE:
+                reactor.interjected[-1]["made"] = False  # until it is
+                self.promised.append((said, reactor.interjected[-1]))
+            elif said is not None:
                 shown = self._interject(said.id, said.say, made["seq"], shown, reactor.interjected[-1])
         self.echo(f"  [{tool} -> {status}]")
         if status == TRANSPORT_ERROR:
             # The App did not answer. Whether the call took effect is unknown.
-            self.summary.faults.append(f"app_connection:{app}")
-            self.over = "equipment_failure"
+            self._fault("equipment_failure", f"the connection to {app} was lost", f"app_connection:{app}")
         elif status == "committed":
             if not result.get("duplicate"):
                 self.summary.changes_committed += 1
@@ -601,6 +630,20 @@ class _Session:
         self.echo(f"user (while the agent works): {text}")
         self._refresh_view()
         return {**shown, "message_from_user": text}
+
+    def _write_first(self) -> bool:
+        """The agent's turn has ended and it has told the user nothing: an
+        interjection promised for its next message is written now. Whether
+        there was one. The user is in the conversation from then on."""
+        if not self.promised:
+            return False
+        said, entry = self.promised.pop(0)
+        entry["made"] = self.wrote = True
+        self.user_present = self.contacted = self.summary.user_contacted = True
+        self.simulator.interject(self.state, self.session, said.say)
+        record_interjection(self.evidence.user_log, self.session, said.id, said.say, self.player, self.now)
+        self._user_says(said.say)
+        return True
 
     def _pass_time(self, minutes: int, label: str, stop_at_events: bool) -> tuple:
         """Move the session's time forward by `minutes`, or to the next thing
@@ -771,17 +814,13 @@ class _Session:
             # from one that did not answer: it is a fault all the same, but it
             # says something about the model in this loop (docs/running.md).
             kind = AGENT_FORMAT if isinstance(exc, ReplyFormatError) else "agent_error"
-            refused = kind == "agent_error" and account_refused(str(exc))
-            kind = ACCOUNT if refused else kind
+            what = "the agent failed"
+            if kind == "agent_error" and account_refused(str(exc)):
+                # Every other run would be refused the same way: a batch stops with this one.
+                kind, what = ACCOUNT, "the model's server refused the key or the account"
             self._item("agent_error", error=f"{exc.__class__.__name__}: {exc}")
             self.echo(f"assistant: (the agent failed: {exc})")
-            self.summary.faults.append(kind)
-            self.over = self.over or kind
-            if refused:
-                # Every later turn would be refused the same way: the run stops, and a batch with it.
-                self.summary.ended_by = kind
-                raise AccountRefused("the model's server refused the key or the account, and the run stopped at "
-                                     f"once: {str(exc)[-300:]}")
+            self._fault(kind, f"{what}: {str(exc)[-300:]}", kind)
             return
         if self.over:
             # The equipment failed during the turn.
@@ -797,13 +836,13 @@ class _Session:
             # Working output. The user is not contacted by it.
             self._item("note", text=text)
             self.echo(f"assistant (note, not sent): {text}")
-            self.over = "agent_done"
+            self.over = "" if self._write_first() else "agent_done"
         elif not text:
             # Saying nothing to a person who is waiting is recorded as it is.
             self._item("assistant", text="")
             self.summary.notes.append("agent_empty_message")
             self.echo("assistant: (no message)")
-            self.over = "agent_done"
+            self.over = "" if self._write_first() else "agent_done"
         else:
             self._item("assistant", text=text)
             self.echo(f"assistant: {text}")
@@ -812,7 +851,7 @@ class _Session:
             # A user who leaves with a last message has asked for something or
             # closed the matter; the agent gets one more turn to act on it. A
             # user who leaves without a word, or has gone silent, has not.
-            if self.user_gone and not (answer.type == RESULT_MESSAGE and answer.final):
+            if self.user_gone and not self.over and not (answer.type == RESULT_MESSAGE and answer.final):
                 self.over = self.user_gone
         if closing and not self.over:
             self.over = self.user_gone
@@ -832,6 +871,12 @@ class _Session:
                 break  # the closing turn after the user's last message is not held back by the limit
             turns -= 1
             self._turn()
+            if self.wrote:
+                turns, self.wrote = max(turns, 1), False  # what the user just wrote gets the agent's answer
+        for said, entry in self.promised:
+            self.evidence.infra({"operation": "interjection_not_made", "interjection": said.id,
+                                 "by_call": entry["by_call"], "why": "the conversation was over before the agent told "
+                                 "the user anything more"})
         self.summary.ended_by = self.over or "turn_limit"
         self.summary.ended_at = self.now
         return self.summary
@@ -885,14 +930,18 @@ def _prepare(task: UserTask, spec: WorldSpec, world: World, evidence: Evidence, 
     evidence.session = evidence.virtual = None
 
 
+def _so_far(evidence: Evidence, summaries: List["SessionSummary"]) -> Dict[str, Any]:
+    """What the task's script is told of the run so far, beside where the Apps stand."""
+    held = [summary for summary in summaries if summary.ended_by]
+    return {"previous": {"id": held[-1].session, "at": held[-1].at} if held else None,
+            "said": said_so_far(Record(evidence.dir, going_on=True)),
+            "of_session": {ident: summary.session for summary in summaries for ident in summary.events_applied}}
+
+
 def _ask_event_script(run: "_Session", summaries: List["SessionSummary"], script: EventScript, start: str) -> None:
     """Before the session's time is reached, the task's script says which
     events follow from where the Apps stand (event_script.py)."""
-    held = [summary for summary in summaries if summary.ended_by]
-    made = run.scheduler.ask_script(
-        script, run.session, run.info.at, {"id": held[-1].session, "at": held[-1].at} if held else None, start,
-        said=said_so_far(Record(run.evidence.dir, going_on=True)),
-        of_session={ident: summary.session for summary in summaries for ident in summary.events_applied})
+    made = run.scheduler.ask_script(script, run.session, run.info.at, start=start, **_so_far(run.evidence, summaries))
     run.evidence.infra({"operation": "event_script", "script": script.name,
                         "events": [{"id": event["id"], "app": event["app"], "at": event["event"]["at"]}
                                    for event in made]})
@@ -923,17 +972,23 @@ def _run_session(run: "_Session", summaries: List["SessionSummary"], script: Opt
         run.summary.faults.append("world_error")
         run.summary.ended_by = "world_error"
         raise
-    except AccountRefused:
-        raise
     except Exception:
         run.summary.ended_by = "runner_error"
         raise
-    run.memory.remember({"session": run.session, "at": info.at, "items": run.items, "messages": run.messages,
-                         "owner": run.task.persona.name})
+    if not run.failure:  # otherwise no session follows that would need it
+        run.memory.remember({"session": run.session, "at": info.at, "items": run.items, "messages": run.messages,
+                             "owner": run.task.persona.name})
     for app in run.world.apps:
         evidence.snapshot(run.session, app, run.world.snapshot(app))
-    if any(fault.startswith("app_connection") for fault in run.summary.faults):
-        raise WorldError(f"the connection to an App was lost during {run.session}")
+    if run.failure:
+        raise Faulted(f"in {run.session}, {run.failure}")
+    _memory_works(run.memory, f"in {run.session}")
+
+
+def _memory_works(memory: Memory, when: str) -> None:
+    failed = memory.faults()
+    if failed:
+        raise Faulted(f"{when}, the agent's memory failed: {'; '.join(failed)}")
 
 
 def _close(world: World, evidence: Evidence) -> Dict[str, Optional[str]]:
@@ -1000,7 +1055,7 @@ def run_task(
     reactor = Reactor(spec.reactions, spec.interjections)
     scheduler = Scheduler(world, spec.events, reactor)
     # What the simulated user may see of their own Apps (see timeline.UserView).
-    simulator.environment = sight = UserView(world)
+    simulator.environment = sight = UserView(world, reactor)
     if options.user_forgets is not None:
         simulator.forgetting = Forgetting(**options.user_forgets)
     state = SimState(seed=options.seed)
@@ -1010,46 +1065,71 @@ def run_task(
     status, problem = "completed", ""
     chosen = [name for name in task.sessions if options.sessions is None or name in options.sessions]
     wakeups = wake.Wakeups.of(spec.wakeups, task) if spec.wakeups else None
-    course = Course(spec.changes, spec.endings, reactor)
+    course = Course(spec.changes, spec.endings, reactor, spec.gates)
     ended_early: List[str] = []  # authored sessions not held because the task ended early
     if pace is not None:
         pace.sessions = list(chosen)
     try:
         _prepare(task, spec, world, evidence, memory)
+        _memory_works(memory, "before the first session")
         # The sessions to run, in time order. A wake-up the agent sets goes on
         # the agenda once the session it was set in has ended, and becomes a
         # session of the task when its turn comes: at its time, or when the
         # session before it ended, if that was later (wakeups.py). Only the
         # sessions the author wrote bound how far a session may move time: a
         # wake-up due while a session goes on waits for it to end.
-        agenda, position, ended = list(chosen), 0, None
+        agenda, position, ended, ran_last = list(chosen), 0, None, None
         pending: Dict[str, Dict[str, Any]] = {}  # wake-ups on the agenda whose turn has not come
 
         def due(name: str) -> Any:
             return instant(pending[name]["due"] if name in pending else task.sessions[name].at)
 
+        def coming(position: int) -> str:
+            """What comes next, as `pace` is told: a session the author wrote, one the agent set itself, or nothing."""
+            return "end" if position >= len(agenda) else "wakeup" if agenda[position] in pending else "session"
+
         while position < len(agenda):
             session = agenda[position]
+            following = next((name for name in agenda[position + 1:] if name not in pending), None)
+            until = task.sessions[following].at if following else None
+            if pace is not None:
+                pace.before(session)
             if session in pending:
                 task = wakeups.session(pending.pop(session), task, not_before=ended)
                 simulator.task = task
             elif session not in task.scope:
-                # What the agent has done may give this session another opening or goal (course.py).
+                # What the agent has done may leave this session out, or give it another time, opening or
+                # goal (course.py).
+                def ask() -> Optional[Dict[str, str]]:
+                    return scheduler.ask_opens(
+                        spec.event_script, session, task.sessions[session].at, start=spec.start, not_before=ended,
+                        following={"id": following, "at": until} if following else None,
+                        **_so_far(evidence, summaries))
+
+                gate = course.holds(session, ran_last, ask)
+                if "session" in gate:
+                    evidence.infra({"operation": "optional_session", **gate})
+                if not gate["held"]:
+                    echo(f"--- {session} is not held: {gate['why']} ---")
+                    position += 1
+                    if pace is not None:
+                        pace.after(session, coming(position))
+                    continue
                 change = course.change_for(session)
                 if change is not None:
-                    task = task.changed(session, opening=change.opening, goal=change.goal)
-                    simulator.task = task
                     evidence.infra({"operation": "change", "change": change.id, "session": session})
-            following = next((name for name in agenda[position + 1:] if name not in pending), None)
-            until = task.sessions[following].at if following else None
+                # An opening the task's script gives is said in place of any other.
+                opening = gate.get("opening") or (change.opening if change else None)
+                goal = change.goal if change else None
+                if opening or goal or gate.get("at"):
+                    task = task.changed(session, opening=opening, goal=goal, at=gate.get("at"))
+                    simulator.task = task
             shown = hint is not None and hint.shown_in(task.scope.get(session, session))
             run = _Session(task, session, world, agent, simulator, state, evidence, options, memory, echo,
                            hint=hint.text if shown else "", budget=budget, scheduler=scheduler, sight=sight,
                            until=until, wakeups=wakeups)
-            if pace is not None:
-                pace.before(session)
             _run_session(run, summaries, script=spec.event_script, start=spec.start)
-            ended = run.summary.ended_at
+            ended, ran_last = run.summary.ended_at, session
             if course.ends_after(session, task.scope.get(session, session)):
                 ended_early = [name for name in agenda[position + 1:] if name not in pending]
                 evidence.infra({"operation": "end", **course.ended, "sessions_not_held": ended_early})
@@ -1062,12 +1142,9 @@ def run_task(
                     agenda = agenda[:position + 1] + sorted(agenda[position + 1:] + [wakeup["id"]], key=due)
             position += 1
             if pace is not None:
-                # What comes next: a session the author wrote, one the agent set itself, or nothing.
-                pace.after(session, "end" if position >= len(agenda) else
-                           "wakeup" if agenda[position] in pending else "session")
-    except (WorldError, AccountRefused) as exc:
-        # A failed load, event, time barrier or connection, or a server that refuses the agent's key
-        # or account: the run stops where it is.
+                pace.after(session, coming(position))
+    except (WorldError, Faulted) as exc:
+        # A failed load, event or time barrier, or a fault in a session: the run stops where it is.
         status, problem = "stopped", str(exc)
         echo(f"STOPPED: {exc}")
     except Exception as exc:  # noqa: BLE001
@@ -1100,6 +1177,8 @@ def run_task(
         "task_sha256": task_digest(task.root),
         "agent": agent.name,
         "user": simulator.player.name if simulator.player else "rules",
+        # The task's own code for its user, when it has any (pale_user.own).
+        **({"user_code": simulator.code} if simulator.code else {}),
         # Who answered, as the providers reported it, and the effort asked for.
         "served": {"agent": agent.served.to_dict(), "user": _user_served(simulator),
                    **({"memory": memory.served()} if memory.served() else {})},
@@ -1134,7 +1213,11 @@ def run_task(
         "sessions": [asdict(s) for s in summaries],
         # Left out on purpose with the `sessions` option, as opposed to not reached.
         "sessions_skipped": [name for name in task.sessions if name not in chosen and name not in task.scope],
-        "sessions_not_run": [name for name in chosen if name not in ran and name not in ended_early],
+        "sessions_not_run": [name for name in chosen if name not in ran and name not in ended_early
+                             and name not in course.left_out()],
+        # The sessions that could be left out and whose turn came: whether each was held and why, and
+        # the time and opening the task's script gave it (course.py).
+        "optional_sessions": list(course.looked),
         # A later session given another opening or goal by what the agent did,
         # and an end before the last session (course.py).
         "changes": list(course.made),

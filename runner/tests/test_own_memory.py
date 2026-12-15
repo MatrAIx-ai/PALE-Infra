@@ -99,16 +99,17 @@ def test_no_tool_can_be_called_after_a_conversation(tmp_path, monkeypatch):
     assert [problem for check in verify(out) for problem in check.problems] == []
 
 
-def test_a_start_that_fails_is_a_fault_of_the_run(tmp_path, monkeypatch):
+def test_a_start_that_fails_stops_the_run(tmp_path, monkeypatch):
     monkeypatch.setenv("REMEMBER_FAIL", "session-1")
     out = tmp_path / "run"
     result = _run(out)
-    assert result["faults"] == ["memory:after_session_error: 1 of 3 starts failed"]
+    assert result["faults"] == ["memory:after_session_error: 1 of 2 starts failed"]
+    assert result["status"] == "stopped" and "in session-1, the agent's memory failed" in result["problem"]
     failed = [entry for entry in lines(out / "memory.jsonl") if entry.get("error")]
     assert [entry["session"] for entry in failed] == ["session-1"] and "status 3" in failed[0]["error"]
-    # The run went on, with what the program had.
-    assert _said(out)[-1].startswith("I remember 1: february-rule.")
-    assert result["served"]["memory"] == {"program": {"starts": 3, "failed": 1}}
+    # No later session is held without what the program should have kept.
+    assert [s["session"] for s in result["sessions"]] == ["session-1"] and result["sessions_not_run"] == ["session-2"]
+    assert result["served"]["memory"] == {"program": {"starts": 2, "failed": 1}}
 
 
 def test_a_file_that_holds_a_key_is_not_put_in_the_record(tmp_path, monkeypatch):

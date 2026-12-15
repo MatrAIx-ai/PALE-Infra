@@ -17,7 +17,8 @@ What the file holds:
   `how: during_turn`.
 - `session`: the last session that ran, and all that ran, in order;
   `sessions`: each of them with when it opened, who opened it and when it
-  ended.
+  ended, and among them, with `at: null`, each session that was left out
+  (course.py).
 - `tool_calls`: every call the agent made, in order, whatever came of it: a
   read, a change, a call an App or Core refused, one that reached no App.
   Each has its session, its simulated time, the tool, the arguments as they
@@ -67,11 +68,26 @@ def state(run_dir: Any) -> Dict[str, Any]:
     opened = [session["session"] for session in record.summary.get("sessions") or [] if session.get("ended_by")]
     return {"schema": SCHEMA, "task_id": Path(str(record.summary.get("task") or "")).name,
             "session": {"id": opened[-1] if opened else None, "opened": opened},
-            "sessions": [{"id": session["session"], "at": session.get("at"), "opened_by": session.get("opened_by"),
-                          "ended_at": session.get("ended_at") or session.get("at")}
-                         for session in record.summary.get("sessions") or [] if session.get("ended_by")],
+            "sessions": sessions(record.summary),
             "chat": {"messages": messages(record)}, "tool_calls": tool_calls(record),
             "delivered": delivered(run), "apps": apps}
+
+
+def sessions(summary: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """The sessions that ran, in order, and those left out where each would have come."""
+    left = [entry for entry in summary.get("optional_sessions") or [] if not entry["held"]]
+
+    def after(name: Any) -> List[Dict[str, Any]]:
+        return [{"id": entry["session"], "at": None, "opened_by": None, "ended_at": None}
+                for entry in left if entry["after"] == name]
+
+    out = after(None)
+    for session in summary.get("sessions") or []:
+        if session.get("ended_by"):
+            out.append({"id": session["session"], "at": session.get("at"), "opened_by": session.get("opened_by"),
+                        "ended_at": session.get("ended_at") or session.get("at")})
+            out += after(session["session"])
+    return out
 
 
 def messages(record: Record) -> List[Dict[str, Any]]:

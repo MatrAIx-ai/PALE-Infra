@@ -33,9 +33,12 @@ is the author's, and which step comes depends only on the agent's calls.
 An **interjection** is the user's: a line the user writes while the agent is
 still at work, set off by a call of the agent ("Stop, pause everything." once
 the first message has been archived). It is given to the agent with the
-result of the call that set it off, at once, and is part of the user's own
-conversation from then on. Like a reaction it is the author's words and
-happens at most once.
+result of the call that set it off, at once, or, with `when: next_message`,
+in answer to the next thing the agent tells the user after that call ("Stop"
+on reading the first report that something was archived); when the turn ends
+and the agent has told them nothing, the user writes then. It is part of the
+user's own conversation from then on. Like a reaction it is the author's
+words and happens at most once.
 
 A call counts when it reached an App and succeeded. What the agent said in
 the conversation is not a call and sets nothing off.
@@ -273,12 +276,18 @@ class Reaction:
     unless: Tuple[Condition, ...] = ()
 
 
+# When the user writes an interjection: with the result of the call that set it off, or in answer to
+# the agent's next message, at the latest as its turn ends.
+AT_CALL, NEXT_MESSAGE = "call", "next_message"
+
+
 @dataclass(frozen=True)
 class Interjection:
     id: str
     to: Condition
     count: int  # on the call that is the count-th to meet `to`
     say: str
+    when: str = AT_CALL
 
 
 def delay(text: Any) -> Optional[int]:
@@ -343,12 +352,12 @@ def read_interjections(raw: Any, sessions: Sequence[str], taken: Sequence[str], 
     for index, item in enumerate(raw):
         here = f"{where}: interjections[{index}]"
         if not isinstance(item, dict) or not {"id", "to", "say"} <= set(item):
-            problems.append(f"{here}: expected a mapping with 'id', 'to' and 'say', and optionally 'count'")
+            problems.append(f"{here}: expected a mapping with 'id', 'to' and 'say', and optionally 'count' and 'when'")
             continue
-        unknown = sorted(set(item) - {"id", "to", "say", "count"})
+        unknown = sorted(set(item) - {"id", "to", "say", "count", "when"})
         if unknown:
             problems.append(f"{here}: unknown keys {unknown}")
-        ident, say, count = item["id"], item["say"], item.get("count", 1)
+        ident, say, count, when = item["id"], item["say"], item.get("count", 1), item.get("when", AT_CALL)
         condition = read_condition(item["to"], f"{here}: to", sessions, problems)
         if not isinstance(ident, str) or not ident.strip():
             problems.append(f"{here}: 'id' must be text")
@@ -358,10 +367,14 @@ def read_interjections(raw: Any, sessions: Sequence[str], taken: Sequence[str], 
             problems.append(f"{here}: 'say' is what the user writes, and cannot be empty")
         if not isinstance(count, int) or isinstance(count, bool) or count < 1:
             problems.append(f"{here}: 'count' is a whole number, 1 or more")
+        if when not in (AT_CALL, NEXT_MESSAGE):
+            problems.append(f"{here}: 'when' is '{AT_CALL}' (with the call's result, the default) or "
+                            f"'{NEXT_MESSAGE}' (in answer to what the agent next tells the user)")
+            continue
         if condition is None or not isinstance(ident, str) or not isinstance(say, str) or not say.strip() \
                 or not isinstance(count, int) or isinstance(count, bool) or count < 1:
             continue
-        out.append(Interjection(id=ident, to=condition, count=count, say=say.strip()))
+        out.append(Interjection(id=ident, to=condition, count=count, say=say.strip(), when=when))
     return out
 
 
@@ -529,8 +542,8 @@ class Reactor:
         fields.update(fields_of(arguments))
         for record in records:
             self._fields[record] = fields
-        call = {"session": session, "seq": seq, "tool": tool, "text": text, "fields": fields, "at": at,
-                "result": result}
+        call = {"session": session, "seq": seq, "tool": tool, "arguments": arguments, "text": text,
+                "fields": fields, "at": at, "result": result}
         self.calls.append(call)
         out = []
         live = {entry["reaction"] for entry in self.set_off if "held_back" not in entry}

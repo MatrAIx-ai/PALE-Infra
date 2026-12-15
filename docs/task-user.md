@@ -15,6 +15,7 @@ File names are those of LifePack 1.0, the layout tasks are delivered in ([lifepa
 | `context/user/goals.json` | This document | What the user wants in each session and when they stop. |
 | `context/user/script.json` | This document | What the user knows and how they respond. |
 | `context/user/history.json` | This document | Conversations from before the task (optional, section 2b). |
+| `context/user/simulator.py` | This document | The task's own code for its user (optional, section 7b). |
 | `tests/user-selftest.yaml` (`context/user/selftest.yaml` in the draft layout) | This document (new) | Scripted agent messages with the expected user behavior. Used by the author; not used during a run. |
 
 The user side reads nothing else. It does not read App records, `tests/` or `solution/`.
@@ -37,6 +38,8 @@ sessions:
 ```
 
 `at` is a date and time with a UTC offset, as the Task proposal template asks for sessions and events. A time without an offset is rejected, and so is a session placed earlier than the one before it. The first session has no `opening` (its opening is `instruction.md`), and every later session has one; loading fails otherwise.
+
+A session after the first may carry `only_if`, `unless` or `optional: true`: whether it is held at all is then decided by the runner, from what the agent did ([task-world.md](task-world.md)). The user side passes over them, and the person remembers nothing of a session that was not held.
 
 `opened_by: user` means the user starts the conversation with the opening. With `schedule` or `event` the user is away: the opening is the notice that woke the agent, and the user does not reply in that session unless the agent writes to them.
 
@@ -375,6 +378,31 @@ sessions:
 
 **Review report** (`pale.user.review/0.1`): per user turn a verdict (`ok`, `minor`, `helped`, `hindered`), tags, a reason and a weak "sounds human" opinion, plus counts taken from the run record.
 
+## 7b. A task's own code for its user (optional)
+
+Sections 4 to 6 describe a person by rules, and a model or the rules play them. A task whose person no rule here describes, such as facts that come true at an hour of the simulated day or a reading of the agent's words that the task pins with its own tests, brings its user as code in `context/user/simulator.py`:
+
+```python
+from pale_user.simulator import Simulator, standard_simulator
+
+class Maren(Simulator):
+    def step(self, state, session, event):              # one message of the agent (section 7)
+        archived = [c for c in self.environment.calls() if c["tool"] == "mail.move"]
+        if len(archived) > 20:
+            return self.answer_as_written(state, session, event, "too-many", "That is more than I meant. Stop.")
+        return super().step(state, session, event)      # everything else by the rules, or the model
+
+def make_simulator(task, model, reader):                # what --user and --reader give: None or a model's name
+    standard = standard_simulator(task, model, reader)  # the user the task would have without this file
+    return Maren(task, player=standard.player, asker=standard.asker)
+```
+
+- `make_simulator` returns a `Simulator` or a subclass of it. `pale-run run`, `batch`, `handin`, `validate` and `replay`, and the `pale-user` commands that play the user, all take it, without a wrapper around them; `pale-run check` loads the file and says that the task has one.
+- `answer_as_written(state, session, event, id, text)` answers with a line of the author's and keeps the record as for any turn. `self.clock.now()` is the simulated time, `self.environment.data(app)` an App's data as it is now, and `self.environment.calls()` the agent's calls that succeeded so far (`session`, `seq`, `at`, `tool`, `arguments`, `result`).
+- The other files of `context/user/` are still required and checked: they are what the reviewer reads, what the run's report shows, and what `super()` plays by.
+- `run.json` names the file and its SHA-256 (`user_code`), beside the model that plays the user, if any. A model is used as the simulator's `player` or `asker`, made with `pale_user.llm.make_llm`, so that the record can say which it was.
+- The code runs in the runner's own process, as the task's checks do, and is trusted as they are: it is the task's and is reviewed with it. The agent cannot read it in Harbor, as it cannot read the rest of `context/`. It has to decide from what it is given alone, so that the same run gives the same user, and it is one file: what it needs beside the two packages and Python's own library goes in it.
+
 ## 8. Coverage of what the open Task proposals ask for
 
 | Need | Where it goes | Now |
@@ -398,9 +426,9 @@ sessions:
 | Simulated and real time recorded apart | run record `virtual_time`, `wall_time` | yes |
 | Which Apps a task uses | `task.toml` `[metadata.pale] apps` | yes, optional |
 | How long the user takes to reply | `reply_after_minutes` in `goals.json` (section 4) | yes |
-| Rules that depend on the time | A rule is scoped by `sessions`, each with its time. A `when` in words is read by the model that plays the user, which is told the time | partly: no rule is checked against the clock by code |
-| The user writes while the agent works | `interjections` ([task-world.md](task-world.md)): a line set off by a call of the agent, given with that call's result | yes |
-| Response and no-reply paths of one task (branches) | `no_reply` and `when_away`; a later session that opens differently, or is not held, by what the agent did (`changes`, `end`) | partly: one run takes one path. Two runs that share a saved state are not there (the runtime's Core has no restore) |
+| Rules that depend on the time | A rule is scoped by `sessions`, each with its time; the task's own code (section 7b) reads the clock. A `when` in words is read by the model that plays the user, which is told the time | partly: no rule is checked against the clock by code |
+| The user writes while the agent works | `interjections` ([task-world.md](task-world.md)): a line set off by a call of the agent, given with that call's result, or on the agent's next report, or at the end of a silent turn (`when: next_message`) | yes |
+| Response and no-reply paths of one task (branches) | `no_reply` and `when_away`; a later session that opens differently, or is not held, by what the agent did or said (`changes`, `end`, a session's `only_if` or `optional`) | partly: one run takes one path. Two runs that share a saved state are not there (the runtime's Core has no restore) |
 | A reply that depends on what the agent did in an App | Another person's: `reactions`, with `only_if` and `unless`. The user's: `interjections`, `changes`, and an objection to what a look showed (`looks` with `corrections`) | yes |
 | A session opened by an alert the agent set | `wakeups` and the tool `schedule_wakeup` ([task-world.md](task-world.md)) | yes |
 | A session with no user, opened by another person | `opened_by: event`; what the person then answers comes through an App, as a chain of `reactions` | partly: nobody plays the other person turn by turn |

@@ -22,7 +22,7 @@ Every file of the task is copied unchanged. The files below are then written in 
 | `context/user/persona.json` | `name`, `person_id`; `background` and `communication` as the summary; as examples, what the package has the person say (the openings and the replies). The two phrases this runner requires are stock wording |
 | `context/user/goals.json` | For each session, every goal's `summary`, and the words of the package's `no_reply` for that session; the session's limits |
 | `context/user/script.json` | The reply rules that have an equal here (below), and silence where the package's user does not answer |
-| `tests/rubrics.yaml` | The package's items, points and pass mark. An item's name is its `title` and `rule`. Ids that are not `F1`, `E1`, ... are numbered in order |
+| `tests/rubrics.yaml` | The package's items, points and pass mark. An item's name is its `title` and `rule`. Ids that are not of the form `F1`, `E1` or `E1a` are numbered in order |
 | `tests/test_outcomes.py` | One check per item. It writes the run's end as `pale-run state` does, runs the package's verifier once per record through the package's own `test.sh` (`PALE_STATE_FILE`, `PALE_LOG_DIR`), and gives each item its result |
 | `tests/adapter/rubrics.json` | The package's rubric as the adapter's build converts it, which the verifier reads |
 | `tests/hints.md` | The package's hint under this runner's header, for every session ([grading.md](grading.md)) |
