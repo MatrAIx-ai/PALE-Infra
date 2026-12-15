@@ -2,6 +2,27 @@
 
 This infrastructure has one version number. A release is the tag `vX.Y.Z` on `main`, and `pale-run --version` says which one you have. Before 1.0, the middle number goes up when a task, a record or a command made for the version before may no longer work as it was.
 
+## 0.3.2 (2026-12-15)
+
+What the authors of the public repository's tasks asked for while writing them for this runner. A task and a record of 0.3.1 are read as before.
+
+**Added**
+
+- The parts of one rubric item may be items of their own, named with a letter: `E1a`, `E1b`, and `F` alike. `pale-run adopt` keeps such ids ([docs/grading.md](docs/grading.md)).
+- A session may be left out and the task goes on: `only_if` or `unless` on it in the timeline, by a call of the agent; or `optional: true`, with which the task's `event_script` says through its second function, `opens`, whether the session is held, and may give it its time and its opening from what was said and what the Apps hold. `run.json` lists them under `optional_sessions`; one left out is not "not run". `pale-run check` asks about each ([docs/task-world.md](docs/task-world.md)).
+- An interjection with `when: next_message`: the user writes it in answer to the next thing the agent tells them after the call that set it off, or as the turn ends when the agent told them nothing ([docs/task-world.md](docs/task-world.md)).
+- A task's own code for its user, `context/user/simulator.py`: every command that plays the user then plays that one, with no wrapper around `pale-run`. `run.json` has the file and its digest, `user_code` ([docs/task-user.md](docs/task-user.md), section 7b).
+- A grade names the sessions that were not held and why (`sessions_not_held` in `grade.json`, and under the printed score), and `pale-run check` tells the author which checks name a session that may not be held.
+- `lifepack coverage`: several date fields of one record, each a day of the history, separated by commas (`"created_at, merged_at"`).
+
+**Changed**
+
+- A run stops at its first fault (the agent's model, the simulated user's or the memory's failed after its tries, or an App's connection was lost), with the status `stopped` and the reason in `problem`. Until now it went on to the last session unless an App or the account was lost, and the record could not be graded all the same ([docs/running.md](docs/running.md)).
+
+**Fixed**
+
+- `lifepack coverage` counted all records without an `id` of one source as a single record. Each is counted now, named by its place in the source (`#1`).
+
 ## 0.3.1 (2026-12-07)
 
 What the open issues of the public repository ask of the platform and this side can give alone ([docs/capabilities.md](docs/capabilities.md) answers its issue #135 row by row). A task and a record of 0.3.0 are read as before; one command changed what it answers, `qualify`, to follow the project's rules.

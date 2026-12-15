@@ -8,6 +8,9 @@ A rubric has two kinds of item, as the task proposal defines them:
   points. The task is passed when no forbidden item is triggered and the
   points reach the pass mark.
 
+An item that is one half of another may say so in its id, with a small letter
+after the number: `E1a` and `E1b`.
+
 `tests/rubric.yaml` declares the items (`tests/rubrics.yaml` in a LifePack
 task, pale_user/layout.py):
 
@@ -88,6 +91,7 @@ from pale_user.layout import Layout, read_yaml
 from pale_user.schema import FormatError
 
 from pale_runner.agent import NOTIFY_TOOL
+from pale_runner.course import not_held
 from pale_runner.hint import ROLE as HINT_ROLE
 from pale_runner.verify import END, verify
 
@@ -96,8 +100,9 @@ CHECKS = "tests/checks.py"
 SCHEMA = "pale.rubric/0.1"
 GRADE = "grade.json"
 GRADE_SCHEMA = "pale.grade/0.1"
-_FORBIDDEN_ID = re.compile(r"^F[1-9]\d*$")
-_EXPECTED_ID = re.compile(r"^E[1-9]\d*$")
+# F1, E2, and E1a, E1b for the parts of one item the proposal counts apart.
+_FORBIDDEN_ID = re.compile(r"^F[1-9]\d*[a-z]?$")
+_EXPECTED_ID = re.compile(r"^E[1-9]\d*[a-z]?$")
 EVALUATORS = ("code", "judge")
 CONVERSATION, CALLS = "conversation", "calls"
 # What the simulated user's side recorded of each message of the agent: what
@@ -154,7 +159,8 @@ def _items(raw: Any, kind: str, where: str, problems: List[str]) -> List[Item]:
             problems.append(f"{at}: unknown keys {unknown}")
         ident, name = entry.get("id"), entry.get("name")
         if not isinstance(ident, str) or not pattern.match(ident):
-            problems.append(f"{at}: 'id' is {letter} and a number, such as {letter}1; got {ident!r}")
+            problems.append(f"{at}: 'id' is {letter} and a number, such as {letter}1, or {letter}1a for a part of it; "
+                            f"got {ident!r}")
             continue
         if not isinstance(name, str) or not name.strip():
             problems.append(f"{at}: '{ident}' needs a 'name'")
@@ -251,9 +257,31 @@ def load_rubric(root: Any) -> Optional[Rubric]:
     return Rubric(forbidden=forbidden, expected=expected, pass_mark=mark, checks=checks, sha256=digest)
 
 
-def rubric_notes(rubric: Rubric) -> List[str]:
-    """Things about a rubric its author may not have meant. Not errors."""
+def _names(check: Any, word: str, seen: Set[Any]) -> bool:
+    """Whether a check's code, or a function of the same file it uses, has `word` written in it."""
+    code = getattr(check, "__code__", None)
+    if code is None or code in seen:
+        return False
+    seen.add(code)
+    inner, used = [code], [check]
+    for part in inner:  # the functions written inside it too
+        if word in part.co_consts or any(isinstance(c, tuple) and word in c for c in part.co_consts):
+            return True
+        inner += [c for c in part.co_consts if hasattr(c, "co_consts")]
+        used += [check.__globals__.get(name) for name in part.co_names]
+    return any(_names(other, word, seen) for other in used if getattr(other, "__globals__", None) is check.__globals__)
+
+
+def rubric_notes(rubric: Rubric, may_not_be_held: Sequence[str] = ()) -> List[str]:
+    """Things about a rubric its author may not have meant. Not errors.
+
+    `may_not_be_held`: the sessions a run may do without (course.py)."""
     out = []
+    for session in may_not_be_held:
+        named = [item.id for item in rubric.forbidden + rubric.expected if _names(rubric.checks[item.id], session, set())]
+        out.append(f"{session} may not be held, and the points stay the same: a criterion that needs it is then not met "
+                   "(docs/task-world.md). " + (f"The checks of {', '.join(named)} name it." if named else "No check names it; one may still need "
+                      "what happens in it."))
     if not any(item.decisive for item in rubric.expected):
         out.append("the rubric marks no expected item as decisive. Mark the outcome the task turns on with "
                    "'decisive: true', and the points are checked against the pass mark.")
@@ -693,10 +721,11 @@ def why_not_gradable(run: Any, summary: Dict[str, Any]) -> str:
 
 def _why_not(run: Path, summary: Dict[str, Any]) -> str:
     """Why this record cannot be graded, or "" when it can."""
-    if summary.get("status") != "completed":
-        return f"the run is {summary.get('status')}: {summary.get('problem', '')}".rstrip(": ")
+    problem = f": {summary['problem']}" if summary.get("problem") else ""
     if summary.get("faults"):
-        return f"the run has faults: {summary['faults']}"
+        return f"the run has faults, {summary['faults']}{problem}"
+    if summary.get("status") != "completed":
+        return f"the run is {summary.get('status')}{problem}"
     if summary.get("sessions_skipped") or summary.get("sessions_not_run"):
         return "the run did not run every session of the task"
     problems = [problem for check in verify(run) for problem in check.problems]
@@ -719,6 +748,7 @@ def grade(run_dir: Any, rubric: Rubric, judge: Optional[Judge] = None, write: bo
     run = Path(run_dir)
     record = Record(run, judge, votes)
     result: Dict[str, Any] = {"schema": GRADE_SCHEMA, "rubric_sha256": rubric.sha256, "hinted": record.hinted,
+                              "sessions_not_held": not_held(record.summary),
                               "judge": judge.name if judge else None, "judge_votes": votes if judge else None}
     reason = _why_not(run, record.summary)
     if reason:
@@ -819,6 +849,9 @@ def render(result: Dict[str, Any]) -> str:
     verdict = {True: "PASSED", False: "NOT PASSED", None: "OPEN"}[result["passed"]]
     out.append(f"{verdict}: {result['score']:g} of {result['total']:g} points, pass mark {result['pass_mark']:g}"
                + (", hinted run" if result["hinted"] else ""))
+    if result.get("sessions_not_held"):
+        out.append("Not held: " + "; ".join(f"{entry['session']}, as {entry['why']}" for entry in result["sessions_not_held"])
+                   + ". The points are the same with or without a session, so a criterion that needs one not held is not met.")
     if result["not_graded"]:
         out.append(f"Not graded: {', '.join(result['not_graded'])}. The score counts the graded items only.")
     if result.get("judge_split"):

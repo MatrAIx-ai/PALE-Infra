@@ -16,6 +16,8 @@ import json
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from pale_runner.course import not_held
+
 LOADED = "_loaded"  # the snapshot taken after the task's data was loaded, before any session
 
 
@@ -273,7 +275,8 @@ def render(run_dir: Any) -> str:
     talk = _lines(run / "conversation.jsonl")
     out = [
         f"Task: {summary['task']}",
-        f"Agent: {summary['agent']}   User: {summary['user']}",
+        f"Agent: {summary['agent']}   User: {summary['user']}"
+        + (f", through the task's own {summary['user_code']['file']}" if summary.get("user_code") else ""),
         f"Runtime: {summary['runtime'].get('runtime_version')} at {str(summary['runtime'].get('commit', ''))[:7]}",
         f"Settings: {summary['options']}",
         f"Status: {summary['status']}" + (f" ({summary['problem']})" if summary.get("problem") else ""),
@@ -331,8 +334,9 @@ def render(run_dir: Any) -> str:
     if summary["sessions_not_run"]:
         out += ["", f"Sessions not run: {summary['sessions_not_run']}"]
     if summary.get("ended_early"):
-        ended = summary["ended_early"]
-        out += ["", f"The task ended after {ended['after']} ('{ended['end']}'); not held: {ended['sessions_not_held']}"]
+        out += ["", f"The task ended after {summary['ended_early']['after']} ('{summary['ended_early']['end']}')."]
+    for entry in not_held(summary):
+        out += ["", f"{entry['session']} was not held: {entry['why']}."]
     for change in summary.get("changes") or []:
         if change["made"]:
             out += [f"Change '{change['change']}' was made to {change['session']}."]

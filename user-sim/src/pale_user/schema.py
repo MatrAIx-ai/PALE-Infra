@@ -298,13 +298,14 @@ class UserTask:
         return replace(self, sessions={s.id: s for s in placed}, goals={**self.goals, session.id: goal},
                        scope={**self.scope, session.id: like})
 
-    def changed(self, session: str, opening: Optional[str] = None, goal: Optional[str] = None) -> "UserTask":
-        """This task with another opening, or another goal of the user, for
+    def changed(self, session: str, opening: Optional[str] = None, goal: Optional[str] = None,
+                at: Optional[str] = None) -> "UserTask":
+        """This task with another opening, time, or goal of the user, for
         `session` (a change of the timeline, decided by the runner). The task
         as loaded is not changed."""
         info, aim = self.sessions[session], self.goals[session]
-        return replace(self, sessions={**self.sessions, session: replace(info, opening=opening)
-                                       if opening is not None else info},
+        info = replace(info, opening=info.opening if opening is None else opening, at=info.at if at is None else at)
+        return replace(self, sessions={**self.sessions, session: info},
                        goals={**self.goals, session: replace(aim, goal=goal) if goal is not None else aim})
 
     def as_in(self, session: str) -> "UserTask":
@@ -575,6 +576,8 @@ def _load_sessions(layout: Layout, problems: List[str], task_toml: Any) -> Dict[
                     f"(for example 2026-03-05T18:30:00-08:00): {at}"
                 )
             opening = item.optional_text("opening") if layout.lifepack else None
+            # Whether the session is held at all is the runner's to decide, from what the agent did (course.py there).
+            item.seen |= {"only_if", "unless", "optional"}
             item.finish()
             if session_id in listed:
                 problems.append(f"timeline.yaml: session '{session_id}' is listed twice")

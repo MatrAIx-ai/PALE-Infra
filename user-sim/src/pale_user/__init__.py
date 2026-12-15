@@ -1,10 +1,10 @@
 """User simulator for Personal Agents' Last Exam (minimal version)."""
 
-__version__ = "0.3.1"  # the same as the runner's; CHANGELOG.md
+__version__ = "0.3.2"  # the same as the runner's; CHANGELOG.md
 
 from pale_user.interfaces import AgentEvent, TurnResult, UserAction
 from pale_user.schema import FormatError, UserTask, load_task
-from pale_user.simulator import SimState, Simulator, make_simulator
+from pale_user.simulator import SimState, Simulator, make_simulator, standard_simulator
 
 __all__ = [
     "AgentEvent",
@@ -16,4 +16,5 @@ __all__ = [
     "UserTask",
     "load_task",
     "make_simulator",
+    "standard_simulator",
 ]

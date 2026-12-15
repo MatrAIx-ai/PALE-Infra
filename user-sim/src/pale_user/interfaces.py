@@ -112,3 +112,10 @@ class EnvironmentView:
     def data(self, app: str) -> Optional[Dict[str, Any]]:
         """The App's data as it is now, or None when it cannot be seen."""
         return None
+
+    def calls(self) -> List[Dict[str, Any]]:
+        """The assistant's calls to the Apps that succeeded so far, oldest
+        first: `[{"session", "seq", "at", "tool", "arguments", "result"}]`.
+        The simulated user never reads them. They are here for a task's own
+        code (`own.py`), whose author decides what the person has noticed."""
+        return []

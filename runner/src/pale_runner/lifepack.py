@@ -386,7 +386,8 @@ def pack(draft: Any, package: Any, task_id: Optional[str] = None, runtime: Any =
         # The task's own script, where the timeline names it: under context/ in both layouts.
         name = f"context/{spec.event_script.name}"
         put(name, f"{base}/{name}", read(name))
-    for name in ("context/user/persona.json", "context/user/goals.json"):
+    # The last is the task's own code for its user, where it has any (pale_user.own).
+    for name in ("context/user/persona.json", "context/user/goals.json", "context/user/simulator.py"):
         if (draft / name).is_file():
             put(name, f"{base}/{name}", read(name))
     if (draft / "context/user/selftest.yaml").is_file():

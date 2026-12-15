@@ -671,6 +671,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     except LLMError as exc:
         print(f"model: {exc}", file=sys.stderr)
         return 2
+    except FormatError as exc:  # the task's own code for its user (own.py)
+        for problem in exc.problems:
+            print(f"  - {problem}", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":

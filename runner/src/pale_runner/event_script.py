@@ -20,6 +20,19 @@ of `env.apply_event`. `apps` is each App's whole snapshot as Core holds it
 `delivered` the events applied so far, `fixed` the timeline's own events due
 by this session.
 
+The exported function may carry a second one, `opens`, for the sessions the
+timeline marks `optional: true`. It is asked once about each, when the
+session's turn comes and before its events are, whether the session is held:
+
+    module.exports.opens = ({ session, previous, next, start, apps, chat, delivered }) => ...
+
+`null` (or `false`, or nothing) leaves it out; `true` holds it as the timeline
+has it; a time holds it then; `{ at, opening }`, either left out, gives it
+another time or another opening. `next` is the session the timeline has after
+it. This is the second function of the adapter's contract too (its pull
+request #362), where an optional session has no time in the timeline; here it
+has one, which stands unless the script gives another.
+
 The script is the task's code and is run as such: in a process of its own,
 in an empty folder, with none of the runner's environment (no key reaches
 it), for ten seconds at most. That bounds its time and keeps it apart from
@@ -52,11 +65,13 @@ _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$")
 _CHILD = """
 const fs = require('node:fs');
 (async () => {
-  const { source, input } = JSON.parse(fs.readFileSync(0, 'utf8'));
+  const { source, input, opens } = JSON.parse(fs.readFileSync(0, 'utf8'));
   const m = { exports: {} };
   new Function('module', 'exports', 'require', source)(m, m.exports, require);
   if (typeof m.exports !== 'function') throw new Error('the event script must export one function');
-  const r = await m.exports(input);
+  if (opens && typeof m.exports.opens !== 'function')
+    throw new Error('a session is `optional: true`, and the event script exports no function `opens` to ask about it');
+  const r = await (opens ? m.exports.opens : m.exports)(input);
   fs.writeFileSync(process.argv[1], JSON.stringify(r === undefined ? null : r));
 })().catch((e) => { console.error(String(e && e.message || e)); process.exitCode = 1; });
 """
@@ -116,12 +131,40 @@ class EventScript:
         return out
 
 
-def _ask(script: EventScript, given: Dict[str, Any]) -> Any:
+    def opens(self, given: Dict[str, Any]) -> Optional[Dict[str, str]]:
+        """Ask whether an optional session is held, and check the answer.
+        None: it is not. Else what it is given: `at`, `opening`, or neither."""
+        answer = _ask(self, given, opens=True)
+        name = given["session"]["id"]
+        where = f"{self.name}: opens, asked about '{name}'"
+        if answer is None or answer is False:
+            return None
+        if answer is True:
+            return {}
+        if isinstance(answer, str):
+            answer = {"at": answer}
+        if not isinstance(answer, dict) or set(answer) - {"at", "opening"}:
+            raise EventScriptError(f"{where}: returns null, true, a time, or {{ at, opening }}")
+        out = {key: value for key, value in answer.items() if value is not None}
+        if "opening" in out and (not isinstance(out["opening"], str) or not out["opening"].strip()):
+            raise EventScriptError(f"{where}: 'opening' is a text, and not empty")
+        if "at" in out:
+            try:
+                at = instant(out["at"])
+            except (TypeError, ValueError, AttributeError, WorldError):
+                raise EventScriptError(f"{where}: {out['at']!r} is not a time with a UTC offset") from None
+            before, after = given.get("previous"), given.get("next")
+            if before and at <= instant(before["at"]) or after and at > instant(after["at"]):
+                raise EventScriptError(f"{where}: {out['at']} is not between the session before it and the one after it")
+        return out
+
+
+def _ask(script: EventScript, given: Dict[str, Any], opens: bool = False) -> Any:
     with tempfile.TemporaryDirectory(prefix="pale-event-script-") as folder:
         answer = Path(folder) / "answer.json"
         try:
             done = subprocess.run(
-                [find_node(), "-e", _CHILD, str(answer)], input=json.dumps({"source": script.source, "input": given}),
+                [find_node(), "-e", _CHILD, str(answer)], input=json.dumps({"source": script.source, "input": given, "opens": opens}),
                 capture_output=True, text=True, timeout=TIME_LIMIT, cwd=folder,
                 env={"PATH": os.environ.get("PATH", "")})
         except subprocess.TimeoutExpired:

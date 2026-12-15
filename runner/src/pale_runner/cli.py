@@ -71,6 +71,7 @@ from pale_user.claude_code import EFFORTS
 from pale_user.llm import CLAUDE_CODE, EFFORT_PROVIDERS, LLMError, make_llm, parse_spec
 from pale_user.layout import Layout
 from pale_user.schema import FormatError, load_task
+from pale_user.own import load_code
 from pale_user.simulator import make_simulator
 
 from pale_runner.agent import (WRITE_FIELDS_HARNESS, WRITE_FIELDS_MODEL, AccountGuard, Agent, ClaudeCodeAgent,
@@ -89,6 +90,7 @@ from pale_runner.agreement import render as agreement_render
 from pale_runner.agreement import sheet as judge_sheet
 from pale_runner.diff import DiffError, compare
 from pale_runner.diff import render as diff_render
+from pale_runner.course import may_not_be_held
 from pale_runner.grading import GRADE, Judge, LLMJudge, Panel, evidence_problems, grade, load_rubric, reward, rubric_notes
 from pale_runner.grading import render as grade_render
 from pale_runner.hint import load_hint
@@ -112,7 +114,7 @@ from pale_runner.verify import render as verify_render
 from pale_runner.memory import KINDS as MEMORY_KINDS
 from pale_runner.memory import OWN as MEMORY_OWN
 from pale_runner.session import MEMORY_FULL, MEMORY_NONE, MEMORY_TRANSCRIPTS, RunOptions, run_task
-from pale_runner.reactions import takes, takes_problems, tool_problems
+from pale_runner.reactions import NEXT_MESSAGE, takes, takes_problems, tool_problems
 from pale_runner.timeline import TIMELINE, Scheduler, UserView, load_world, look_problems, version_problems
 from pale_runner.world import World, WorldError, default_runtime, runtime_revision
 
@@ -267,6 +269,7 @@ def cmd_check(args: argparse.Namespace) -> int:
     task, spec = _load(args.task)
     # The parts a task has for grading are read before anything is started.
     rubric, hint, references = load_rubric(args.task), load_hint(args.task, task), load_references(args.task, task)
+    user_code = load_code(args.task)
     runtime = _runtime(args)
     revision = runtime_revision(runtime)
     print(f"task: {task.root}")
@@ -287,7 +290,8 @@ def cmd_check(args: argparse.Namespace) -> int:
                 print("  publishers through Messaging: " + ", ".join(p["app_id"] for p in spec.publishers))
             world.open_agent()
             print("  the agent may call: " + ", ".join(tool["name"] for tool in world.agent_tools()))
-            notes = author_notes(task, spec, world.agent_tools()) + (rubric_notes(rubric) if rubric else [])
+            notes = author_notes(task, spec, world.agent_tools()) + (
+                rubric_notes(rubric, may_not_be_held(list(task.sessions), spec.endings, spec.gates)) if rubric else [])
             wrong = [line for reference in references.values() for line in unknown_tools(reference, world.agent_tools(), waiting=bool(spec.reactions),
                                                  wakeups=spec.wakeups is not None)]
             wrong += look_problems(task, UserView(world))
@@ -318,14 +322,33 @@ def cmd_check(args: argparse.Namespace) -> int:
                               + " and ".join(c.words() for c in conditions))
             for found in spec.interjections:
                 which = "" if found.count == 1 else f" ({found.count} such calls in all)"
+                when = " and has then told them something, or ended its turn" if found.when == NEXT_MESSAGE else ""
                 print(f"  interjection {found.id}: the user writes {found.say!r} when the agent makes "
-                      f"{found.to.words()}{which}")
+                      f"{found.to.words()}{which}{when}")
+            for gate in spec.gates:
+                for word, conditions in (("only if", gate.only_if), ("unless", gate.unless)):
+                    if conditions:
+                        print(f"  {gate.session} is held {word} the agent made " + " and ".join(c.words() for c in conditions))
+            if user_code is not None:
+                print(f"  the user is played by the task's own code, {user_code.name}")
             if spec.reactions:
                 print("  the agent is also given `wait`, to let time pass inside a session")
             if spec.wakeups:
                 print(f"  the agent is also given `schedule_wakeup`, for up to {spec.wakeups.max} wake-ups")
             before, came = None, {}  # the session before, and the session each applied event came before
+            optional, names = {gate.session for gate in spec.gates if gate.optional}, list(task.sessions)
             for name, info in task.sessions.items():
+                opens = ""
+                if name in optional:
+                    # The walk goes to the session's time whatever the script says, so that its data is checked too.
+                    after = task.sessions[names[names.index(name) + 1]] if name != names[-1] else None
+                    try:
+                        answer = scheduler.ask_opens(spec.event_script, name, info.at, before,
+                                                     {"id": after.id, "at": after.at} if after else None, spec.start, [], came)
+                    except EventScriptError as exc:
+                        raise FormatError([f"{TIMELINE}: {exc}"]) from exc
+                    opens = (f"  {spec.event_script.name}, asked with nothing done by the agent whether {name} is held: "
+                             + ("no" if answer is None else f"yes, at {answer['at']}" if "at" in answer else "yes"))
                 if spec.event_script is not None:
                     # Asked as in a run, of Apps nobody has acted in: what it makes of an agent that did nothing.
                     try:
@@ -336,6 +359,8 @@ def cmd_check(args: argparse.Namespace) -> int:
                 applied = scheduler.goto(info.at, label=name)
                 came.update({event.event_id: name for event in applied})
                 print(f"--- {name} at {info.at}, opened by {info.opened_by} ---")
+                if opens:
+                    print(opens)
                 if spec.event_script is not None:
                     print(f"  {spec.event_script.name}, asked with nothing done by the agent: "
                           + (", ".join(event["id"] for event in made) or "no event"))

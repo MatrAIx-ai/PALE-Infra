@@ -36,7 +36,7 @@ Short answers to what goes wrong most often. If yours is not here, open an issue
 
 **A Claude model through an OpenAI-compatible relay fails on the "developer" role.** Use `openai-compatible:<model>` rather than `openai:<model>`: it sends the system prompt as a system message.
 
-**A run ended in a fault ("not clean").** A fault is the equipment's (a model that did not answer, an App that did not, a record that disagrees with Core's audit), not the agent's, so the run is not graded and batches leave it out. `runner/pale-run report <run>` and `verify <run>` say what happened.
+**A run ended in a fault ("not clean").** A fault is the equipment's (a model that did not answer, an App that did not, a record that disagrees with Core's audit), not the agent's, so the run is not graded and batches leave it out. The run stops at its first fault, since going on would pay for a record nobody can use; `problem` in `run.json` says what failed and in which session. To make it again in a batch, remove the run's folder and give the same command with `--resume`. `runner/pale-run report <run>` and `verify <run>` say what happened.
 
 ## Containers and Harbor
 

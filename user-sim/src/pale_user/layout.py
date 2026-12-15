@@ -81,6 +81,7 @@ _SHARED = {
     "timeline": "context/timeline.yaml",
     "persona": "context/user/persona.json",
     "goals": "context/user/goals.json",
+    "user_code": "context/user/simulator.py",  # optional: the task's own code for its user (own.py)
     "solutions": "solution",
 }
 _DRAFT = {

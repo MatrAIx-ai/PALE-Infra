@@ -66,7 +66,7 @@ Described in [task-world.md](task-world.md).
 
 1. **The Apps.** `apps` in `task.toml`; for each App its folder `environment/workspace/<app>/`, named in `environment/workspace/meta.json`: `seed.json` (the App's data), `binding.json` (who the people and accounts are) and `policies.json` (the tools the agent may call, `scenario.allow`), which `context/permissions.yaml` names. They are the App's own task data, so an App's `examples/task-data/` in the runtime checkout is a folder to start from. Each App of the runtime describes its own data: in the runtime checkout (`.upstream/runtime` after `setup.sh`), the App's `app.json` names its seed schema, its event schema, its tool list (`tools.json`) and a small example (minimal.json in its fixtures folder).
 2. **What happens over time.** `events` in the timeline: something arrives at a time. With `only_if` or `unless` it happens depending on what the agent did. A `reaction` is another person's answer some time after a call of the agent, and gives the agent the tool `wait` in that task; with `follows`, reactions chain into an exchange of several turns. A condition names the tool and, with `with`, the fields of the record (the recipient, the conversation); `contains` finds words.
-3. **What changes with what the agent did**, when the story needs it: `changes` give a later session another opening or another goal of the user; `end` ends the task early; `interjections` are lines the user writes while the agent is at work; `wakeups` let the agent set itself a reminder.
+3. **What changes with what the agent did**, when the story needs it: `changes` give a later session another opening or another goal of the user; `only_if`, `unless` or `optional` on a session say whether it is held; `end` ends the task early; `interjections` are lines the user writes while the agent is at work; `wakeups` let the agent set itself a reminder.
 4. **Conversations from before the task**, if the story rests on one: `context/user/history.json` ([task-user.md](task-user.md), section 2b).
 
 Check: `runner/pale-run check tasks/<name>` loads the data into the real Apps, applies every event and walks the timeline. It refuses a condition no call could meet (a tool the agent does not have, a field no tool of that App has), and lists combinations you may not have meant, such as a permission rule for a tool the agent does not have.
@@ -150,9 +150,10 @@ What a task can have:
 - What the user knows, allows and objects to; approvals that hold for some sessions only; planned questions; where the user stops replying; an opening that answers a question left open; what the user sees in their own Apps; the time the user takes to answer; conversations from before the task; whether the user tells a fact again in a later session.
 - Events at fixed times, events that happen only if or unless the agent made a call, and scripted answers of other people to the agent's calls, one or a chain of several (`follows`), with time the agent lets pass inside a session to wait for them.
 - Events that follow from what an App holds when their time comes, made between sessions by a script of the task's own (`event_script`, [task-world.md](task-world.md)).
-- A later session's opening or the user's goal that depends on what the agent did (`changes`), and an end before the last session (`end`).
+- A later session's opening or the user's goal that depends on what the agent did (`changes`), a session that is left out (`only_if`, `unless`, or `optional`, by a script of the task's), and an end before the last session (`end`).
+- A user the rules cannot describe, as code of the task's own (`context/user/simulator.py`, [task-user.md](task-user.md) section 7b).
 - Messages that another App sends the user through Messaging.
-- A line the user writes while the agent is still at work ("stop"), set off by a call of the agent (`interjections`, [task-world.md](task-world.md)).
+- A line the user writes while the agent is still at work ("stop"), set off by a call of the agent, or on its next report (`interjections`, [task-world.md](task-world.md)).
 - Grading by code, and by a judge model, or a panel of judge models, for what code cannot decide.
 
 What a task cannot have yet (the reasons are in [the runner's README](../runner/README.md), section "Not done in this version", and in [lifepack.md](lifepack.md), section "Not done"):

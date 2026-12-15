@@ -1,8 +1,8 @@
 """How the course of a task turns on what the agent did.
 
-Two things, both the author's script and decided by the agent's calls alone,
+Three things, all the author's script. They are decided by the agent's calls,
 with the conditions of reactions.py (`only_if`, `unless`, and inside them
-`with`, `contains`, `follows`):
+`with`, `contains`, `follows`); the last also by a script of the task's:
 
 - A **change** gives a later session another goal of the user, another
   opening, or both, when its condition holds as that session is about to
@@ -32,14 +32,31 @@ with the conditions of reactions.py (`only_if`, `unless`, and inside them
           only_if: {tool: payments.send}
           after: [session-1, session-2]
 
-`run.json` says which change was made and why, and whether and why the task
-ended early.
+- A session after the first may be **left out** and the task goes on ("the
+  hospital calls back only if a question was left with them"). It is written
+  on the session in `context/timeline.yaml`: `only_if` or `unless`, looked at
+  when its turn comes; or `optional: true`, with which the task's event script
+  is asked, and may then also give the session its time and its opening from
+  what was said and what the Apps hold (event_script.py, `opens`).
+
+      sessions:
+        - id: session-2
+          at: "2026-11-15T15:30:00-08:00"
+          opened_by: event
+          opening: The clinic's reply has arrived.
+          only_if: {tool: mail.send, with: {to: clinic@example.com}}
+
+  For a session not held, no time passes and nothing is applied: what is due
+  by then is applied before the next session that is.
+
+`run.json` says which change was made and why, whether and why the task
+ended early, and of each session that could be left out whether it was held.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from pale_runner.reactions import Condition, read_conditions
 
@@ -60,6 +77,16 @@ class Ending:
     only_if: Tuple[Condition, ...]
     unless: Tuple[Condition, ...]
     after: Tuple[str, ...] = ()  # the sessions after which it is checked; empty for every one
+
+
+@dataclass(frozen=True)
+class Gate:
+    """A session that may be left out."""
+
+    session: str
+    only_if: Tuple[Condition, ...] = ()
+    unless: Tuple[Condition, ...] = ()
+    optional: bool = False  # the task's event script is asked as well (`opens`)
 
 
 def _text(item: Dict[str, Any], key: str, here: str, problems: List[str]) -> Optional[str]:
@@ -160,13 +187,87 @@ def read_endings(raw: Any, sessions: Sequence[str], taken: Sequence[str], where:
     return out
 
 
-class Course:
-    """Applies the changes and the ends of one run, and keeps what it did."""
+def read_gates(listed: Any, sessions: Sequence[str], scripted: bool, where: str, problems: List[str]) -> List[Gate]:
+    """The sessions of a timeline (`listed`, as parsed) that may be left out.
+    `scripted`: the task has an event script, which `optional` needs."""
+    out: List[Gate] = []
+    for index, item in enumerate(listed if isinstance(listed, list) else ()):
+        if not isinstance(item, dict) or not {"only_if", "unless", "optional"} & set(item):
+            continue
+        here, name = f"{where}: sessions[{index}]", item.get("id")
+        optional = item.get("optional", False)
+        if not isinstance(optional, bool):
+            problems.append(f"{here}: 'optional' is true or false")
+            optional = False
+        if sessions and name == sessions[0]:
+            problems.append(f"{here}: '{name}' is the first session, which is always held")
+        if optional and not scripted:
+            problems.append(f"{here}: 'optional: true' asks the task's event script whether the session is held, and "
+                            "the timeline names none ('event_script')")
+        read = {key: read_conditions(item[key], f"{here}: {key}", sessions, problems) if key in item else ()
+                for key in ("only_if", "unless")}
+        if optional or read["only_if"] or read["unless"]:
+            out.append(Gate(session=str(name), optional=optional, **read))
+    return out
 
-    def __init__(self, changes: Sequence[Change], endings: Sequence[Ending], reactor: Any) -> None:
+
+def not_held(summary: Dict[str, Any]) -> List[Dict[str, str]]:
+    """From a run's `run.json`: the sessions of the task that were left out or
+    came after its early end, each with why. They are not missing: the record
+    is whole without them."""
+    out = [{"session": entry["session"], "why": entry["why"]}
+           for entry in summary.get("optional_sessions") or [] if not entry["held"]]
+    ended = summary.get("ended_early")
+    if ended:
+        out += [{"session": name, "why": f"the task ended after {ended['after']} ('{ended['end']}')"}
+                for name in ended["sessions_not_held"]]
+    return out
+
+
+def may_not_be_held(sessions: Sequence[str], endings: Sequence[Ending], gates: Sequence[Gate]) -> List[str]:
+    """The sessions of a task that some run of it may do without."""
+    first = min((sessions.index(name) for ending in endings for name in ending.after or sessions[:1]),
+                default=len(sessions))
+    return [name for at, name in enumerate(sessions) if at > first or name in {gate.session for gate in gates}]
+
+
+class Course:
+    """Applies the changes, the ends and the gates of one run, and keeps what it did."""
+
+    def __init__(self, changes: Sequence[Change], endings: Sequence[Ending], reactor: Any,
+                 gates: Sequence[Gate] = ()) -> None:
         self.changes, self.endings, self.reactor = list(changes), list(endings), reactor
+        self.gates = {gate.session: gate for gate in gates}
+        self.looked: List[Dict[str, Any]] = []  # each session that could be left out, and whether it was held
         self.made: List[Dict[str, Any]] = []  # each change looked at, and whether it was made
         self.ended: Optional[Dict[str, Any]] = None
+
+    def holds(self, session: str, after: Optional[str], ask: Callable[[], Optional[Dict[str, Any]]]) -> Dict[str, Any]:
+        """The turn of `session` has come, `after` being the last one held:
+        whether it is held, as the entry `run.json` has of it. `ask` puts the
+        question to the task's script, whose answer may give the session a
+        time (`at`) and an `opening`; it is asked only when the conditions
+        hold. A session that cannot be left out is held, and has no entry."""
+        gate = self.gates.get(session)
+        if gate is None:
+            return {"held": True}
+        entry: Dict[str, Any] = {"session": session, "after": after, "held": True}
+        self.looked.append(entry)
+        why = self.reactor.holds_back(gate.only_if, gate.unless)
+        if why:
+            return entry.update(held=False, why=why) or entry
+        conditions = self.reactor.why_held(gate.only_if, gate.unless)
+        if conditions:
+            entry["conditions"] = conditions
+        if gate.optional:
+            answer = ask()
+            if answer is None:
+                return entry.update(held=False, why="the task's event script did not open it") or entry
+            entry.update(answer)
+        return entry
+
+    def left_out(self) -> List[str]:
+        return [entry["session"] for entry in self.looked if not entry["held"]]
 
     def change_for(self, session: str) -> Optional[Change]:
         """As `session` is about to open: the change made to it, if any."""

@@ -32,8 +32,11 @@ How a session ends, as written in `ended_by`:
 | `agent_done` | A started agent ended its turn with the user not in the conversation, or an agent ended its turn with no text for a user who was waiting (noted as `agent_empty_message`). |
 | `turn_limit` | The agent used the user's turn limit plus two turns. |
 | `agent_step_limit` | The agent kept calling tools past the limit of one turn. A turn may hold `--max-steps` tool calls; further calls are refused and the agent is told to end its turn, and after five more the runner ends the turn. |
-| `agent_error`, `equipment_failure`, `world_error`, `runner_error` | The agent's model did not answer; the connection to an App was lost; an Infra operation failed; the runner or the simulator broke. All four are faults (below). |
-| `agent_format` | The agent's model answered, but never in the form of a step of the JSON loop, in every try the turn was given. A fault like the four above, kept apart from them because it says something about the model in this loop: it is not an outage. The batch summary counts these runs for each task and agent. |
+| `agent_error`, `user_error`, `equipment_failure`, `world_error`, `runner_error` | The agent's model did not answer; the simulated user's did not, or the user said what they should not have (a `user:` fault); the connection to an App was lost; an Infra operation failed; the runner or the simulator broke. All five are faults (below). |
+| `agent_account` | The model's server refused the key or the account. A fault, and a batch stops with it. |
+| `agent_format` | The agent's model answered, but never in the form of a step of the JSON loop, in every try the turn was given. A fault like the others, kept apart from them because it says something about the model in this loop: it is not an outage. The batch summary counts these runs for each task and agent. |
+
+**A run stops at its first fault.** A fault is a failure of something other than the agent, after the tries it is given: a model is asked three times, and a turn of the agent that failed before any tool call is started again (`--retries`). A record with a fault is never graded, so nothing more is paid for: the session ends there, no later one is held, and `run.json` has the status `stopped`, the `problem`, the fault, and the sessions that were not run. The agent's memory counts too, and is looked at as each session ends. In a batch the other runs go on; only a refused key or account ends those as well.
 
 ## Many runs: `batch`
 

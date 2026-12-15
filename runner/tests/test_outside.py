@@ -340,6 +340,37 @@ def test_a_whole_run_driven_from_outside(short):
 
 
 @needs_runtime
+def test_a_session_that_is_left_out_begins_and_is_over_for_the_driver(short, tmp_path):
+    """A driver that holds a step for each session the author wrote (Harbor, a task with steps) stays in step."""
+    import shutil
+    import yaml
+    root = tmp_path / "task"
+    shutil.copytree(TASK, root)
+    path = root / "context" / "timeline.yaml"
+    data = yaml.safe_load(path.read_text())
+    data["sessions"][1]["only_if"] = {"tool": "mail.send"}
+    path.write_text(yaml.safe_dump(data))
+    task, desk, result = load_task(root), Desk(short / "c"), {}
+    agent = OutsideAgent("some-agent", desk, timeout=60.0)
+
+    def run():
+        try:
+            result.update(run_task(task, load_world(root, task), agent, Simulator(task), short / "run", RUNTIME,
+                                   echo=lambda line: None, pace=desk))
+        finally:
+            desk.finish(result or {"status": "failed", "faults": ["runner_error"]})
+
+    running, asked = in_thread(run), []
+    seen = drive(short / "c", lambda turn: asked.append(turn["session"]) or said("Noted."))
+    running.result(120)
+    desk.close()
+    assert result["status"] == "completed" and [e["held"] for e in result["optional_sessions"]] == [False]
+    assert [r["session"] for r in seen if r["state"] == "session"] == list(task.sessions)
+    assert [(r["session"], r["then"]) for r in seen if r["state"] == "session_end"][1] == ("session-2", "session")
+    assert "session-2" not in asked and "session-3" in asked  # no turn is handed out for it
+
+
+@needs_runtime
 def test_any_agent_can_be_held_to_its_sessions_from_outside_through_the_command_line(short):
     """`--control` with a harness the runner starts itself: the driver only
     lets each session begin and waits for it to end; and the commands a driver

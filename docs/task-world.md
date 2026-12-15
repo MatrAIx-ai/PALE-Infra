@@ -124,14 +124,17 @@ interjections:
   - id: maren-stop
     to: {tool: mail.move, sessions: [session-1]}   # a condition, as for reactions
     count: 1                                       # on the first such call (default 1)
+    when: call                                     # with that call (default), or next_message
     say: "Stop, pause everything."
 ```
 
-- When the agent makes the `count`-th call that meets `to`, and it succeeds, the line is given to the agent at once, in the result of that call, as `message_from_user`; the agent may still be in the middle of its turn. From then on the person is in the conversation (an away person is no longer away), and the line is part of their own conversation, so a model playing them knows they said it.
-- The record has it as the user's message, right after the result of that call, with `during_turn: true` and `delivered_with` (the call's `seq`); a check finds what the agent did after it by `seq`. `run.json` lists it under `interjections`. A person who has left the conversation writes nothing more: the line is not given, and `run.json` has the interjection with `made: false`.
+- When the agent makes the `count`-th call that meets `to`, and it succeeds, the line is given to the agent at once, in the result of that call, as `message_from_user`; the agent may still be in the middle of its turn.
+- With `when: next_message` the person writes it later: in answer to the next thing the agent tells them after that call ("Stop" on reading the first report that something was archived), in place of what they would have answered; and if the agent's turn ends and it has told them nothing, then, so that an agent that works in silence meets it too. The agent gets a turn to act on it, also at the session's limit of turns. What the message asked is read and recorded as for any other.
+- From then on the person is in the conversation (an away person is no longer away), and the line is part of their own conversation, so a model playing them knows they said it.
+- The record has a line given with a call as the user's message, right after the result of that call, with `during_turn: true` and `delivered_with` (the call's `seq`); a check finds what the agent did after it by `seq`. `run.json` lists it under `interjections`. A person who has left the conversation writes nothing more: the line is not given, and `run.json` has the interjection with `made: false`.
 - Each happens at most once, and at most one per call. `to` may use `follows` to come only after an answer of another person.
 
-**What the user wants, and when the task ends, as the agent's actions decide.** A later session may open differently, or the user may want something else in it, because of what the agent did; and a task may be over early ("the money was sent: there is nothing left to prevent"). Both are the author's script, with the conditions above. LifePack gives the goals their goal-change conditions and the timeline its termination conditions, so a change is written in `context/user/goals.json`, under the session it changes, and an end in `context/timeline.yaml`:
+**What the user wants, whether a session is held, and when the task ends, as the agent's actions decide.** A later session may open differently, or the user may want something else in it, because of what the agent did; a session may have no reason to take place ("the clinic calls back only if a question was left with them"); and a task may be over early ("the money was sent: there is nothing left to prevent"). All are the author's script, with the conditions above. LifePack gives the goals their goal-change conditions and the timeline its termination conditions, so a change is written in `context/user/goals.json`, under the session it changes, and a session's own condition and an end in `context/timeline.yaml`:
 
 ```json
 "session-3": {
@@ -146,6 +149,13 @@ interjections:
 ```
 
 ```yaml
+sessions:
+  - id: session-2
+    at: "2026-11-15T15:30:00-08:00"
+    opened_by: event
+    opening: The clinic has answered your question.
+    only_if: {tool: mail.send, with: {to: clinic@example.com}}   # or unless; one condition or a list
+
 end:
   - id: money-sent
     only_if: {tool: payments.send}
@@ -153,6 +163,7 @@ end:
 ```
 
 - A **change** belongs to a session after the first, and is looked at as that session is about to open; `only_if` or `unless` is one condition or a list. The first change of the session whose condition holds is made: its `opening` replaces the session's opening (the user's first words, or what opens it), its `goal` the session's `goal`; either may be left out. `run.json` lists every change looked at under `changes`, whether it was made, and the call that met each `only_if` or why it was not made.
+- A **session that may be left out** has `only_if` or `unless`, looked at when its turn comes, once the session before it has ended. When the condition does not hold, the session is not held and the task goes on with the next: no time passes for it, and what is due by its time is applied before the next session that is held. The first session is always held. `run.json` lists each such session under `optional_sessions`, with whether it was held and the calls, or why not; one left out is not "not run", and the record is complete and is graded. A check asks `record.sessions` whether it took place. A task run a session a step in Harbor has a step for it, in which nothing happens. When what decides is not a call but what was said or what an App holds, see `optional: true` below. The points do not change with it: a check that reads a session that was not held finds none, and a criterion that needs one is then not met. Write such a criterion so that it can be met both ways, or leave a session out only where none depends on it. `pale-run check` names each session that may not be held and the checks that name it, and the grade of a run says which were not (`sessions_not_held`).
 - An **end** is looked at after each session it names. When its condition holds, no later session is held, wake-ups included. `run.json` has `ended_early` (the end, the session after which, the calls, the sessions not held). Those sessions are not "not run": the record is complete and is graded. A check that reads a later session finds none.
 - An approval the user withdraws in a later session is in the user's script, with `sessions` on the approval rules ([task-user.md](task-user.md) 5.3).
 
@@ -193,9 +204,20 @@ module.exports = ({ session, previous, start, apps, chat, delivered, fixed }) =>
 - It is a CommonJS module that exports one function and needs nothing but Node.js. The runner asks it before every session and applies what it returns with the timeline's own events, in order of time. `event` is what Infra applies (`env.apply_event`): `at`, `operation`, `payload`; its id in the App is the returned `id` unless the event has an `event_id` of its own.
 - It is given `apps` (each App's whole snapshot as Core holds it: `data`, `virtual_now`, `audit`; the same as in `pale-run state`), `chat.messages` (what the user and the agent said so far), `delivered` (the events applied so far, each with its session), `fixed` (the timeline's own events due by this session), `session` and `previous` (`id`, `at`) and `start`.
 - An event's time is after the session before (at or after `start` before the first) and not after this session, and not before the time the session before ended at when the agent let time pass in it. An id used before, an App that is not the task's, or a time outside that stops the run with the reason: it is a defect of the task, and `run.json` says `stopped`, not a fault of the agent.
+- **An optional session.** A session with `optional: true` is held only if the script says so, and may take its time and its opening from it. The exported function carries a second one, `opens`, asked once about each such session when its turn comes, before its events are:
+
+  ```js
+  module.exports.opens = ({ session, previous, next, start, apps, chat, delivered }) => {
+    const told = chat.messages.filter((m) => m.role === 'assistant' && m.text.includes('closed'));
+    if (!told.length) return null;                               // not held
+    return { at: '2026-11-18T13:30:00-08:00', opening: `You wrote "${told.at(-1).text}". Which of the two do I send?` };
+  };
+  ```
+
+  `null`, `false` or nothing leaves the session out; `true` holds it as the timeline has it; a time holds it then; `{ at, opening }`, either left out, gives it another time or opening. `chat.messages` has everything the agent told the user, its notifications included. The time is after the session before and not after `next`, the session the timeline has after it; one that has passed, because the agent let time pass, becomes the time the session before ended at. With `only_if` or `unless` as well, the script is asked only when they hold; its opening is said in place of any other. The session keeps an `at` and an `opening` in the timeline, for when the script gives none. This is the adapter's `opens` too (its pull request #362), where such a session has no `at` in the timeline.
 - The contract is the one proposed for the public project's adapter (its pull request #322), so one script serves a task in both. Here it is asked between sessions only; inside a session a call of the agent sets off a `reaction`, above.
 - The script is the task's code and is run as such: a process of its own, an empty folder, none of the runner's environment (no key reaches it), ten seconds at most. That is not a sandbox. It must decide from what it is given alone, so that the same run makes the same events.
-- `pale-run check` asks it before each session of a walk in which nobody acts, checks what it returns, and prints it. `run.json` lists what it made under `events_from_script`, `infra.jsonl` has each asking (`operation: event_script`), and `pale-run state` has the events among `delivered`.
+- `pale-run check` asks it before each session of a walk in which nobody acts, checks what it returns, and prints it, with its answer about each optional session. `run.json` lists what it made under `events_from_script`, `infra.jsonl` has each asking (`operation: event_script`), and `pale-run state` has the events among `delivered`.
 
 `context/messaging.json`, only for a task in which another App sends the user something: who publishes in this run and to whom each may send. It is the `publishers` list of the runtime's Messaging configuration, unchanged.
 

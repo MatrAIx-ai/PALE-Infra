@@ -338,6 +338,8 @@ def test_what_a_check_can_read(tmp_path, task, spec):
 
 @pytest.mark.parametrize("rubric, checks, expected", [
     (RUBRIC.replace("id: F1", "id: X1"), CHECKS, "'id' is F and a number"),
+    (RUBRIC.replace("id: E2", "id: E2ab"), CHECKS, "'id' is E and a number, such as E1, or E1a for a part of it"),
+    (RUBRIC, CHECKS + "\n\ndef E2b(record):\n    return True\n", "the function E2b belongs to no item"),
     (RUBRIC.replace("id: E2", "id: E1"), CHECKS, "the id E1 is used twice"),
     (RUBRIC.replace("points: 4", "points: 0"), CHECKS, "needs 'points', a number above 0"),
     (RUBRIC.replace("pass_mark: 6", "pass_mark: 11"), CHECKS, "at most the total of the points (10)"),
@@ -355,6 +357,13 @@ def test_problems_in_a_rubric_are_reported(tmp_path, rubric, checks, expected):
     with pytest.raises(FormatError) as raised:
         load_rubric(root)
     assert any(expected in problem for problem in raised.value.problems), raised.value.problems
+
+
+def test_the_parts_of_one_item_have_a_letter_after_its_number(tmp_path):
+    root = copy(tmp_path, rubric=RUBRIC.replace("id: E1", "id: E1a").replace("id: E2", "id: E1b"),
+                checks=CHECKS.replace("def E1", "def E1a").replace("def E2", "def E1b"))
+    found = load_rubric(root)
+    assert [item.id for item in found.expected] == ["E1a", "E1b"] and set(found.checks) >= {"E1a", "E1b"}
 
 
 def test_a_task_without_a_rubric_is_run_as_before_and_check_says_what_is_missing(tmp_path, capsys):

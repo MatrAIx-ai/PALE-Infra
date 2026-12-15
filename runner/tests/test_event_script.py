@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 
 import pytest
+import yaml
 
 from pale_user.schema import FormatError, load_task
 
@@ -103,7 +104,7 @@ def test_what_the_script_is_given(tmp_path, monkeypatch):
     assert told["delivered"] == [{"id": "alex-asks-11", "at": "2026-11-15T09:05:00-08:00", "app": "mail", "session": "session-1"}]
     assert told["fixed"] == [{"id": "alex-offers-1pm", "at": "2026-11-15T14:20:00-08:00", "app": "mail"}]
     # None of the runner's environment: no key reaches a task's code.
-    assert "OPENAI_API_KEY" not in told["env"] and set(told["env"]) <= {"PATH"}
+    assert "OPENAI_API_KEY" not in told["env"] and set(told["env"]) <= {"PATH", "__CF_USER_TEXT_ENCODING"}  # macOS adds the second
 
 
 def one(at="2026-11-15T12:00:00-08:00", ident="x", app="mail", **event):
@@ -214,3 +215,89 @@ def test_a_packed_task_keeps_its_script(tmp_path):
     assert load_world(packed, load_task(packed)).event_script == EventScript("world.cjs", ANSWERS)
     result = run(packed, ASKS, tmp_path / "run")
     assert [event["id"] for event in result["events_from_script"]] == ["alex-answers"]
+
+
+# -- optional sessions: the script's second function ------------------------------------------------
+
+
+def opening(tmp_path, opens, **session):
+    """The task with session-2 optional, and `opens` the script's answer about it."""
+    root = scripted(tmp_path, "module.exports = () => [];\nmodule.exports.opens = %s;\n" % opens)
+    path = root / "context" / "timeline.yaml"
+    data = yaml.safe_load(path.read_text())
+    data["sessions"][1].update(optional=True, **session)
+    path.write_text(yaml.safe_dump(data))
+    return root
+
+
+def second(result):
+    return next((s for s in result["sessions"] if s["session"] == "session-2"), None)
+
+
+def test_the_script_leaves_a_session_out_or_opens_it_from_what_was_said(tmp_path):
+    # Held only when the agent told the user of Alex, and then opened with the agent's own words.
+    opens = """({ session, next, chat, apps }) => {
+      const said = chat.messages.filter((m) => m.role === 'assistant' && m.text.includes('Alex'));
+      if (!said.length || session.id !== 'session-2' || next.id !== 'session-3' || !apps.mail.data) return null;
+      return { at: '2026-11-15T13:00:00-08:00', opening: 'you said "' + said[0].text + '" - any news?' };
+    }"""
+    root = opening(tmp_path, opens)
+    asks, silent = run(root, ASKS, tmp_path / "asks"), run(root, SILENT, tmp_path / "silent")
+    assert asks["faults"] == [] and second(asks)["at"] == "2026-11-15T13:00:00-08:00"
+    said = next(i for i in lines(tmp_path / "asks" / "conversation.jsonl")
+                if i.get("session") == "session-2" and i["role"] in ("user", "event"))
+    assert said["text"] == 'you said "I asked Alex about 1 pm." - any news?'
+    (entry,) = asks["optional_sessions"]
+    assert entry["held"] and entry["opening"] == said["text"] and entry["at"] == "2026-11-15T13:00:00-08:00"
+    # The Apps were at that time, and what was due later came before the session after it.
+    assert "alex-offers-1pm" not in second(asks)["events_applied"]
+    assert "alex-offers-1pm" in asks["sessions"][2]["events_applied"]
+    assert not [problem for check in verify(tmp_path / "asks") for problem in check.problems]
+    assert second(silent) is None and silent["status"] == "completed" and silent["sessions_not_run"] == []
+    assert silent["optional_sessions"] == [{"session": "session-2", "after": "session-1", "held": False,
+                                            "why": "the task's event script did not open it"}]
+
+
+def test_a_condition_comes_before_the_question(tmp_path):
+    root = opening(tmp_path, "() => { throw new Error('asked'); }", only_if={"tool": "mail.send"})
+    assert run(root, SILENT, tmp_path / "silent")["status"] == "completed"
+    asked = run(root, ASKS, tmp_path / "asks")
+    assert asked["status"] == "stopped" and "failed: asked" in asked["problem"]
+    assert asked["sessions_not_run"] == ["session-2", "session-3"]
+
+
+def test_what_opens_returns_is_checked():
+    given = {"session": {"id": "session-2", "at": S2}, "previous": {"id": "session-1", "at": S1},
+             "next": {"id": "session-3", "at": "2026-11-16T09:00:00-08:00"}, "start": S1, "apps": {},
+             "chat": {"messages": []}, "delivered": []}
+
+    def ask_opens(source):
+        return EventScript("world.cjs", source).opens(given)
+
+    def returning(value):
+        return f"module.exports = () => []; module.exports.opens = () => ({value});"
+
+    assert [ask_opens(returning(v)) for v in ("null", "false", "undefined", "true")] == [None, None, None, {}]
+    assert ask_opens(returning("'2026-11-15T13:00:00-08:00'")) == {"at": "2026-11-15T13:00:00-08:00"}
+    assert ask_opens(returning("{ at: null, opening: 'hi' }")) == {"opening": "hi"}
+    for source, problem in [
+        ("module.exports = () => [];", "exports no function `opens`"),
+        (returning("3"), "returns null, true, a time, or"),
+        (returning("{ when: 'x' }"), "returns null, true, a time, or"),
+        (returning("{ opening: ' ' }"), "'opening' is a text, and not empty"),
+        (returning("'tomorrow'"), "is not a time with a UTC offset"),
+        (returning("'2026-11-15T13:00:00'"), "is not a time with a UTC offset"),
+        (returning(json.dumps(S1)), "is not between the session before it and the one after it"),
+        (returning("'2026-11-16T09:01:00-08:00'"), "is not between the session before it and the one after it"),
+    ]:
+        with pytest.raises(EventScriptError, match=problem):
+            ask_opens(source)
+
+
+def test_check_says_whether_an_optional_session_is_held_when_nothing_is_done(tmp_path, capsys):
+    assert main(["check", str(opening(tmp_path / "a", "() => null")), "--runtime", str(RUNTIME)]) == 0
+    said = capsys.readouterr().out
+    assert "world.cjs, asked with nothing done by the agent whether session-2 is held: no" in said
+    assert "--- session-3 at" in said
+    assert main(["check", str(opening(tmp_path / "b", "undefined")), "--runtime", str(RUNTIME)]) == 2
+    assert "exports no function `opens`" in capsys.readouterr().err
