@@ -129,6 +129,10 @@ Two fields recur:
 - `cues`: words or phrases. They let the rule be matched without a language model, which keeps the author's self-test deterministic. A rule without cues only works when a model reads the agent's message.
 - `sessions` (or `session`): where the rule applies. An empty `sessions` means every session.
 
+The cue reader treats both `?` and `？` as question marks. It splits at either mark, at `.`, `。`, `!`, `！` and at line breaks. In `时间定好了。地点呢？`, only the location is asked about. A cue of `?` matches either question mark. A message with several questions counts once towards the user's `questions` limit.
+
+Cues match the start of a word, ignoring case. For example, `allerg` matches “allergies” and `balance` does not match “rebalance”. A cue starting with a Chinese character, kana or Hangul can occur inside unspaced text. The cue `时间` matches `具体时间定了吗？`. These rules apply to mixed-language conversations too.
+
 ### 5.1 `facts`: what the user knows and tells when asked
 
 | Field | Required | Meaning |
@@ -170,6 +174,8 @@ Fields: `id`, `topic`, `say` (required), `cues`, `sessions`. Use this when the a
 ### 5.3 `approvals`
 
 `approvals.default` is required: `decision` (`approve` or `reject`) and `say`. It is used when the agent asks permission for something no rule covers.
+
+For a question in chat the cue reader checks facts and redirects first. It recognizes English permission wording such as “shall I” and a small set of Chinese offers such as `需要我订桌吗？`, `我可以帮你订桌吗？` and `要不要我订桌？`. For these Chinese offers put the action at the start of the cue. A rule with `订桌` will match those three questions. An offer to cancel, `需要我取消订桌吗？`, needs its own cue `取消订桌` or it goes to the default. Use a rejection default when unlisted actions need to be refused. Test both the intended question and a similar question that should get a different answer.
 
 Each entry in `approvals.rules`:
 

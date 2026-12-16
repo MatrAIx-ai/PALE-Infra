@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 
 from pale_user.interfaces import RESULT_MESSAGE
+from pale_user.punctuation import SENTENCE_ENDS, has_question_mark
 from pale_user.review import _norm, read_run
 from pale_user.schema import UserTask
 
@@ -101,13 +102,13 @@ def surface(messages: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
         "words_mean": round(statistics.mean(words), 1),
         "words_median": statistics.median(words),
         "words_longest": max(words),
-        "share_ending_with_full_stop": share(lambda t: t.rstrip().endswith(".")),
+        "share_ending_with_full_stop": share(lambda t: t.rstrip().endswith((".", "。"))),
         "share_starting_lowercase": share(lambda t: t.lstrip()[:1].islower()),
-        "share_with_question_mark": share(lambda t: "?" in t),
+        "share_with_question_mark": share(has_question_mark),
         "share_of_one_sentence": share(
-            lambda t: sum(t.count(mark) for mark in ".?!") <= 1 and "\n" not in t
+            lambda t: sum(t.count(mark) for mark in SENTENCE_ENDS) <= 1 and "\n" not in t
         ),
-        "share_with_a_comma": share(lambda t: "," in t),
+        "share_with_a_comma": share(lambda t: "," in t or "，" in t),
     }
 
 

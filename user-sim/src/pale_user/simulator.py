@@ -28,6 +28,7 @@ from pale_user.interfaces import (
     EnvironmentView,
     TurnResult,
 )
+from pale_user.punctuation import has_question_mark
 from pale_user.render import Renderer
 from pale_user.roleplay import (
     ACTION_END,
@@ -419,7 +420,7 @@ class Simulator:
         by_model = self.asker.llm is not None and self.asker.source == self.asker.name
         # Counted before the person answers: what this message asks of them.
         again = [item for item in ids if item in state.answered]
-        question = bool(ids) or "?" in (event.text or "")
+        question = bool(ids) or has_question_mark(event.text or "")
         over = self._count_against_patience(state, session, event, question, len(again))
         if line is not None:
             over = None
@@ -841,7 +842,7 @@ class Simulator:
         # A message is a nudge only if the model calls it one, nothing in it is
         # borne out as an answer or a request, and the agent asked nothing. Only
         # such a message is held to the nudge budget.
-        only_nudge = "nudge" in kinds and not rules and "?" not in (event.text or "")
+        only_nudge = "nudge" in kinds and not rules and not has_question_mark(event.text or "")
         if only_nudge and nudges_left <= 0:
             return turn.end("agent gave no result after the allowed nudges", "code", notes)
 

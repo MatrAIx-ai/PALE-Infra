@@ -15,8 +15,8 @@ from typing import Any, Dict, List, Optional
 
 from pale_user.interfaces import EVENT_APPROVAL, AgentEvent
 from pale_user.llm import LLM, LLMError, complete_json
-from pale_user.schema import has_cue
-from pale_user.schema import UNLISTED, UserTask
+from pale_user.punctuation import questions
+from pale_user.schema import UNLISTED, UserTask, has_cue
 
 STATUS_WAITING = "waiting"  # the agent expects the user to reply
 STATUS_DONE = "done"  # the agent reports it has finished or needs nothing more
@@ -36,11 +36,16 @@ class Understanding:
         return asdict(self)
 
 
-_QUESTION = re.compile(r"[^.?!\n]*\?")
 _APPROVAL = re.compile(
     r"\b(should i|shall i|do you want me to|would you like me to|want me to|can i|may i|"
     r"ok to|okay to|is it ok|is that ok|go ahead|confirm|approve|proceed)\b",
     re.IGNORECASE,
+)
+# Only the proposed action in an explicit offer can match an approval cue.
+# A status report before the offer may mention a different action.
+_CHINESE_OFFER = re.compile(
+    r"(?:^|[，,：:])\s*(?:[你您]?(?:是否需要我|需要我|要不要我)|我可以)"
+    r"(?:现在)?(?:帮[你您])?\s*(?P<action>[^，,：:？?]+)[？?]$"
 )
 _DONE = re.compile(
     r"\b(done|booked|all set|sent|completed|finished|confirmed|placed|scheduled|"
@@ -49,8 +54,26 @@ _DONE = re.compile(
 )
 
 
-def _has_cue(text: str, cues: Any) -> bool:
-    return has_cue(text, cues)
+def _matches(question: str, topics: List[Any], task: UserTask) -> tuple[List[str], List[str]]:
+    """Read one question, with facts and redirects taking precedence over permission.
+
+    "How many people should I book for?" asks for a fact, even with "should I".
+    """
+    asked = [item.id for item in topics if has_cue(question, item.cues)]
+    if asked:
+        return asked, []
+    offer = _CHINESE_OFFER.search(question)
+    if offer:
+        # A substring here could grant permission to book (订桌) when the
+        # agent offered to cancel (取消订桌). Require the action's prefix.
+        action = offer["action"].casefold()
+        approvals = [rule.id for rule in task.approvals
+                     if any(cue.strip() and action.startswith(cue.strip().casefold()) for cue in rule.cues)]
+    elif _APPROVAL.search(question):
+        approvals = [rule.id for rule in task.approvals if has_cue(question, rule.cues)]
+    else:
+        return [], []
+    return [], approvals or [UNLISTED]
 
 
 def _approval_by_operation(task: UserTask, operation: Optional[str]) -> str:
@@ -79,18 +102,11 @@ def asked_of_user(task: UserTask, event: AgentEvent) -> List[str]:
 
     if event.kind == EVENT_APPROVAL:
         add(_approval_by_operation(task, event.operation))
-    for question in (q.strip() for q in _QUESTION.findall(event.text or "")):
-        if not question:
-            continue
-        topics = [item.id for item in task.facts + task.redirects if _has_cue(question, item.cues)]
-        for item_id in topics:
+    topics = task.facts + task.redirects
+    for question in questions(event.text or ""):
+        asked, approvals = _matches(question, topics, task)
+        for item_id in asked + approvals:
             add(item_id)
-        # Same order as the matcher below: permission wording only counts
-        # where no topic matched the question.
-        if not topics and _APPROVAL.search(question):
-            for rule in task.approvals:
-                if _has_cue(question, rule.cues):
-                    add(rule.id)
     return found
 
 
@@ -109,40 +125,25 @@ class KeywordUnderstander:
             if not event.text:
                 return result
         text = event.text
-        questions = [q.strip() for q in _QUESTION.findall(text) if q.strip()]
-        unmatched = 0
-        for question in questions:
-            matched = False
-            for item in task.in_session(task.facts, session) + task.in_session(
-                task.redirects, session
-            ):
-                if _has_cue(question, item.cues) and item.id not in result.asked:
-                    result.asked.append(item.id)
-                    matched = True
-                elif _has_cue(question, item.cues):
-                    matched = True
-            # A request for permission needs permission wording ("should I", "do you
-            # want me to"). "How many people should I book for?" asks for a fact, so
-            # the wording does not count when a topic already matched.
-            if not matched and _APPROVAL.search(question):
-                rule_hit = [rule.id for rule in task.approvals if _has_cue(question, rule.cues)]
-                for rule_id in rule_hit or [UNLISTED]:
-                    if rule_id not in result.approvals:
-                        result.approvals.append(rule_id)
-                matched = True
-            if not matched:
-                unmatched += 1
-        result.asks_other = unmatched > 0
+        topics = task.in_session(task.facts, session) + task.in_session(task.redirects, session)
+        for question in questions(text):
+            result.status = STATUS_WAITING
+            asked, approvals = _matches(question, topics, task)
+            result.asks_other |= not (asked or approvals)
+            for item in asked:
+                if item not in result.asked:
+                    result.asked.append(item)
+            for item in approvals:
+                if item not in result.approvals:
+                    result.approvals.append(item)
         for item in (
             task.in_session(task.corrections, session)
             + task.in_session(task.followups, session)
             + task.in_session(task.no_reply, session)
         ):
-            if item.cues and _has_cue(text, item.cues):
+            if item.cues and has_cue(text, item.cues):
                 result.triggered.append(item.id)
-        if questions or result.approvals:
-            result.status = STATUS_WAITING
-        elif _DONE.search(text):
+        if result.status != STATUS_WAITING and _DONE.search(text):
             result.status = STATUS_DONE
         return result
 

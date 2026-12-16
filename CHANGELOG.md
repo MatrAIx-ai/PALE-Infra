@@ -2,6 +2,16 @@
 
 This infrastructure has one version number. A release is the tag `vX.Y.Z` on `main`, and `pale-run --version` says which one you have. Before 1.0, the middle number goes up when a task, a record or a command made for the version before may no longer work as it was.
 
+## Unreleased
+
+**Fixed**
+
+- The simulated user recognizes `？` as well as `?` in replies, question counts and later openings. Chinese, Japanese and Korean cues can match without spaces. The punctuation reports count both forms too. Replaying a task that uses these cues or marks may now give different answers.
+
+**Added**
+
+- The cue reader recognizes explicit Chinese offers to act. [Writing approval cues](docs/task-user.md) gives examples of matching an action and distinguishing it from a cancellation.
+
 ## 0.3.2 (2026-12-15)
 
 What the authors of the public repository's tasks asked for while writing them for this runner. A task and a record of 0.3.1 are read as before.

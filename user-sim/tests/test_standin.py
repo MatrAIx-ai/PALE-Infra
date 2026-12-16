@@ -153,9 +153,10 @@ def test_model_reader_reports_permission_and_keeps_structured_requests_by_operat
     assert silent.calls == []  # no text, nothing to read
 
 
-def test_asker_falls_back_to_the_cues_when_the_model_fails():
+@pytest.mark.parametrize("question", ["How many people should I book for?", "How many people？"])
+def test_asker_falls_back_to_the_cues_when_the_model_fails(question):
     task = load_task(DINNER)
-    event = AgentEvent(text="How many people should I book for?")
+    event = AgentEvent(text=question)
     asker = Asker(ScriptedLLM([LLMError("down")]))
     assert asker.asked(task, event) == ["party-size"]
     assert asker.source.startswith("cues (model call failed")

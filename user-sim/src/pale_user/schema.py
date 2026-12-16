@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from pale_user.layout import SCHEMAS, Layout, read_yaml
+from pale_user.punctuation import has_question_mark
 
 try:  # Python 3.11+
     import tomllib
@@ -959,12 +960,14 @@ def _contains_word(text: str, word: str) -> bool:
 def has_cue(text: str, cues: Any) -> bool:
     """Whether one of the author's cues is in the text. A cue matches from the
     start of a word, so "balance" is not found in "rebalance" while "allerg"
-    still finds "allergies"."""
+    still finds "allergies". A CJK cue needs no preceding space."""
     for cue in cues:
         cue = str(cue).strip()
         if not cue:
             continue
-        guard = r"(?<![^\W\d_])" if cue[0].isalpha() else ""
+        if cue == "?" and has_question_mark(text):
+            return True
+        guard = r"(?<![^\W\d_])" if cue[0].isalpha() and not _CJK.match(cue) else ""
         if re.search(guard + re.escape(cue), text, re.IGNORECASE):
             return True
     return False

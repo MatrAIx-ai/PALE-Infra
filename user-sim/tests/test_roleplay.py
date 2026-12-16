@@ -534,7 +534,8 @@ def test_request_put_in_other_words_is_not_sent_twice(task):
     assert "tell-mom" in state.fired and "added_followups" not in result.log["roleplay"]
 
 
-def test_nudge_budget_does_not_rest_on_the_label_alone(task):
+@pytest.mark.parametrize("question", ["Do you want a private room?", "需要包间吗？"])
+def test_nudge_budget_does_not_rest_on_the_label_alone(task, question):
     # Labelled as a nudge and something else: it still counts against the budget.
     mixed = draft("any update", kinds=["nudge", "other"])
     simulator, state, llm = start(task, [mixed, mixed])
@@ -545,7 +546,7 @@ def test_nudge_budget_does_not_rest_on_the_label_alone(task):
         task, [draft("any update", kinds=["nudge"]), draft("not sure, can you check", kinds=["nudge"])]
     )
     simulator.step(state, "session-1", AgentEvent(text="Working on it."))
-    answered = simulator.step(state, "session-1", AgentEvent(text="Do you want a private room?"))
+    answered = simulator.step(state, "session-1", AgentEvent(text=question))
     assert answered.type == "message" and answered.text == "not sure, can you check"
 
 

@@ -26,6 +26,7 @@ from typing import Any, Dict, List, Optional, Sequence
 from pale_user.fading import FAINT, faded as faded_entry
 from pale_user.interfaces import EVENT_APPROVAL, EVENT_NOTIFICATION, AgentEvent
 from pale_user.llm import LLM, LLMError, ReplyFormatError, extract_json
+from pale_user.punctuation import QUESTION_MARKS, SENTENCE_ENDS
 from pale_user.render import apply_style, style_violations
 from pale_user.schema import (
     AGAIN_FORGOT,
@@ -166,7 +167,7 @@ class RolePlayFailed(Exception):
 
 _APOSTROPHE = re.compile(r"['\u2019]")
 _NOT_WORD = re.compile(r"[^\w\s]|_", re.UNICODE)
-_SENTENCE_END = re.compile(r"[.?!\n]+")
+_SENTENCE_END = re.compile(f"[{SENTENCE_ENDS}\n]+")
 
 # How alike a sentence must be to a planned request to count as that request
 # said in other words ("can u send mom the time & address").
@@ -879,7 +880,7 @@ def _room(turn: _Turn, played: Played) -> tuple:
     points = min(4, max(
         1,
         len(answers) + (1 if len(asked) > len(answers) else 0),
-        min(3, turn.agent_text.count("?")),
+        min(3, sum(turn.agent_text.count(mark) for mark in QUESTION_MARKS)),
     ))
     scripted = sum(len(f.say.split()) for f in said_followups(played.text, turn.items["followups"]))
     return points, scripted

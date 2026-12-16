@@ -30,6 +30,8 @@ import statistics
 from pathlib import Path
 from typing import Any, Dict, List, Sequence
 
+from pale_user.punctuation import SENTENCE_ENDS, has_question_mark
+
 TURNS_LATER, TURNS_FIRST, TURNS_ALL = "later", "first", "all"
 
 _GREETING = re.compile(r"^\s*(hi|hello|hey|good (morning|afternoon|evening))\b", re.I)
@@ -52,9 +54,9 @@ FEATURES = (
     ("up to 5 words", lambda t: len(t.split()) <= 5),
     ("over 50 words", lambda t: len(t.split()) > 50),
     ("all lowercase", lambda t: bool(_letters(t)) and all(char.islower() for char in _letters(t))),
-    ("ends with . ! or ?", lambda t: t.strip()[-1] in ".!?"),
-    ("has a question mark", lambda t: "?" in t),
-    ("has an exclamation mark", lambda t: "!" in t),
+    ("ends with . ! or ?", lambda t: t.strip()[-1] in SENTENCE_ENDS),
+    ("has a question mark", has_question_mark),
+    ("has an exclamation mark", lambda t: "!" in t or "！" in t),
     ("starts with a greeting", lambda t: bool(_GREETING.search(t))),
     ("thanks", lambda t: bool(_THANKS.search(t))),
     ("says please", lambda t: bool(_PLEASE.search(t))),
