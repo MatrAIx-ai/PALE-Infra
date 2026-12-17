@@ -6,6 +6,8 @@ Short answers to what goes wrong most often. If yours is not here, open an issue
 
 **"Node.js was not found."** Install Node 18 or later, or set `PALE_NODE` to the `node` binary. `./setup.sh` checks both Node and Python (3.10 or later) before it does anything.
 
+**"could not make .venv" or ".venv has no pip".** On Debian and Ubuntu, `python3 -m venv` needs the package `python3-venv` (`sudo apt install python3-venv`). Run `./setup.sh` again after installing it; if it says that `.venv` has no pip, remove `.venv` first.
+
 **"no public runtime: run ./setup.sh, or give --runtime PATH ..."** `setup.sh` fetches the runtime at the commit in `runner/runtime.lock.json` into `.upstream/runtime`. Run it again, or point `--runtime` (or `PALE_RUNTIME`) at a checkout of the public repository.
 
 **A note that the runtime "is not at the commit in runtime.lock.json".** The runner is tested against that commit; another one may work, and the record says which was used (`runtime.pinned` in `run.json`).

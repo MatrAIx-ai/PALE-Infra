@@ -31,13 +31,20 @@ if [ ! -x "$venv/bin/python" ]; then
   "$python" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' \
     || fail "$python is older than Python 3.10. Set PALE_PYTHON to a newer one."
   say "python:  making $venv"
-  "$python" -m venv "$venv"
+  # When this fails (Debian and Ubuntu without python3-venv), it leaves an environment
+  # without pip, which the next run would take for a whole one.
+  "$python" -m venv "$venv" || {
+    rm -rf "$venv"
+    fail "$python could not make $venv. On Debian or Ubuntu, install the package python3-venv and run this again."
+  }
 fi
 "$venv/bin/python" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' \
   || fail "$venv uses a Python older than 3.10. Remove it and run this again."
 # tzdata: the IANA time zones, for a system without them (slim container images).
-"$venv/bin/python" -c 'import yaml, pytest, tzdata' 2>/dev/null \
-  || "$venv/bin/python" -m pip install --quiet "pyyaml>=6" "pytest>=8" "tzdata" "tomli>=2; python_version < '3.11'"
+if ! "$venv/bin/python" -c 'import yaml, pytest, tzdata' 2>/dev/null; then
+  "$venv/bin/python" -m pip --version >/dev/null 2>&1 || fail "$venv has no pip. Remove it and run this again."
+  "$venv/bin/python" -m pip install --quiet "pyyaml>=6" "pytest>=8" "tzdata" "tomli>=2; python_version < '3.11'"
+fi
 say "python:  $venv/bin/python ($("$venv/bin/python" --version 2>&1))"
 
 # -- the public runtime, at the pinned commit -----------------------------------
