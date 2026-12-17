@@ -292,7 +292,11 @@ def cmd_check(args: argparse.Namespace) -> int:
             print("  the agent may call: " + ", ".join(tool["name"] for tool in world.agent_tools()))
             notes = author_notes(task, spec, world.agent_tools()) + (
                 rubric_notes(rubric, may_not_be_held(list(task.sessions), spec.endings, spec.gates)) if rubric else [])
-            wrong = [line for reference in references.values() for line in unknown_tools(reference, world.agent_tools(), waiting=bool(spec.reactions),
+            reference_tools = list(world.agent_tools())
+            if spec.wakeups and spec.wakeups.manage:
+                from pale_runner.wakeups import MANAGEMENT
+                reference_tools.extend(MANAGEMENT.values())
+            wrong = [line for reference in references.values() for line in unknown_tools(reference, reference_tools, waiting=bool(spec.reactions),
                                                  wakeups=spec.wakeups is not None)]
             wrong += look_problems(task, UserView(world))
             wrong += [f"{TIMELINE}: {line}" for line in tool_problems(spec.conditions(), world.agent_tools())
@@ -335,6 +339,8 @@ def cmd_check(args: argparse.Namespace) -> int:
                 print("  the agent is also given `wait`, to let time pass inside a session")
             if spec.wakeups:
                 print(f"  the agent is also given `schedule_wakeup`, for up to {spec.wakeups.max} wake-ups")
+                if spec.wakeups.manage:
+                    print("  the agent can list, update and cancel its pending wake-ups")
             before, came = None, {}  # the session before, and the session each applied event came before
             optional, names = {gate.session for gate in spec.gates if gate.optional}, list(task.sessions)
             for name, info in task.sessions.items():

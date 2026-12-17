@@ -11,6 +11,7 @@ session the person did not open, only through `notify_user`.
 Written in the timeline (all keys but `max` optional):
 
     wakeups:
+      manage: true            # also offer list, update and cancel
       max: 2                  # how many the agent may set in the run
       until: "2026-10-15T09:00:00-05:00"   # none later than this
       like: session-1         # whose rules the person keeps in such a session
@@ -22,10 +23,8 @@ session the author wrote. `like` names the session whose facts, permissions
 and objections apply when the person is reached; by default the last session
 the author wrote before the wake-up.
 
-What is not here: a wake-up the agent can move or take back, and a wake-up
-set off by something arriving rather than by the clock. Whether agents should
-have this tool in every task is for the project to say; here a task offers it
-or not.
+Only an agent's own unopened wake-ups can be changed. The limit counts
+successful creations over the whole run, even when later cancelled.
 """
 
 from __future__ import annotations
@@ -62,6 +61,19 @@ DEFINITION = {
 }
 
 
+LIST, UPDATE, CANCEL = "list_wakeups", "update_wakeup", "cancel_wakeup"
+_ID = {"id": {"type": "string", "description": "The id returned by schedule_wakeup."}}
+MANAGEMENT = {
+    LIST: {"name": LIST, "description": "List your pending wake-ups in time order.",
+           "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
+    UPDATE: {"name": UPDATE, "description": "Change your pending wake-up's time (at or in_minutes), note or both.",
+             "inputSchema": {"type": "object", "required": ["id"], "additionalProperties": False,
+                             "properties": {**_ID, **DEFINITION["inputSchema"]["properties"]}}},
+    CANCEL: {"name": CANCEL, "description": "Cancel your pending wake-up. This does not restore the creation budget.",
+             "inputSchema": {"type": "object", "required": ["id"], "properties": _ID, "additionalProperties": False}},
+}
+
+
 @dataclass(frozen=True)
 class WakeupRules:
     max: int
@@ -69,6 +81,7 @@ class WakeupRules:
     like: Optional[str] = None
     when_away: str = "reply"
     max_user_turns: int = 2
+    manage: bool = False
 
 
 def read_wakeups(raw: Any, task: UserTask, where: str, problems: List[str]) -> Optional[WakeupRules]:
@@ -78,9 +91,12 @@ def read_wakeups(raw: Any, task: UserTask, where: str, problems: List[str]) -> O
         problems.append(f"{where}: 'wakeups' is a mapping with 'max', and optionally 'until', 'like', "
                         "'when_away' and 'max_user_turns'")
         return None
-    unknown = sorted(set(raw) - {"max", "until", "like", "when_away", "max_user_turns"})
+    unknown = sorted(set(raw) - {"max", "until", "like", "when_away", "max_user_turns", "manage"})
     if unknown:
         problems.append(f"{where}: wakeups: unknown keys {unknown}")
+    manage = raw.get("manage", False)
+    if not isinstance(manage, bool):
+        problems.append(f"{where}: wakeups: 'manage' is true or false")
     count, turns = raw.get("max"), raw.get("max_user_turns", 2)
     if not isinstance(count, int) or isinstance(count, bool) or not 1 <= count <= 20:
         problems.append(f"{where}: wakeups: 'max' is how many the agent may set, from 1 to 20")
@@ -105,7 +121,7 @@ def read_wakeups(raw: Any, task: UserTask, where: str, problems: List[str]) -> O
     if any(problem.startswith(f"{where}: wakeups") or problem.startswith(f"{where}: 'wakeups'")
            for problem in problems):
         return None
-    return WakeupRules(max=count, until=until, like=like, when_away=away, max_user_turns=turns)
+    return WakeupRules(max=count, until=until, like=like, when_away=away, max_user_turns=turns, manage=manage)
 
 
 @dataclass
@@ -121,8 +137,7 @@ class Wakeups:
         last = max((s.at for s in task.sessions.values() if s.at), key=instant)
         return cls(rules=rules, task_end=rules.until or last)
 
-    def ask(self, arguments: Dict[str, Any], now: str, session: str, seq: int) -> Dict[str, Any]:
-        """A call of the tool at the instant `now`: the result the agent is shown."""
+    def _plan(self, arguments: Dict[str, Any], now: str) -> Dict[str, Any]:
         note, at, minutes = arguments.get("note"), arguments.get("at"), arguments.get("in_minutes")
         if not isinstance(note, str) or not note.strip() or len(note) > NOTE_CHARS:
             return _refused("invalid_arguments", f"'note' is a text of 1 to {NOTE_CHARS} characters.")
@@ -143,18 +158,58 @@ class Wakeups:
                 return _refused("invalid_arguments", f"'at' is not after now ({now}).")
         if when > instant(self.task_end):
             return _refused("not_available", f"No wake-up can be set after {self.task_end}.")
+        due = when.astimezone(instant(now).tzinfo).replace(microsecond=0)
+        if self.rules.manage and due <= instant(now):
+            return _refused("invalid_arguments", "Choose a time after now at whole-second precision.")
+        return {"status": "ok", "note": note.strip(), "at": due.isoformat()}
+
+    def ask(self, arguments: Dict[str, Any], now: str, session: str, seq: int) -> Dict[str, Any]:
+        plan = self._plan(arguments, now)
+        if plan["status"] != "ok":
+            return plan
+        note, due = plan["note"], plan["at"]
         if len(self.asked) >= self.rules.max:
             return _refused("not_available", f"No more wake-ups: {self.rules.max} have been set.")
         ident = f"wakeup-{len(self.asked) + 1}"
-        due = when.astimezone(instant(now).tzinfo).replace(microsecond=0).isoformat()
         self.asked.append({"id": ident, "note": note.strip(), "due": due, "asked_in": session, "by_call": seq,
                            "asked_at": now, "opens_at": None})
         return {"status": "ok", "id": ident, "at": due,
                 "message": f"You will be woken at {due} with your note."}
 
+    def manage(self, tool: str, arguments: Dict[str, Any], now: str, seq: int) -> Dict[str, Any]:
+        if not self.rules.manage or tool not in MANAGEMENT:
+            return _refused("not_available", "Wake-up management is unavailable.")
+        if arguments.keys() - MANAGEMENT[tool]["inputSchema"]["properties"].keys():
+            return _refused("invalid_arguments", "Unknown wake-up parameter.")
+        if tool == LIST:
+            return {"status": "ok", "wakeups": [{"id": w["id"], "at": w["due"], "note": w["note"]}
+                                                 for w in self.waiting()]}
+        ident = arguments.get("id")
+        if not isinstance(ident, str) or not ident:
+            return _refused("invalid_arguments", "Supply a wake-up id.")
+        entry = next((w for w in self.waiting() if w["id"] == ident), None)
+        if entry is None:
+            return _refused("not_available", "No pending wake-up with that id.")
+        if tool == CANCEL:
+            entry.update(cancelled_at=now, cancelled_by=seq)
+            return {"status": "ok", "id": ident}
+        if len(arguments) == 1 or any(v is None for v in arguments.values()):
+            return _refused("invalid_arguments", "Supply a time, a note or both.")
+        changed = {"note": entry["note"], **arguments}
+        if not ("at" in arguments or "in_minutes" in arguments):
+            changed["at"] = entry["due"]
+        plan = self._plan(changed, now)
+        if plan["status"] != "ok":
+            return plan
+        entry.setdefault("updates", []).append({"by_call": seq, "at": now, "previous_due": entry["due"],
+                                                "previous_note": entry["note"]})
+        entry.update(due=plan["at"], note=plan["note"])
+        return {**plan, "id": ident}
+
     def waiting(self) -> List[Dict[str, Any]]:
-        """Wake-ups asked for and not yet put on the run's agenda, in the order they are due."""
-        return sorted((w for w in self.asked if w["opens_at"] is None), key=lambda w: (instant(w["due"]), w["id"]))
+        """Unopened, uncancelled wake-ups, in the order they are due."""
+        return sorted((w for w in self.asked if w["opens_at"] is None and "cancelled_at" not in w),
+                      key=lambda w: (instant(w["due"]), w["id"]))
 
     def session(self, wakeup: Dict[str, Any], task: UserTask, not_before: Optional[str]) -> UserTask:
         """The task with the session of this wake-up added, when its turn has
