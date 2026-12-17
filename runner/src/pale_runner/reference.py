@@ -76,7 +76,8 @@ from pale_runner.agent import NOTIFY_TOOL, WAIT_TOOL, WRITE_FIELDS, WRITE_FIELDS
 from pale_runner.grading import _FORBIDDEN_ID, Judge, Rubric, _number, grade
 from pale_runner.memory import NONE
 from pale_runner.session import RunOptions, run_task
-from pale_runner.timeline import WorldSpec
+from pale_runner.timeline import WorldSpec, load_world
+from pale_runner.arrivals import SESSION as ARRIVAL_SESSION
 from pale_runner.wakeups import SESSION as WAKEUP_SESSION, TOOL as WAKEUP_TOOL
 
 SOLUTIONS = "solution"
@@ -139,7 +140,7 @@ def _read(path: Path, task: UserTask, problems: List[str]) -> Optional[Reference
             problems.append(f"{path}: the reference cannot be a control")
     steps: Dict[str, List[Step]] = {}
     for session, listed in raw["sessions"].items():
-        if session not in task.sessions and not WAKEUP_SESSION.match(str(session)):
+        if session not in task.sessions and not (WAKEUP_SESSION.match(str(session)) or ARRIVAL_SESSION.match(str(session))):
             problems.append(f"{path}: '{session}' is not a session of this task")
             continue
         if not isinstance(listed, list):
@@ -192,6 +193,13 @@ def load_references(root: Any, task: UserTask) -> Dict[str, Reference]:
         found = _read(path, task, problems)
         if found is not None:
             out[found.name] = found
+    arrivals = [(ref.name, name) for ref in out.values() for name in ref.steps
+                if name not in task.sessions and ARRIVAL_SESSION.match(name)]
+    if arrivals:
+        rules = load_world(root, task).observation
+        for ref, name in arrivals:
+            if not rules or int(name.split("-")[1]) > rules.max:
+                problems.append(f"{ref}: '{name}' exceeds the task's event wake-up limit")
     if paths and REFERENCE not in {path.stem for path in paths}:
         problems.append(f"{folder}: has accepted approaches and no {REFERENCE}.yaml")
     if NOTHING in out:

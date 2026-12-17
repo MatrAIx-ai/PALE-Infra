@@ -561,3 +561,54 @@ def test_an_assets_file_is_taken_only_from_the_packages_assets_folder(tmp_path, 
     problems = []
     asset_bundle(folder, problems)
     assert len(problems) == 1 and problem in problems[0]
+
+
+@pytest.mark.parametrize("timer", [False, True], ids=["original", "schedule-only"])
+def test_existing_submissions_keep_their_tools_agenda_and_grade(tmp_path, timer):
+    """Run the committed LifePack directly, without using the current packer."""
+    from pale_user.simulator import Simulator
+    from pale_runner.agent import WRITE_FIELDS_HARNESS
+    from pale_runner.grading import grade
+    from pale_runner.reference import ReferenceAgent
+    from pale_runner.session import RunOptions, run_task
+
+    root = tmp_path / "submission"
+    shutil.copytree(SAMPLES / "reschedule", root)
+    expected = ["session-1", "session-2", "session-3"]
+    if timer:
+        with (root / "context/timeline.yaml").open("a", encoding="utf-8") as stream:
+            stream.write("\nwakeups:\n  max: 1\n")
+        expected.insert(1, "wakeup-1")
+
+    def files():
+        return {p.relative_to(root): p.read_bytes() for p in root.rglob("*") if p.is_file()}
+
+    before = files()
+    task = load_task(root)
+    spec = load_world(root, task)
+    assert spec.observation is None
+    offered = {}
+
+    class LegacyAgent(ReferenceAgent):
+        def turn(self, view, call):
+            if view.session not in offered:
+                offered[view.session] = {t["name"] for t in view.tools}
+                if timer and view.session == "session-1":
+                    call("schedule_wakeup", {"note": "Check the thread", "in_minutes": 15})
+            return super().turn(view, call)
+
+    agent = LegacyAgent(load_references(root, task)["reference"])
+    out = tmp_path / "run"
+    result = run_task(task, spec, agent, Simulator(task), out, RUNTIME,
+                      options=RunOptions(write_fields=WRITE_FIELDS_HARNESS), echo=lambda line: None)
+    assert result["status"] == "completed" and not agent.problems and not agent.left_over(result)
+    assert [s["session"] for s in result["sessions"]] == expected
+    assert list(offered) == expected
+    for names in offered.values():
+        assert ("schedule_wakeup" in names) is timer
+        assert names.isdisjoint({"list_wakeups", "update_wakeup", "cancel_wakeup",
+                                 "subscribe", "unsubscribe", "list_subscriptions"})
+    assert all("observation" not in turn for turn in lines(out / "turns.jsonl"))
+    graded = grade(out, load_rubric(root))
+    assert graded["passed"] and graded["score"] == graded["total"] == 10
+    assert files() == before

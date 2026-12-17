@@ -184,6 +184,23 @@ wakeups:
 - `run.json` lists the wake-ups under `wakeups` (the note, when it was due, the call that set it, whether it was opened); the session's `opened_by` is `agent`. A reference solution may have steps for `wakeup-1` and so on; the hint is shown in a wake-up when it is shown in the session it is like.
 - Without `wakeups` the agent receives no scheduling tools. With the settings above it can only schedule. Add `manage: true` under `wakeups` to also offer `list_wakeups`, `update_wakeup` and `cancel_wakeup`. Only the agent's own pending wake-ups are listed, in due order. Supply the returned `id` to cancel, or to change the note, time (`at` or `in_minutes`) or both. Updates keep the id and use the clock at the time of the call. A rejected change leaves the old plan intact. Cancellation does not refund the creation limit. The run keeps previous values under `updates` and records `cancelled_at` and `cancelled_by` for a cancellation.
 
+**Wake-ups on App activity.** Add `observe` to the same `wakeups` mapping in `context/timeline.yaml`. This example can stand alone. Add the outer `max` from the previous example only if the agent can also schedule timers.
+
+```yaml
+wakeups:
+  observe:
+    events: [mail.deliver]
+    max: 2
+    mode: subscribe
+    coalesce_seconds: 60
+```
+
+- `events` is an explicit grant to see these operation names. Use public App operations, never answer labels. The App must have a read-only tool available to the agent. The default mode, `all`, watches the listed operations automatically. With `subscribe`, the agent starts with none and can call `subscribe(event="mail.deliver")`, `list_subscriptions()` and `unsubscribe(event="mail.deliver")`. Subscriptions last for this run only.
+- After the first held authored session, a matching event between sessions can open an `event` session. The runner applies the event through the usual App barrier before the agent acts. The opening says, for example, `App activity: mail.deliver`. It contains no payload, event id, count or future schedule. The agent can inspect the App using its usual tools and reach the absent user through `notify_user`. The user's rules come from the last held authored session, with up to two user turns and `when_away: reply`.
+- `coalesce_seconds` (0–86400, default 0) sets a fixed delay from the first match. A delivery at 14:20 and another at 14:21 produce one session at 14:21 with the settings above. If an existing session or timer is due by then, its barrier takes precedence. Existing sessions handle events applied while they run. A held-back event cannot trigger a wake-up.
+- The inner `max` (1–20) limits event sessions separately from timers. References may use `arrival-1`, `arrival-2`, etc. Inspect `sessions[].events_applied` in `run.json` for all events at that barrier, including unrelated ones. The runner watches queued App events only, including queued reactions. It does not poll Apps, trigger on Messaging publisher envelopes, invoke the event script at extra barriers or extend a run past its last scheduled session.
+- Existing LifePacks need no edits. Packs using these options require a runner that understands them. The package layout, manifest, timeline schema tag and scoring rules stay the same.
+
 **Events that follow from what an App holds.** A condition on an event is about a call the agent made. Some events depend on where an App stands when their time comes: the attendance records that follow from the roster the agent saved, a credit for the amount a dispute was filed with. For these the timeline names a script of the task's own:
 
 ```yaml
