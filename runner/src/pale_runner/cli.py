@@ -469,6 +469,7 @@ def _options(args: argparse.Namespace, seed: Optional[int] = None) -> RunOptions
         memory_model=args.memory_model, embedder=args.embedder, write_fields=args.write_fields, max_steps=args.max_steps,
         seed=args.seed if seed is None else seed, agent_retries=args.retries,
         hidden_result_fields=tuple(args.hide_result_field or ()),
+        trace_observations=getattr(args, "trace_observations", False),
         sessions=[s.strip() for s in args.sessions.split(",")] if args.sessions else None,
         budget=_budget(args), user_forgets=_forgets(args), tool_failures=_chance(getattr(args, "tool_failures", 0.0)),
     )
@@ -1049,6 +1050,8 @@ def main(argv: Optional[List[str]] = None) -> int:
                             "(own, for an exec: agent). See docs/memory.md")
         p.add_argument("--write-fields", choices=[WRITE_FIELDS_MODEL, WRITE_FIELDS_HARNESS], default=WRITE_FIELDS_MODEL,
                        help="who supplies request_id and expected_version on a change (default: the model)")
+        p.add_argument("--trace-observations", action="store_true",
+                       help="index the visible history, tool results and notifications per attempt in turns.jsonl")
         p.add_argument("--hide-result-field", action="append", metavar="NAME",
                        help="a top-level field of tool results that the agent is not shown; may be repeated. "
                             "The record keeps every result whole")

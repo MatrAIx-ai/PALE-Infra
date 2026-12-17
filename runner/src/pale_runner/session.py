@@ -58,6 +58,7 @@ from pale_runner.memory import FULL, KINDS, NONE, TRANSCRIPTS, Memory, MemorySpe
 from pale_runner.report import LOADED
 from pale_runner.reactions import NEXT_MESSAGE, Interjection, Reactor
 from pale_runner import wakeups as wake
+from pale_runner.observations import Observation
 from pale_runner.course import Course
 from pale_runner.relay import Withheld
 from pale_runner.state import messages as said_so_far
@@ -138,6 +139,8 @@ class RunOptions:
     # whole. Given as {"clear_days", "faint_days"}, its memory of them fades
     # with simulated time (pale_user.fading).
     user_forgets: Optional[Dict[str, float]] = None
+
+    trace_observations: bool = False
 
     def memory_spec(self) -> MemorySpec:
         return MemorySpec(self.memory, dict(self.memory_options), self.memory_model, self.embedder)
@@ -762,6 +765,8 @@ class _Session:
         while True:
             tries += 1
             self.calls_this_turn = 0
+            self.observation = (Observation(self.view, self.summary.opened_by, self.summary.events_applied)
+                                if self.options.trace_observations else None)
             started = time.monotonic()
             self.agent.exchange = lambda turn=self.summary.agent_turns, attempt=tries, **fields: \
                 self.evidence.model(agent_turn=turn, attempt=attempt, **fields)
@@ -796,6 +801,8 @@ class _Session:
         else:
             self.summary.turns_without_usage += 1
         self.budget.turn(self.session, self.summary.agent_turns, self.calls_this_turn, usage)
+        if self.observation is not None:
+            fields["observation"] = self.observation.finish(self.items)
         self.evidence.turn(agent_turn=self.summary.agent_turns, attempt=tries, wall_seconds=seconds,
                            tool_calls=self.calls_this_turn, usage=usage or None,
                            **({"memory": self.memory.last} if self.memory.last else {}), **fields)
@@ -1208,6 +1215,7 @@ def run_task(
                     "agent_retries": options.agent_retries,
                     "hidden_result_fields": list(options.hidden_result_fields), "budget": dict(options.budget),
                     "tool_failures": options.tool_failures,
+                    **({"trace_observations": True} if options.trace_observations else {}),
                     "user_forgets": simulator.forgetting.to_dict() if simulator.forgetting else None,
                     "sessions": list(options.sessions) if options.sessions is not None else None},
         # A hinted run shows that a task can be done; it does not measure the agent.
