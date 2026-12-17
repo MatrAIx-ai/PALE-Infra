@@ -189,3 +189,76 @@ def test_a_reference_may_have_steps_for_wakeups_only_in_a_task_that_allows_them(
     assert unknown_tools(reference, [], wakeups=False) == [
         "comes-back: session-1 step 1 calls schedule_wakeup, which the agent does not have",
         "comes-back: has steps for 'wakeup-1', and the task lets the agent set no wake-ups"]
+
+
+def test_management_is_explicit_and_only_lists_the_agents_own_plans(tmp_path):
+    with pytest.raises(FormatError, match="manage"):
+        root = with_wakeups(tmp_path / "bad", manage="false")
+        load_world(root, load_task(root))
+    offered = {}
+
+    def inspect(view):
+        offered[view.session] = [t["name"] for t in view.tools]
+        return tool("list_wakeups")
+
+    for enabled in (False, True):
+        root = with_wakeups(tmp_path / str(enabled), manage=enabled)
+        out = tmp_path / str(enabled) / "run"
+        result = run(root, {"session-1": [inspect, say("Done.")]}, out)
+        assert result["status"] == "completed"
+        assert TOOL in offered["session-1"]
+        for name in ("list_wakeups", "update_wakeup", "cancel_wakeup"):
+            assert (name in offered["session-1"]) is enabled
+        reply = next(i["result"] for i in lines(out / "conversation.jsonl") if i["role"] == "tool_result")
+        if enabled:
+            assert reply == {"status": "ok", "wakeups": []}
+        else:
+            assert reply["status"] != "ok"
+
+
+def test_reorder_and_cancel_plans_already_on_the_agenda(tmp_path):
+    root = with_wakeups(tmp_path, manage=True, until="2026-11-16T12:00:00-08:00")
+    steps = {
+        "session-1": [wake(note="A", at="2026-11-16T10:00:00-08:00"),
+                      wake(note="B", at="2026-11-15T17:00:00-08:00"), say("OK.")],
+        "session-2": [tool("update_wakeup", id="wakeup-1", note="Earlier", in_minutes=30),
+                      tool("list_wakeups"), tool("cancel_wakeup", id="wakeup-2"), say("OK.")],
+        "wakeup-1": [tool("list_wakeups"), say("Checked.")], "session-3": [say("Done.")],
+    }
+    out = tmp_path / "run"
+    result = run(root, steps, out)
+    assert result["status"] == "completed" and not result["faults"]
+    assert [s["session"] for s in result["sessions"]] == ["session-1", "session-2", "wakeup-1", "session-3"]
+    first, second = result["wakeups"]
+    assert first["opens_at"] == "2026-11-15T16:00:00-08:00" and first["note"] == "Earlier"
+    assert first["updates"][0]["previous_note"] == "A"
+    assert not second["happened"] and second["cancelled_at"] == S2
+    a, b = [i["result"]["wakeups"] for i in lines(out / "conversation.jsonl")
+            if i["role"] == "tool_result" and i["tool"] == "list_wakeups"]
+    assert [x["note"] for x in a] == ["Earlier", "B"] and b == []
+    assert not [problem for check in verify(out) for problem in check.problems]
+
+
+def test_management_is_atomic_and_does_not_refund_the_limit():
+    plans = Wakeups.of(WakeupRules(max=1, manage=True), load_task(copy_task()))
+    ident = plans.ask({"note": "Keep", "at": S2}, S1, "session-1", 1)["id"]
+    for change in ({"at": S1}, {"at": S3, "in_minutes": 1}, {"note": ""}, {"in_minutes": True},
+                   {"at": "2026-11-16T12:00:00-08:00"}, {"note": "New", "due": S2}, {}):
+        assert plans.manage("update_wakeup", {"id": ident, **change}, S1, 2)["status"] != "ok"
+    assert plans.manage("list_wakeups", {}, S1, 3)["wakeups"] == [{"id": ident, "at": S2, "note": "Keep"}]
+    assert plans.manage("update_wakeup", {"id": ident, "note": "Changed"}, S1, 4)["at"] == S2
+    assert plans.manage("cancel_wakeup", {"id": "session-2"}, S1, 5)["status"] == "not_available"
+    assert plans.manage("cancel_wakeup", {"id": ident}, S1, 6)["status"] == "ok"
+    assert plans.manage("cancel_wakeup", {"id": ident}, S1, 7)["status"] == "not_available"
+    assert plans.ask({"note": "Again", "at": S2}, S1, "session-1", 8)["status"] == "not_available"
+    assert not plans.waiting()
+
+
+def test_manage_survives_lifepack_conversion(tmp_path):
+    from pale_runner.lifepack import pack
+
+    root = with_wakeups(tmp_path, manage=True)
+    package = tmp_path / "package"
+    pack(root, package)
+    packed, = (package / "tasks").iterdir()
+    assert load_world(packed, load_task(packed)).wakeups == WakeupRules(max=2, manage=True)

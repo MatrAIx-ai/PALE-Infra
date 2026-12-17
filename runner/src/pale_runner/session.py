@@ -489,6 +489,9 @@ class _Session:
             tools.append(dict(WAIT_DEFINITION))
         if self.wakeups is not None:
             tools.append(dict(wake.DEFINITION))
+            if self.wakeups.rules.manage:
+                tools.extend({**definition, "read_only": None, "app": None}
+                             for definition in wake.MANAGEMENT.values())
         return tools + self.memory.tools()  # a memory the agent looks things up in (memory/search.py)
 
     def _refuse(self, tool: str, arguments: Dict[str, Any], status: str, message: str) -> Dict[str, Any]:
@@ -539,15 +542,19 @@ class _Session:
             return self._notify(arguments)
         if tool == WAIT_TOOL and self.waiting:
             return self._wait(arguments)
-        if tool == wake.TOOL and self.wakeups is not None:
+        if self.wakeups and (tool == wake.TOOL or (self.wakeups.rules.manage and tool in wake.MANAGEMENT)):
             made = self._item("tool_call", tool=tool, arguments=arguments)
-            result = self.wakeups.ask(arguments, self.now, self.session, made["seq"])
+            if tool == wake.TOOL:
+                result = self.wakeups.ask(arguments, self.now, self.session, made["seq"])
+            else:
+                result = self.wakeups.manage(tool, arguments, self.now, made["seq"])
             self._item("tool_result", tool=tool, app=None, result=result)
             if result["status"] != "ok":
                 self._refused("runner", result["status"])
-            else:
-                self.evidence.infra({"operation": "wakeup_set", "wakeup": result["id"], "at": result["at"],
-                                     "by_call": made["seq"]})
+            elif tool != wake.LIST:
+                operation = {wake.TOOL: "wakeup_set", wake.CANCEL: "wakeup_cancelled", wake.UPDATE: "wakeup_updated"}
+                self.evidence.infra({"operation": operation[tool], "wakeup": result["id"],
+                                     "at": result.get("at", self.now), "by_call": made["seq"]})
             self.echo(f"  [{tool} -> {result.get('at') or result['status']}]")
             return result
         if tool in {given["name"] for given in self.memory.tools()}:
@@ -1136,6 +1143,10 @@ def run_task(
                 if pace is not None:
                     pace.after(session, "end")
                 break
+            if wakeups and wakeups.rules.manage:
+                # An intervening session can move or cancel an already queued entry.
+                agenda[position + 1:] = [name for name in agenda[position + 1:] if name not in pending]
+                pending.clear()
             for wakeup in wakeups.waiting() if wakeups else ():
                 if wakeup["id"] not in pending:
                     pending[wakeup["id"]] = wakeup
