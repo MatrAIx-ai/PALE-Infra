@@ -2,6 +2,16 @@
 
 This infrastructure has one version number. A release is the tag `vX.Y.Z` on `main`, and `pale-run --version` says which one you have. Before 1.0, the middle number goes up when a task, a record or a command made for the version before may no longer work as it was.
 
+## 0.3.3 (2026-12-16)
+
+Existing LifePack 1.0 submissions keep their tools, session schedule and scoring rules. No repackaging is required. Tasks that use the new timeline options need a runner that supports them.
+
+**Added**
+
+- Set `wakeups.manage: true` alongside `wakeups.max` to let the agent list, update and cancel its pending timers. Updates preserve the timer id. Cancelling a timer leaves the creation limit unchanged. See [timer management](docs/task-world.md).
+- Use `wakeups.observe` to wake the agent on selected App operations between sessions. Authors can allow subscriptions, group nearby events and cap the number of extra sessions. The agent sees operation names and can read the App through its usual tools. This option works independently of timers. See [event wake-ups](docs/task-world.md).
+- Pass `--trace-observations` to `pale-run run` or `pale-run batch` to index the runner's view, tool results and delivered notifications for each attempt in `turns.jsonl`. See [run records](docs/records.md).
+
 ## 0.3.2 (2026-12-15)
 
 What the authors of the public repository's tasks asked for while writing them for this runner. A task and a record of 0.3.1 are read as before.

@@ -1,6 +1,6 @@
 # PALE-Infra 🧭
 
-[![version 0.3.2](https://img.shields.io/badge/version-0.3.2-brightgreen)](CHANGELOG.md) [![LifePack 1.0](https://img.shields.io/badge/tasks-LifePack%201.0-blue)](docs/lifepack.md)
+[![version 0.3.3](https://img.shields.io/badge/version-0.3.3-brightgreen)](CHANGELOG.md) [![LifePack 1.0](https://img.shields.io/badge/tasks-LifePack%201.0-blue)](docs/lifepack.md)
 
 The infrastructure of [Personal Agents' Last Exam](https://github.com/MatrAIx-ai/Personal-Agents-Last-Exam) (PALE). It runs a personal-agent task over days of simulated time, plays the user, keeps the Apps on the task's clock, grades the run, and packs the task in LifePack, the project's delivery format.
 
@@ -161,7 +161,7 @@ PYTHONPATH=harbor-agent harbor run -p tasks/shed -m <model> \
 
 ## ✨ What it does
 
-- 🗓️ **Tasks over days of simulated time.** Several sessions share one timeline. A session is opened by the user, by a schedule, by an event, or by the agent itself through a wake-up it set. The Apps of the project's public runtime (Mail, Calendar, Messages, Notes, Tasks, Contacts, Files) keep the task's clock.
+- 🗓️ **Tasks over days of simulated time.** Several sessions share one timeline. A session is opened by the user, by a schedule, by an event, or by the agent itself through a wake-up it set. Tasks can also let agents [manage timers or subscribe to App activity](docs/task-world.md). The Apps of the project's public runtime (Mail, Calendar, Messages, Notes, Tasks, Contacts, Files) keep the task's clock.
 - 🙋 **A simulated user.** A model plays the person in the author's scenario, and code holds every message to the script:
   - what they know, and tell only when asked;
   - what they allow, and what they object to;
