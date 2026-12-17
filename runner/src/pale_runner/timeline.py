@@ -55,6 +55,7 @@ from pale_runner.course import Change, Ending, Gate, read_changes, read_endings,
 from pale_runner.event_script import KEY as EVENT_SCRIPT, EventScript, read_event_script
 from pale_runner.reactions import (Condition, Interjection, Reaction, Reactor, check_follows, read_conditions,
                                    read_interjections, read_reactions)
+from pale_runner.arrivals import ObservationRules, read_observe
 from pale_runner.wakeups import WakeupRules, read_wakeups
 from pale_runner.world import World, instant
 
@@ -177,6 +178,7 @@ class WorldSpec:
     # layout has none of it; it does not change what is run, so two layouts
     # of one task are still equal.
     workspace: Dict[str, Any] = field(default_factory=dict, compare=False)
+    observation: Optional[ObservationRules] = None
 
     def conditions(self) -> List[Tuple[str, Condition]]:
         """Every condition on a call of the agent, with where it is written."""
@@ -623,7 +625,12 @@ def load_world(root: Any, task: UserTask) -> WorldSpec:
     check_follows([(f"{path}: {where}", condition)
                    for where, condition in _conditions(events, reactions, interjections, changes, endings, gates)],
                   reactions, problems)
-    wakeups = read_wakeups(raw.get("wakeups"), task, str(path), problems)
+    timers, observation = raw.get("wakeups"), None
+    if isinstance(timers, dict) and "observe" in timers:
+        timers = dict(timers)
+        observation = read_observe(timers.pop("observe"), list(apps), task, str(path), problems)
+        timers = timers or None  # observation alone grants no timer tools
+    wakeups = read_wakeups(timers, task, str(path), problems)
 
     start = raw.get("start")
     if start is not None:
@@ -656,7 +663,7 @@ def load_world(root: Any, task: UserTask) -> WorldSpec:
         raise FormatError(problems)
     return WorldSpec(apps=apps, start=start, events=events, publishers=publishers, reactions=reactions,
                      wakeups=wakeups, interjections=interjections, changes=changes, endings=endings, gates=gates,
-                     event_script=event_script, workspace=workspace_info)
+                     event_script=event_script, workspace=workspace_info, observation=observation)
 
 
 def version_problems(spec: WorldSpec, versions: Dict[str, Any]) -> List[str]:

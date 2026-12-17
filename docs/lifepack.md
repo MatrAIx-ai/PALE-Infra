@@ -41,6 +41,8 @@ The sample tasks of [`../tasks/`](../tasks/) and the template of `pale-run new` 
     evidence/failure-analysis.md    the author's analysis
 ```
 
+**Existing submissions.** Run an existing LifePack 1.0 package as submitted. Keep its manifest, task files and evidence intact and write new runs outside the package. A timeline without `wakeups` grants no wake-up tools. An existing `wakeups` block with `max` alone keeps the original scheduling tool. Management and App observation each require an explicit [timeline option](task-world.md). Only authors choosing these new options need a runner revision that supports them.
+
 | LifePack file | What is in it | Draft layout | Described in |
 | :--- | :--- | :--- | :--- |
 | `instruction.md` | The opening of the first session: the user's first words, or what opens it | `steps/<first>/instruction.md` | [task-user.md](task-user.md) |

@@ -296,6 +296,10 @@ def cmd_check(args: argparse.Namespace) -> int:
             if spec.wakeups and spec.wakeups.manage:
                 from pale_runner.wakeups import MANAGEMENT
                 reference_tools.extend(MANAGEMENT.values())
+            if spec.observation:
+                from pale_runner.arrivals import subscription_tools
+                reference_tools.extend(subscription_tools(spec.observation, world.agent_tools()).values())
+                print(f"  up to {spec.observation.max} event wake-ups ({spec.observation.mode})")
             wrong = [line for reference in references.values() for line in unknown_tools(reference, reference_tools, waiting=bool(spec.reactions),
                                                  wakeups=spec.wakeups is not None)]
             wrong += look_problems(task, UserView(world))

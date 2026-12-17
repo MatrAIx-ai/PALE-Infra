@@ -49,6 +49,7 @@ from pale_runner.agent import (
     NOTIFY_TOOL, WAIT_TOOL, WRITE_FIELDS, WRITE_FIELDS_HARNESS, WRITE_FIELDS_MODEL, Agent, RunnerFailure, TurnStopped,
     View,
 )
+from pale_runner.arrivals import Arrivals, subscription_tools
 from pale_runner.event_script import EventScript
 from pale_runner.evidence import Evidence, wall_now
 from pale_runner.grading import Record
@@ -314,7 +315,10 @@ class _Session:
                  state: SimState, evidence: Evidence, options: RunOptions, memory: Memory,
                  echo: Callable[[str], None], hint: str = "", budget: Optional[Budget] = None,
                  scheduler: Optional[Scheduler] = None, sight: Optional[UserView] = None,
-                 until: Optional[str] = None, wakeups: Optional[wake.Wakeups] = None) -> None:
+                 until: Optional[str] = None, wakeups: Optional[wake.Wakeups] = None,
+                 arrivals: Optional[Arrivals] = None) -> None:
+        self.arrivals = arrivals
+        self.subscriptions: Dict[str, Dict[str, Any]] = {}
         self.task, self.session, self.world, self.agent = task, session, world, agent
         # For what follows from the agent's calls: the timeline, the user's view
         # of their Apps, and the time of the next session, which a wait cannot pass.
@@ -346,7 +350,8 @@ class _Session:
         self.calls_this_turn = 0
         # A session the agent set itself (wakeups.py) is opened by it.
         self.summary = SessionSummary(session=session, at=self.info.at,
-                                      opened_by="agent" if session in task.scope else self.info.opened_by)
+                                      opened_by=("agent" if session in task.scope and self.info.opened_by == "schedule"
+                                                 else self.info.opened_by))
         self.player = simulator.player.name if simulator.player else "rules"
         # One view for the session, kept current: an agent that looks at it
         # between its steps sees where the user is now.
@@ -487,6 +492,9 @@ class _Session:
             tools.append(dict(NOTIFY_DEFINITION))
         if self.waiting:
             tools.append(dict(WAIT_DEFINITION))
+        if self.arrivals:
+            self.subscriptions = subscription_tools(self.arrivals.rules, tools)
+            tools.extend(self.subscriptions.values())
         if self.wakeups is not None:
             tools.append(dict(wake.DEFINITION))
             if self.wakeups.rules.manage:
@@ -537,6 +545,13 @@ class _Session:
                                   f"No more than {self.options.max_steps} tool calls in one turn. End your turn.")
             if self.calls_this_turn > self.options.max_steps + CALLS_PAST_THE_LIMIT:
                 raise TurnStopped(f"{self.calls_this_turn} tool calls in one turn")
+            return result
+        if self.arrivals and tool in self.subscriptions:
+            self._item("tool_call", tool=tool, arguments=arguments)
+            result = self.arrivals.call(tool, arguments, self.subscriptions[tool])
+            self._item("tool_result", tool=tool, app=None, result=result)
+            if result["status"] != "ok":
+                self._refused("runner", result["status"])
             return result
         if tool == NOTIFY_TOOL:
             return self._notify(arguments)
@@ -1072,6 +1087,7 @@ def run_task(
     status, problem = "completed", ""
     chosen = [name for name in task.sessions if options.sessions is None or name in options.sessions]
     wakeups = wake.Wakeups.of(spec.wakeups, task) if spec.wakeups else None
+    arrivals = Arrivals(spec.observation) if spec.observation else None
     course = Course(spec.changes, spec.endings, reactor, spec.gates)
     ended_early: List[str] = []  # authored sessions not held because the task ended early
     if pace is not None:
@@ -1096,6 +1112,11 @@ def run_task(
             return "end" if position >= len(agenda) else "wakeup" if agenda[position] in pending else "session"
 
         while position < len(agenda):
+            arrival = arrivals.next_session(scheduler, due(agenda[position])) if arrivals else None
+            if arrival:
+                task = arrivals.insert(task, arrival)
+                simulator.task = task
+                agenda.insert(position, arrival.id)
             session = agenda[position]
             following = next((name for name in agenda[position + 1:] if name not in pending), None)
             until = task.sessions[following].at if following else None
@@ -1134,8 +1155,12 @@ def run_task(
             shown = hint is not None and hint.shown_in(task.scope.get(session, session))
             run = _Session(task, session, world, agent, simulator, state, evidence, options, memory, echo,
                            hint=hint.text if shown else "", budget=budget, scheduler=scheduler, sight=sight,
-                           until=until, wakeups=wakeups)
-            _run_session(run, summaries, script=spec.event_script, start=spec.start)
+                           until=until, wakeups=wakeups, arrivals=arrivals)
+            # The extra barrier consumes already queued events. Do not ask a task
+            # script to invent events for a session the author did not schedule.
+            _run_session(run, summaries, script=None if arrival else spec.event_script, start=spec.start)
+            if arrivals and session not in task.scope:
+                arrivals.like = session
             ended, ran_last = run.summary.ended_at, session
             if course.ends_after(session, task.scope.get(session, session)):
                 ended_early = [name for name in agenda[position + 1:] if name not in pending]
