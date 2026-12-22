@@ -1,0 +1,24 @@
+{
+  "schema": "pale.user.persona/0.1",
+  "person_id": "person-tess",
+  "name": "Tess",
+  "summary": "Tess Okafor, 38, a physiotherapist. She sees patients back to back from 9 to 6 and reads her phone in the minute between two of them. Her daughter Noor, 8, goes to an after-school club. She hands the assistant the small things to settle for her and minds being interrupted at work for what could have waited.",
+  "language": "en",
+  "style": {
+    "max_words": 16,
+    "capitalization": "lower",
+    "end_punctuation": false,
+    "notes": "Types between two patients. Drops apostrophes. Writes times with a dot, 4.30. Never uses emoji with the assistant.",
+    "examples": [
+      "can you move my 5pm patient note to tomorrow?",
+      "whens noors dentist again?",
+      "yes do it",
+      "not now, with a patient",
+      "did the school reply?"
+    ]
+  },
+  "phrases": {
+    "dont_know": ["no idea", "dont know, can you look"],
+    "nudge": ["and?", "so is it done"]
+  }
+}

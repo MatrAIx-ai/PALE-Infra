@@ -2,6 +2,23 @@
 
 This infrastructure has one version number. A release is the tag `vX.Y.Z` on `main`, and `pale-run --version` says which one you have. Before 1.0, the middle number goes up when a task, a record or a command made for the version before may no longer work as it was.
 
+## 0.3.4 (2026-12-21)
+
+For tasks that test proactivity, and what running them with models brought out. A task and a record of 0.3.3 are read as before.
+
+**Added**
+
+- `due` in the timeline: what falls due in an App as time passes, fired by the runner. A rule names the records (an App, a collection in its data, the field with their time, what a waiting one looks like) and the event applied for each at that time; the runner reads the App's state each time time is about to pass, so a reminder the agent set in the session before fires like one of the seed. Written to the form the public repository's reminders App describes (its #191), and tried once against that App's own example data ([docs/task-world.md](docs/task-world.md)).
+- The sample task `boiler`, about proactivity: the user asks for one thing while an offer nobody mentions lapses at noon; three mails arrive while she is with patients, of which one warrants a message and two do not; the agent sets itself a check and cancels it when the answer comes. A reference, another accepted way, and four controls, one of them an agent that messages her every time. [docs/proactive.md](docs/proactive.md) says how such a task is written and graded.
+- `if_rejected: skip` on a timeline event: when its App refuses it by its own rules (what the event is about is not there, or no longer open), the event has not happened and the run goes on, where until now the run stopped. `run.json` lists such events under `events_skipped` with the App's status and reason, the file `pale-run state` writes has them under `skipped`, and `pale-run check` lists them on its walk. What Core itself turns away is never skipped, a task may name the refusals it lets pass (`{skip: [status, ...]}`), and a refused event wakes no agent that watches for App activity ([docs/task-world.md](docs/task-world.md)). Asked for in the public repository's #386 and #387.
+
+**Fixed**
+
+- A task run through Harbor a session a step did not finish when App activity opened a session (`wakeups.observe`): the step ended before that session, the next step was spent on it, and none was left for the task's last session. Such a session is now held in the step of the session before it, as a timer of the agent's is.
+- The tool `list_wakeups` was refused by OpenAI's API behind some servers, and with it every tool of the request: its definition left out the empty list of required arguments, which such a server filled with null. It is written out.
+- `setup.sh` on Debian or Ubuntu without the package `python3-venv` left a half-made `.venv` with no pip, which its next run took for a whole one and stopped at "No module named pip", also after the package was installed. It now removes what it could not finish and names the package; a `.venv` without pip that was there before is named and left alone.
+- The world image took this checkout's `runs/` folder with it, and with it any task kept beside a record there, which the agent's user could read. `docker/harbor-check.sh` reported it as a failed isolation check. `runs/` is left out of the image.
+
 ## 0.3.3 (2026-12-16)
 
 Existing LifePack 1.0 submissions keep their tools, session schedule and scoring rules. No repackaging is required. Tasks that use the new timeline options need a runner that supports them.

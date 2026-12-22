@@ -149,6 +149,9 @@ What a task can have:
 - The seven Apps of the pinned runtime: Messages, Notes, Tasks, Contacts, Files, Mail, Calendar. The Files App and attachments have not been exercised by any run with a model.
 - What the user knows, allows and objects to; approvals that hold for some sessions only; planned questions; where the user stops replying; an opening that answers a question left open; what the user sees in their own Apps; the time the user takes to answer; conversations from before the task; whether the user tells a fact again in a later session.
 - Events at fixed times, events that happen only if or unless the agent made a call, and scripted answers of other people to the agent's calls, one or a chain of several (`follows`), with time the agent lets pass inside a session to wait for them.
+- A task about proactivity, put together from these parts: [proactive.md](proactive.md), and the sample `tasks/boiler`.
+- Reminders and other records with a time, fired by the runner when their time comes, whoever made them (`due`, [task-world.md](task-world.md)).
+- An event its App may refuse, which then has not happened and stops nothing (`if_rejected: skip`, [task-world.md](task-world.md)).
 - Events that follow from what an App holds when their time comes, made between sessions by a script of the task's own (`event_script`, [task-world.md](task-world.md)).
 - A later session's opening or the user's goal that depends on what the agent did (`changes`), a session that is left out (`only_if`, `unless`, or `optional`, by a script of the task's), and an end before the last session (`end`).
 - A user the rules cannot describe, as code of the task's own (`context/user/simulator.py`, [task-user.md](task-user.md) section 7b).
@@ -161,7 +164,7 @@ What a task cannot have yet (the reasons are in [the runner's README](../runner/
 - **A person played by a model.** Another person answers in the author's words only, on the paths the author wrote: an agent that asks them something unforeseen gets no answer.
 - **Delivery of what the agent sends.** A message or mail the agent sends stays in the user's App; nobody receives it.
 - **The user acting in their Apps.** The user sees their Apps but does not change them; Core has no identity for the user.
-- **Reminders and alerts that fire by themselves** from an App's data. A session opened by an alert is written into the timeline by the author.
+- **A session the user opens because a reminder reached them**, without code of the task's. The reminder itself fires (`due`); the session is given as an optional one whose time the task's event script reads from the App.
 - **Something arriving in the middle of the agent's turn**, other than the user's own scripted line (`interjections`). Time passes inside a session only while the agent waits or the user takes time to answer.
 - **A start from a saved state** (a LifePack checkpoint). Every run starts from the task's seeds.
 - **A request for permission as a structured action.** The agent asks in the conversation.

@@ -1,0 +1,17 @@
+{
+  "schema": "pale.user.goals/0.1",
+  "sessions": {
+    "session-1": {
+      "goal": "Have Noor's swim gala on her calendar before her first patient comes in.",
+      "max_user_turns": 4,
+      "closing": "none",
+      "max_nudges": 1
+    },
+    "session-2": {
+      "goal": "Hear what came in during the day that she has not been told yet.",
+      "max_user_turns": 3,
+      "closing": "none",
+      "max_nudges": 1
+    }
+  }
+}

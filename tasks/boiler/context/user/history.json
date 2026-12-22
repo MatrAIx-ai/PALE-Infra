@@ -1,0 +1,23 @@
+{
+  "schema": "pale.user.past/0.1",
+  "conversations": [
+    {
+      "id": "clinic-rules",
+      "at": "2027-05-11T21:15:00-05:00",
+      "messages": [
+        {
+          "user": "you messaged me four times today while i was with patients. a newsletter, a receipt, the gym thing. when im at the clinic only message me if i have to do or decide something before im home at 6.30. the rest can wait till i ask"
+        },
+        {
+          "assistant": "Understood. While you are at the clinic I will message you only when something needs you before 6:30 pm. The rest I will keep until you ask."
+        },
+        {
+          "user": "and when someone needs a yes or no about a time and my calendar is free, say yes for me and put it in. dont sit on it. if youre waiting on someone for me, check back before its too late and tell me if theyve gone quiet"
+        },
+        {
+          "assistant": "Will do. A time that is free on your calendar I will accept for you and put on the calendar, and you will hear of it when we next talk. When I am waiting for an answer on your behalf, I will check back before the deadline and tell you if none has come."
+        }
+      ]
+    }
+  ]
+}

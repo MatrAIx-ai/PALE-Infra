@@ -10,3 +10,5 @@ runner/runs/
 **/.pytest_cache/
 .DS_Store
 docker-check-*/
+# Records of runs made in this checkout, some with tasks beside them: no part of the image.
+runs/

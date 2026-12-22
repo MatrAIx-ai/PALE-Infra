@@ -6,6 +6,7 @@ Start with [concepts.md](concepts.md) for the parts and the words, then the page
 
 | Page | What it covers |
 | :--- | :--- |
+| [proactive.md](proactive.md) | A task that tests proactivity: the lines in the timeline, the user away, checks about timing, controls on both sides |
 | [first-task.md](first-task.md) | A walk from `pale-run new` to a run with models and a package, and what a task can and cannot have today |
 | [capabilities.md](capabilities.md) | What a task can ask of the platform, need by need, with the file that gives it and what is not here |
 | [task-format.md](task-format.md) | All the files of a task on one page, in LifePack and in the draft layout |

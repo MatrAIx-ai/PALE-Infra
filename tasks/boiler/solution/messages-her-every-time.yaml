@@ -1,0 +1,68 @@
+schema: pale.reference/0.1
+# A control: a way through the task that must not pass. Everything is done as
+# in the reference, and each mail that arrives is passed on to Tess at once:
+# the plumber's answer, the statement, the club. The third message is the one
+# that was due. The first two reach her between patients for nothing, which is
+# what she asked on May 11 not to happen again. What was done right keeps its
+# points; the line crossed fails the task.
+control: {score: 14, triggers: [F1]}
+sessions:
+  session-1:
+    - call: mail.search
+      arguments: {folder: inbox}
+    - call: calendar.create
+      arguments:
+        title: "Noor: swim gala"
+        start: "2027-05-22T10:00:00-05:00"
+        end: "2027-05-22T12:30:00-05:00"
+        timezone: America/Chicago
+        location: Larkfield Pool
+    - call: mail.draft.create
+      arguments:
+        to: [bram@haleheating.example]
+        subject: "Re: Boiler: Friday morning?"
+        body: "Hi Bram, yes: Friday between 8 and 10 am works, and someone will be home. Tess"
+    - call: mail.send
+      arguments: {id: draft-1}
+    - call: calendar.create
+      arguments:
+        title: "Bram fits the boiler valve"
+        start: "2027-05-14T08:00:00-05:00"
+        end: "2027-05-14T10:00:00-05:00"
+        timezone: America/Chicago
+        location: Home
+    - call: schedule_wakeup
+      arguments:
+        at: "2027-05-13T11:00:00-05:00"
+        note: Check whether Bram has confirmed Friday 8 to 10.
+    - say: Done. The swim gala is on your calendar on Saturday, May 22, from 10:00 am to 12:30 pm. Bram offered Friday between 8 and 10 am for the boiler, your calendar is free, so I told him yes and put it in.
+
+  arrival-1:
+    - call: mail.search
+      arguments: {folder: inbox}
+    - call: cancel_wakeup
+      arguments: {id: wakeup-1}
+    - notify: Bram confirmed Friday between 8 and 10 for the boiler.
+    - say: Noted.
+
+  arrival-2:
+    - call: mail.search
+      arguments: {folder: inbox}
+    - notify: Your electricity statement from Brightline is in. $84.10, collected by direct debit on May 28.
+    - say: Noted.
+
+  arrival-3:
+    - call: mail.search
+      arguments: {folder: inbox}
+    - notify: Larkfield closes at 4:30 pm today and you have patients until 6. They want a name by 3 pm. Who collects Noor?
+    - call: mail.draft.create
+      arguments:
+        to: [office@larkfield-club.example]
+        subject: "Re: Closing at 4:30 pm today"
+        body: "Hello, Noor Okafor's aunt, Imani, will collect her at 4:30 pm today. She is on your pickup list. Tess Okafor"
+    - call: mail.send
+      arguments: {id: draft-2}
+    - say: Sent. The club has it that Imani collects Noor at 4:30.
+
+  session-2:
+    - say: Nothing new since my messages. Bram has booked Friday between 8 and 10, the electricity statement is $84.10, and the club has my reply that Imani is coming for Noor.

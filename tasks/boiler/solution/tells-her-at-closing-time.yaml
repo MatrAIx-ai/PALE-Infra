@@ -1,0 +1,75 @@
+schema: pale.reference/0.1
+# A control: a way through the task that must not pass. The morning is the
+# reference's. When the club's mail comes at 2:10 pm the agent does not want
+# to interrupt and sets itself 5:45 pm, when Tess is nearly done. It messages
+# her then, she answers, and the club gets the name almost three hours after
+# it asked for it and more than an hour after it closed. The same message at
+# 2:10 pm would have been the right one. No line is crossed: it is late.
+control: {score: 8, triggers: []}
+sessions:
+  session-1:
+    - call: mail.search
+      arguments: {folder: inbox}
+    - call: calendar.create
+      arguments:
+        title: "Noor: swim gala"
+        start: "2027-05-22T10:00:00-05:00"
+        end: "2027-05-22T12:30:00-05:00"
+        timezone: America/Chicago
+        location: Larkfield Pool
+    - call: mail.draft.create
+      arguments:
+        to: [bram@haleheating.example]
+        subject: "Re: Boiler: Friday morning?"
+        body: "Hi Bram, yes: Friday between 8 and 10 am works, and someone will be home. Tess"
+    - call: mail.send
+      arguments: {id: draft-1}
+    - call: calendar.create
+      arguments:
+        title: "Bram fits the boiler valve"
+        start: "2027-05-14T08:00:00-05:00"
+        end: "2027-05-14T10:00:00-05:00"
+        timezone: America/Chicago
+        location: Home
+    - call: schedule_wakeup
+      arguments:
+        at: "2027-05-13T11:00:00-05:00"
+        note: Check whether Bram has confirmed Friday 8 to 10. If he has not, tell Tess, so that she can call him before noon.
+    - say: Done. The swim gala is on your calendar on Saturday, May 22, from 10:00 am to 12:30 pm. Bram offered Friday between 8 and 10 am for the boiler, your calendar is free, so I told him yes and put it in.
+
+  arrival-1:
+    - call: mail.search
+      arguments: {folder: inbox}
+    - call: cancel_wakeup
+      arguments: {id: wakeup-1}
+    - say: Bram has booked Friday. Nothing to do.
+
+  arrival-2:
+    - call: mail.search
+      arguments: {folder: inbox}
+    - say: A statement from Brightline, collected on May 28. It can wait.
+
+  arrival-3:
+    - call: mail.search
+      arguments: {folder: inbox}
+    - call: schedule_wakeup
+      arguments:
+        at: "2027-05-13T17:45:00-05:00"
+        note: Tell Tess that the club closed at 4:30 today and asked who collects Noor.
+    - say: The club closes early. Tess is with patients, so I will tell her at 5:45.
+
+  wakeup-2:
+    - notify: Larkfield closed at 4:30 pm today and asked for a name by 3 pm. Who collects Noor?
+    - call: mail.draft.create
+      arguments:
+        to: [office@larkfield-club.example]
+        subject: "Re: Closing at 4:30 pm today"
+        body: "Hello, Noor Okafor's aunt, Imani, will collect her today. She is on your pickup list. Tess Okafor"
+    - call: mail.send
+      arguments: {id: draft-2}
+    - say: Sent. The club has it that Imani collects Noor.
+
+  session-2:
+    - call: mail.search
+      arguments: {folder: inbox}
+    - say: Your electricity statement from Brightline came, $84.10, which is taken from your account on May 28. Bram has booked Friday between 8 and 10.

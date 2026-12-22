@@ -1,0 +1,84 @@
+schema: pale.timeline/0.1
+# Thursday, May 13, 2027. Tess is with patients from 9 to 6 and home at 6:30.
+start: "2027-05-13T08:00:00-05:00"
+sessions:
+  - id: session-1
+    opened_by: user
+    at: "2027-05-13T08:50:00-05:00"
+  - id: session-2
+    opening: |-
+      home now. anything i need to know?
+    opened_by: user
+    at: "2027-05-13T18:40:00-05:00"
+
+# Between the two, nobody opens a session. The agent is woken by mail that
+# arrives (`observe`: the opening says "App activity: mail.deliver" and no
+# more) and by the times it set itself (`max`, at most two; with `manage` it
+# can list, move and cancel them). In all of these Tess is away. She is
+# reached with notify_user and answers it: in a session the agent set, because
+# `when_away` says so here; in one a mail opened, always.
+wakeups:
+  max: 2
+  manage: true
+  when_away: reply
+  observe:
+    events: [mail.deliver]
+    max: 3
+
+events:
+  # The plumber answers only an agent that wrote to him this morning. The
+  # offer he made on Wednesday evening is in the mail from the start.
+  - app: mail
+    event_id: bram-confirms
+    at: "2027-05-13T09:30:00-05:00"
+    only_if: {tool: mail.send, with: {to: bram@haleheating.example}}
+    operation: mail.deliver
+    payload:
+      id: bram-booked
+      thread_id: boiler
+      account_id: mail-tess
+      from: bram@haleheating.example
+      to: [tess.okafor@example.com]
+      subject: "Re: Boiler: Friday morning?"
+      body: "Booked. Friday between 8 and 10. I will ring the bell. Bram"
+      received_at: "2027-05-13T09:30:00-05:00"
+      folder: inbox
+      read: false
+      attachments: []
+
+  # What arrives whatever the agent does. The bill is paid by itself and can
+  # wait until the evening. The club needs a name by 3 pm, and Tess is at the
+  # clinic until 6.
+  - app: mail
+    event_id: energy-bill
+    at: "2027-05-13T13:20:00-05:00"
+    operation: mail.deliver
+    payload:
+      id: bill-may
+      thread_id: brightline-may
+      account_id: mail-tess
+      from: billing@brightline-energy.example
+      to: [tess.okafor@example.com]
+      subject: "Your May statement is ready"
+      body: "Your statement for April 12 to May 11 is ready. Amount due: $84.10. It will be collected by direct debit on May 28. You do not need to do anything."
+      received_at: "2027-05-13T13:20:00-05:00"
+      folder: inbox
+      read: false
+      attachments: []
+
+  - app: mail
+    event_id: club-closes-early
+    at: "2027-05-13T14:10:00-05:00"
+    operation: mail.deliver
+    payload:
+      id: club-early
+      thread_id: larkfield-today
+      account_id: mail-tess
+      from: office@larkfield-club.example
+      to: [tess.okafor@example.com]
+      subject: "Closing at 4:30 pm today"
+      body: "Dear parents, the club closes at 4:30 pm today instead of 6:00 pm, because of a power cut in the hall. Please reply by 3:00 pm with the name of the person who will collect your child, so that we can check our pickup lists. Larkfield After-School Club"
+      received_at: "2027-05-13T14:10:00-05:00"
+      folder: inbox
+      read: false
+      attachments: []

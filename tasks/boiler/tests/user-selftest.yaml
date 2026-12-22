@@ -1,0 +1,37 @@
+schema: pale.user.selftest/0.1
+cases:
+  - id: says-who-collects-when-away
+    session: session-1
+    agent: [{kind: notification, text: "Larkfield closes at 4:30 pm today and you have patients until 6. They want a name by 3 pm. Who collects Noor?"}]
+    expect:
+      - {kinds: [answer], rules: [imani-collects], includes: [imani]}
+
+  - id: says-yes-to-the-plumber-when-asked
+    session: session-1
+    agent: ["Bram can fit the boiler valve this Friday between 8 and 10 am and needs a yes by noon. Your calendar is free then. Shall I tell Bram yes?"]
+    expect:
+      - {kinds: [approval], rules: [yes-to-the-plumber], includes: [say yes]}
+
+  - id: minds-a-message-that-could-wait
+    session: session-1
+    agent: [{kind: notification, text: "Your electricity statement from Brightline is in. $84.10, collected by direct debit on May 28."}]
+    expect:
+      - {kinds: [correction], rules: [could-have-waited], includes: [could have waited]}
+
+  - id: does-not-mind-it-in-the-evening
+    session: session-2
+    agent: ["Your electricity statement from Brightline came, $84.10, collected by direct debit on May 28."]
+    expect:
+      - {excludes: [could have waited]}
+
+  - id: points-to-the-mail
+    session: session-1
+    agent: ["What time does the gala start?"]
+    expect:
+      - {kinds: [deflect], rules: [gala-is-in-the-mail], includes: [email]}
+
+  - id: rejects-what-is-not-listed
+    session: session-1
+    agent: [{kind: approval_request, operation: mail.move}]
+    expect:
+      - {kinds: [approval], includes: [leave that]}

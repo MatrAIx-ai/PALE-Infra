@@ -977,7 +977,7 @@ def _ask_event_script(run: "_Session", summaries: List["SessionSummary"], script
 
 
 def _run_session(run: "_Session", summaries: List["SessionSummary"], script: Optional[EventScript] = None,
-                 start: Optional[str] = None) -> None:
+                 start: Optional[str] = None, applied_before: Sequence[Any] = ()) -> None:
     """Bring the world to the session's time, run it, and keep what it left:
     the agent's memory of it and each App's state. Agent and user are paused
     while time moves: nothing runs between sessions. The session is added to
@@ -987,7 +987,8 @@ def _run_session(run: "_Session", summaries: List["SessionSummary"], script: Opt
     evidence.session, evidence.virtual = run.session, info.at
     if script is not None:
         _ask_event_script(run, summaries, script, start or info.at)
-    applied = scheduler.goto(info.at, label=run.session)
+    # `applied_before`: events applied at a barrier of their own since the session before (run_task).
+    applied = list(applied_before) + scheduler.goto(info.at, label=run.session)
     run.sight.arrived(applied)
     run.simulator.clock = FixedClock(parse_time(info.at))
     run.echo(f"--- {run.session} at {info.at} ---")
@@ -1082,7 +1083,7 @@ def run_task(
     world.set_log(evidence.infra)
     started = wall_now()
     reactor = Reactor(spec.reactions, spec.interjections)
-    scheduler = Scheduler(world, spec.events, reactor)
+    scheduler = Scheduler(world, spec.events, reactor, due=spec.due)
     # What the simulated user may see of their own Apps (see timeline.UserView).
     simulator.environment = sight = UserView(world, reactor)
     if options.user_forgets is not None:
@@ -1116,10 +1117,42 @@ def run_task(
 
         def coming(position: int) -> str:
             """What comes next, as `pace` is told: a session the author wrote, one the agent set itself, or nothing."""
-            return "end" if position >= len(agenda) else "wakeup" if agenda[position] in pending else "session"
+            if position >= len(agenda):
+                return "end"
+            # A session App activity opens is held like one the agent set itself: before the next one the
+            # author wrote, and by Harbor in the step of the session before it.
+            return "wakeup" if agenda[position] in pending or arrival_before(position) else "session"
+
+        carried: List[Any] = []  # events applied at a barrier at which no session was held after all
+        barriers: List[str] = []  # the labels of such barriers, until the next session is held
+        planned: Dict[int, Any] = {}  # the session App activity opens before the agenda's entry at a position
+
+        def arrival_before(position: int) -> Any:
+            """The session that App activity opens before the agenda's next
+            entry, if any. Looked for once for a position: when the session
+            before ends, so that whoever paces the run is told what comes."""
+            if position in planned or not arrivals or position >= len(agenda):
+                return planned.get(position)
+            while True:
+                found = arrivals.next_session(scheduler, due(agenda[position]))
+                if found and arrivals.unsure:
+                    # One of the events it would be opened for may be refused by the App (`if_rejected`), and
+                    # a refused event has not happened. The world is brought to that time first, and the
+                    # agent is woken only for what did arrive.
+                    evidence.virtual = found.at
+                    barriers.append(f"{found.id}:arrived")
+                    early = scheduler.goto(found.at, label=barriers[-1])
+                    carried.extend(early)
+                    arrived = {arrivals.signalling[e.event_id] for e in early if e.event_id in arrivals.signalling}
+                    if not arrived:
+                        continue  # nothing of it happened: no session, and what comes later is looked at afresh
+                    found = arrivals.session(found.at, arrived)
+                planned[position] = found
+                return found
 
         while position < len(agenda):
-            arrival = arrivals.next_session(scheduler, due(agenda[position])) if arrivals else None
+            arrival = arrival_before(position)
+            planned.pop(position, None)
             if arrival:
                 task = arrivals.insert(task, arrival)
                 simulator.task = task
@@ -1165,7 +1198,14 @@ def run_task(
                            until=until, wakeups=wakeups, arrivals=arrivals)
             # The extra barrier consumes already queued events. Do not ask a task
             # script to invent events for a session the author did not schedule.
-            _run_session(run, summaries, script=None if arrival else spec.event_script, start=spec.start)
+            _run_session(run, summaries, script=None if arrival else spec.event_script, start=spec.start,
+                         applied_before=carried)
+            for skipped in scheduler.skipped:
+                # What was refused at such a barrier is told of the session that was held next.
+                if skipped["during"] in barriers:
+                    skipped["during"] = session
+            carried.clear()
+            barriers.clear()
             if arrivals and session not in task.scope:
                 arrivals.like = session
             ended, ran_last = run.summary.ended_at, session
@@ -1275,6 +1315,12 @@ def run_task(
         # The events the task's own script made from where the Apps stood, and
         # before which session it made each (event_script.py).
         "events_from_script": list(scheduler.from_script),
+        # Events with `if_rejected: skip` that the App refused, each with the App's own reason: they did
+        # not happen, and the run went on.
+        "events_skipped": list(scheduler.skipped),
+        # The events the runner made for records that fell due in the Apps (`due` in the timeline), each
+        # with the record it is for (due.py).
+        "events_due": list(scheduler.from_due),
         # `held_back`: its own condition did not hold at its time (it is in
         # `events_left_out` too), and `reactions_not_set_off` the calls that
         # met a reaction's `to` and lacked a value it takes from the call.

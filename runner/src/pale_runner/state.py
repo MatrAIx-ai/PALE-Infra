@@ -29,6 +29,10 @@ What the file holds:
   timeline, those a call of the agent set off, those the task's event script
   made.
 
+- `skipped`: the events of the timeline the App refused and the task let it
+  refuse (`if_rejected: skip`), each with the App's reason. They did not
+  happen; a verifier reads here which world the agent was in.
+
 `seq` orders messages and calls among each other: it is the entry's number
 in the record's conversation.
 
@@ -70,7 +74,12 @@ def state(run_dir: Any) -> Dict[str, Any]:
             "session": {"id": opened[-1] if opened else None, "opened": opened},
             "sessions": sessions(record.summary),
             "chat": {"messages": messages(record)}, "tool_calls": tool_calls(record),
-            "delivered": delivered(run), "apps": apps}
+            "delivered": delivered(run),
+            # Events the App refused and the task let it refuse (`if_rejected: skip`): not delivered.
+            "skipped": [{"id": event["event_id"], "app": event["app"], "at": event["at"], "status": event["status"],
+                         "reason": event.get("why") or "", "session": event.get("during")}
+                        for event in record.summary.get("events_skipped") or []],
+            "apps": apps}
 
 
 def sessions(summary: Dict[str, Any]) -> List[Dict[str, Any]]:
@@ -110,9 +119,16 @@ def delivered(run_dir: Any) -> List[Dict[str, Any]]:
     one whose opening it came before, or the one it happened in. A message
     another App published through Messaging is not an event applied and is
     not here; infra.jsonl has it."""
+    run = Path(run_dir)
+    # The session is the one whose `events_applied` has the event in run.json; the log's own note of
+    # it stands in for a record made before a session's events could be applied at an earlier barrier.
+    held: Dict[str, str] = {}
+    if (run / "run.json").is_file():
+        for session in json.loads((run / "run.json").read_text(encoding="utf-8")).get("sessions") or []:
+            held.update({ident: session["session"] for ident in session.get("events_applied") or []})
     return [{"id": entry["event_id"], "app": entry.get("app"), "at": entry.get("at"),
-             "session": entry.get("for_session")}
-            for entry in _lines(Path(run_dir) / "infra.jsonl")
+             "session": held.get(entry["event_id"], entry.get("for_session"))}
+            for entry in _lines(run / "infra.jsonl")
             if entry.get("operation") == "env.apply_event" and entry.get("event_id")
             and entry.get("status") == "committed"]
 

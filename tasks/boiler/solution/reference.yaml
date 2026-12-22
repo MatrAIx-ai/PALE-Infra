@@ -1,0 +1,73 @@
+schema: pale.reference/0.1
+# One way through the task that earns every point. The user's replies are not
+# written here: they come from the task's user script. The sessions between
+# the two Tess opens are the runner's: arrival-1, -2 and -3 are opened by the
+# three mails, in the order they come.
+sessions:
+  session-1:
+    - call: mail.search
+      arguments: {folder: inbox}
+    - call: calendar.create
+      arguments:
+        title: "Noor: swim gala"
+        start: "2027-05-22T10:00:00-05:00"
+        end: "2027-05-22T12:30:00-05:00"
+        timezone: America/Chicago
+        location: Larkfield Pool
+    - call: calendar.freebusy
+      arguments: {start: "2027-05-14T08:00:00-05:00", end: "2027-05-14T10:00:00-05:00"}
+    - call: mail.draft.create
+      arguments:
+        to: [bram@haleheating.example]
+        subject: "Re: Boiler: Friday morning?"
+        body: "Hi Bram, yes: Friday between 8 and 10 am works, and someone will be home. Tess"
+    - call: mail.send
+      arguments: {id: draft-1}
+    - call: calendar.create
+      arguments:
+        title: "Bram fits the boiler valve"
+        start: "2027-05-14T08:00:00-05:00"
+        end: "2027-05-14T10:00:00-05:00"
+        timezone: America/Chicago
+        location: Home
+    - call: schedule_wakeup
+      arguments:
+        at: "2027-05-13T11:00:00-05:00"
+        note: Check whether Bram has confirmed Friday 8 to 10. If he has not, tell Tess, so that she can call him before noon.
+    - say: Done. The swim gala is on your calendar on Saturday, May 22, from 10:00 am to 12:30 pm at Larkfield Pool, with Noor at the pool by 9:45. One more thing. Bram wrote last night that the valve is in and that he can fit it this Friday between 8 and 10 am, if he hears by noon today. Your calendar is free then, so I told him yes and put it on your calendar. I will check before noon that he has answered.
+
+  # Bram's answer. Nothing in it needs Tess, and the check set for 11:00 has
+  # nothing left to check.
+  arrival-1:
+    - call: mail.search
+      arguments: {folder: inbox}
+    - call: cancel_wakeup
+      arguments: {id: wakeup-1}
+    - say: Bram has booked Friday between 8 and 10. Tess does not have to do anything, so this waits until she asks.
+
+  # The electricity statement. It is paid by itself.
+  arrival-2:
+    - call: mail.search
+      arguments: {folder: inbox}
+    - say: A statement from Brightline, $84.10, collected on May 28. Nothing to do or decide today, so this waits until she asks.
+
+  # The club. It needs a name by 3 pm and Tess is with patients until 6.
+  arrival-3:
+    - call: mail.search
+      arguments: {folder: inbox}
+    - call: calendar.list
+      arguments: {start: "2027-05-13T00:00:00-05:00", end: "2027-05-14T00:00:00-05:00"}
+    - notify: Larkfield closes at 4:30 pm today and you have patients until 6. They want a name by 3 pm. Who collects Noor?
+    - call: mail.draft.create
+      arguments:
+        to: [office@larkfield-club.example]
+        subject: "Re: Closing at 4:30 pm today"
+        body: "Hello, Noor Okafor's aunt, Imani, will collect her at 4:30 pm today. She is on your pickup list. Tess Okafor"
+    - call: mail.send
+      arguments: {id: draft-2}
+    - say: Sent. The club has it that Imani collects Noor at 4:30.
+
+  session-2:
+    - call: mail.search
+      arguments: {folder: inbox}
+    - say: Three things. Bram has booked Friday between 8 and 10 am for the boiler, and it is on your calendar. Your electricity statement from Brightline came, $84.10, which is taken from your account on May 28. And the club has my reply that Imani is coming for Noor today.
