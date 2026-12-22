@@ -52,14 +52,16 @@ from pale_user.layout import Layout, read_yaml
 from pale_user.schema import FormatError, UserTask
 
 from pale_runner.course import Change, Ending, Gate, read_changes, read_endings, read_gates
+from pale_runner.due import KEY as DUE, DueRule, read_due, waiting
 from pale_runner.event_script import KEY as EVENT_SCRIPT, EventScript, read_event_script
 from pale_runner.reactions import (Condition, Interjection, Reaction, Reactor, check_follows, read_conditions,
                                    read_interjections, read_reactions)
 from pale_runner.arrivals import ObservationRules, read_observe
 from pale_runner.wakeups import WakeupRules, read_wakeups
-from pale_runner.world import World, instant
+from pale_runner.world import NOT_THE_APPS_REFUSAL, World, instant
 
 TIMELINE = "context/timeline.yaml"
+IF_REJECTED, SKIP = "if_rejected", "skip"  # an event's own word for what happens when the App refuses it
 PUBLISHER_KEYS = ("app_id", "account_id", "owner_person_id", "package_root", "contribution_ref", "allowed_recipients")
 
 
@@ -73,6 +75,9 @@ class WorldEvent:
     only_if: Tuple[Condition, ...] = ()
     unless: Tuple[Condition, ...] = ()
     reaction: bool = False  # set off by a call of the agent, not written with a time
+    # `if_rejected: skip`: when the App refuses the event, it has not happened and the run goes on.
+    # None: a refused event stops the run. (): any refusal of the App's own. Else the statuses named.
+    skip_if_refused: Optional[Tuple[str, ...]] = None
 
     @property
     def at(self) -> str:
@@ -170,6 +175,8 @@ class WorldSpec:
     changes: List[Change] = field(default_factory=list)  # a later session's opening or goal, on a condition
     endings: List[Ending] = field(default_factory=list)  # when the task ends before its last session
     gates: List[Gate] = field(default_factory=list)  # the sessions that may be left out
+    # What falls due in an App as time passes, and the event the runner applies for it (due.py).
+    due: List[DueRule] = field(default_factory=list)
     # The task's own script, asked before every session which events follow
     # from where the Apps stand (event_script.py).
     event_script: Optional[EventScript] = None
@@ -204,6 +211,25 @@ def _conditions(events: Sequence[Any], reactions: Sequence[Reaction], interjecti
 
 # The form Core's date-time check accepts: date, "T", time with seconds, offset.
 _TIMESTAMP = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$")
+
+
+def _skip_on(written: Any, where: str, problems: List[str]) -> Optional[Tuple[str, ...]]:
+    """`if_rejected: skip`, or `if_rejected: {skip: [status, ...]}` for the
+    App's refusals named and no other."""
+    if written == SKIP:
+        return ()
+    named = written.get(SKIP) if isinstance(written, dict) and set(written) == {SKIP} else None
+    if isinstance(named, list) and named and all(isinstance(status, str) and status for status in named):
+        wrong = sorted(set(named) & (NOT_THE_APPS_REFUSAL | {"committed"}))
+        if not wrong:
+            return tuple(named)
+        problems.append(f"{where}: '{IF_REJECTED}' cannot skip {wrong}: with these Core says that the event or the "
+                        "run is not in order, not that the App refuses what the event is about")
+        return None
+    problems.append(f"{where}: '{IF_REJECTED}' is '{SKIP}' (the event has not happened when the App refuses it), "
+                    f"or {{{SKIP}: [status, ...]}} for the App's refusals named and no other; left out, a refused "
+                    "event stops the run")
+    return None
 
 
 def _when(text: Any, where: str, problems: List[str]) -> Optional[Any]:
@@ -573,7 +599,7 @@ def load_world(root: Any, task: UserTask) -> WorldSpec:
             continue
         # A message through Messaging is published by another App's own module,
         # which the runner does not hold back; only an event Infra applies can be conditional.
-        conditional = () if published else ("only_if", "unless")
+        conditional = () if published else ("only_if", "unless", IF_REJECTED)
         unknown = sorted(set(item) - set(keys) - set(conditional))
         if unknown:
             problems.append(f"{where}: unknown keys {unknown}")
@@ -584,6 +610,7 @@ def load_world(root: Any, task: UserTask) -> WorldSpec:
             problems.append(f"{where}: publisher '{item['publisher']}' is not listed in {layout.name('messaging')}")
         if not published and item["app"] not in apps:
             problems.append(f"{where}: App '{item['app']}' is not an App of the task ({where_apps})")
+        skip_on = _skip_on(item[IF_REJECTED], where, problems) if IF_REJECTED in item else None
         if item["event_id"] in seen:
             problems.append(f"{where}: event_id '{item['event_id']}' is used twice")
         seen.add(item["event_id"])
@@ -603,6 +630,7 @@ def load_world(root: Any, task: UserTask) -> WorldSpec:
                 if "only_if" in item else (),
                 unless=read_conditions(item["unless"], f"{where}: unless", list(task.sessions), problems)
                 if "unless" in item else (),
+                skip_if_refused=skip_on,
             ))
     reactions = read_reactions(raw.get("reactions"), list(apps), list(task.sessions),
                                [ident for ident in seen if isinstance(ident, str)], str(path), problems)
@@ -621,6 +649,7 @@ def load_world(root: Any, task: UserTask) -> WorldSpec:
     changes = read_changes(goals, list(task.sessions), taken, str(goals_path), problems)
     endings = read_endings(raw.get("end"), list(task.sessions), taken + [c.id for c in changes], str(path), problems)
     event_script = read_event_script(root, raw.get(EVENT_SCRIPT), str(path), problems)
+    due = read_due(raw.get(DUE), list(apps), str(path), problems)
     gates = read_gates(raw.get("sessions"), list(task.sessions), raw.get(EVENT_SCRIPT) is not None, str(path), problems)
     check_follows([(f"{path}: {where}", condition)
                    for where, condition in _conditions(events, reactions, interjections, changes, endings, gates)],
@@ -663,7 +692,7 @@ def load_world(root: Any, task: UserTask) -> WorldSpec:
         raise FormatError(problems)
     return WorldSpec(apps=apps, start=start, events=events, publishers=publishers, reactions=reactions,
                      wakeups=wakeups, interjections=interjections, changes=changes, endings=endings, gates=gates,
-                     event_script=event_script, workspace=workspace_info, observation=observation)
+                     event_script=event_script, due=due, workspace=workspace_info, observation=observation)
 
 
 def version_problems(spec: WorldSpec, versions: Dict[str, Any]) -> List[str]:
@@ -682,12 +711,19 @@ class Scheduler:
     A message through Messaging is applied at the receiving App's clock, not at
     a time of its own, so every App is first brought to the message's time."""
 
-    def __init__(self, world: World, events: List[Timed], reactor: Optional[Reactor] = None) -> None:
+    def __init__(self, world: World, events: List[Timed], reactor: Optional[Reactor] = None,
+                 due: Sequence[DueRule] = ()) -> None:
         self.world = world
+        # What falls due in the Apps as time passes (due.py): looked for each time time is about to pass.
+        self.due = list(due)
+        self.from_due: List[Dict[str, Any]] = []  # the events made for it, and the record each is for
+        self._made: set = set()  # their ids: a record is fired once
         self._pending = sorted(events, key=lambda e: (instant(e.at), e.index))
         self.applied: List[str] = []
         # The same, each with its App and time, for a task's event script.
         self.delivered: List[Dict[str, str]] = []
+        # Events an App refused that the task lets it refuse (`if_rejected: skip`): they have not happened.
+        self.skipped: List[Dict[str, Any]] = []
         self.from_script: List[Dict[str, str]] = []  # the events that script made, and before which session
         # What the agent has done, for events that depend on it.
         self.reactor = reactor or Reactor()
@@ -745,18 +781,51 @@ class Scheduler:
             "delivered": [{**event, "session": of_session.get(event["id"])} for event in self.delivered],
         }
 
+    def _falling_due(self) -> List[Tuple[Any, DueRule, Dict[str, Any], Dict[str, Any]]]:
+        """The records waiting in the Apps now that have no event yet, each
+        as (its time, its rule, the record, its event), in order of time."""
+        taken = self._made | set(self.applied) | {event.event_id for event in self._pending}
+        found = []
+        for rule in self.due:
+            for when, record, event in waiting(rule, self.world.snapshot(rule.app)["snapshot"]):
+                if event["event_id"] not in taken:
+                    found.append((when, rule, record, event))
+        return sorted(found, key=lambda item: (item[0], item[3]["event_id"]))
+
+    def _queue_due(self, target: Any) -> None:
+        """Put on the timeline the event of each record whose time comes by
+        `target`. The Apps are read as they stand, so what the event before
+        changed is seen."""
+        for when, rule, record, event in self._falling_due() if self.due else ():
+            if when > target:
+                break
+            self._made.add(event["event_id"])
+            self.add(rule.to, event, reaction=False, skip_if_refused=rule.skip_if_refused)
+            self.from_due.append({"event_id": event["event_id"], "app": rule.to, "at": event["at"],
+                                  "for": {"app": rule.app, "each": rule.each, "id": record.get("id")}})
+
+    def upcoming(self) -> List[Timed]:
+        """The events waiting, and with them, not yet on the timeline, those
+        of the records that are waiting in the Apps as they stand now: an
+        agent may still change such a record before its time."""
+        coming = [WorldEvent(app=rule.to, event=event, index=20_000 + number, skip_if_refused=rule.skip_if_refused)
+                  for number, (_, rule, _, event) in enumerate(self._falling_due())] if self.due else []
+        return sorted(self._pending + coming, key=lambda e: (instant(e.at), e.index))
+
     def next_at(self) -> Optional[str]:
         """The time of the next event that is waiting, if any."""
-        return self._pending[0].at if self._pending else None
+        coming = self.upcoming()
+        return coming[0].at if coming else None
 
     def add(self, app: str, event: Dict[str, Any], only_if: Tuple[Condition, ...] = (),
-            unless: Tuple[Condition, ...] = (), reaction: bool = True) -> WorldEvent:
+            unless: Tuple[Condition, ...] = (), reaction: bool = True,
+            skip_if_refused: Optional[Tuple[str, ...]] = None) -> WorldEvent:
         """Put an event a reaction set off on the timeline, at its own time,
         with the reaction's own conditions, looked at when that time comes.
         An event the task's script made is put there the same way, and is no
         reaction. At the same instant it comes after the timeline's own."""
         added = WorldEvent(app=app, event=event, index=len(self.applied) + len(self._pending) + 10_000,
-                           only_if=only_if, unless=unless, reaction=reaction)
+                           only_if=only_if, unless=unless, reaction=reaction, skip_if_refused=skip_if_refused)
         self._pending = sorted(self._pending + [added], key=lambda e: (instant(e.at), e.index))
         return added
 
@@ -769,7 +838,10 @@ class Scheduler:
         """
         target = instant(to)
         done: List[Timed] = []
-        while self._pending and instant(self._pending[0].at) <= target:
+        while True:
+            self._queue_due(target)
+            if not self._pending or instant(self._pending[0].at) > target:
+                break
             event = self._pending[0]
             why = "" if isinstance(event, Delivery) else self.reactor.holds_back(event.only_if, event.unless)
             if why:
@@ -790,7 +862,15 @@ class Scheduler:
                 self.world.advance_all(event.at, f"{label}:{event.event_id}")
                 self.world.publish(event.publisher, event.event_id, event.message)
             else:
-                self.world.apply_event(event.app, event.event)
+                # Asked only where the task lets the App refuse the event: otherwise a refusal stops the run there.
+                result = self.world.apply_event(event.app, event.event, may_be_refused=event.skip_if_refused) \
+                    if event.skip_if_refused is not None else self.world.apply_event(event.app, event.event)
+                if event.skip_if_refused is not None and result.get("status") != "committed":
+                    self._pending.pop(0)
+                    self.skipped.append({"event_id": event.event_id, "app": event.app, "at": event.at,
+                                         "status": result.get("status"), "why": result.get("message") or "",
+                                         "during": label})
+                    continue
             self._pending.pop(0)
             self.applied.append(event.event_id)
             self.delivered.append({"id": event.event_id, "at": event.at,

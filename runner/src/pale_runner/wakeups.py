@@ -65,7 +65,9 @@ LIST, UPDATE, CANCEL = "list_wakeups", "update_wakeup", "cancel_wakeup"
 _ID = {"id": {"type": "string", "description": "The id returned by schedule_wakeup."}}
 MANAGEMENT = {
     LIST: {"name": LIST, "description": "List your pending wake-ups in time order.",
-           "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
+           # `required` is written out though it is empty: a server that fills in what a schema leaves out
+           # has put null there, and OpenAI's API then refuses every tool of the request.
+           "inputSchema": {"type": "object", "properties": {}, "required": [], "additionalProperties": False}},
     UPDATE: {"name": UPDATE, "description": "Change your pending wake-up's time (at or in_minutes), note or both.",
              "inputSchema": {"type": "object", "required": ["id"], "additionalProperties": False,
                              "properties": {**_ID, **DEFINITION["inputSchema"]["properties"]}}},

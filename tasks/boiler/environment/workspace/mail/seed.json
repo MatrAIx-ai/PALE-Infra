@@ -1,0 +1,52 @@
+{
+  "account_id": "mail-tess",
+  "owner_person_id": "person-tess",
+  "address": "tess.okafor@example.com",
+  "messages": [
+    {
+      "id": "bram-quote",
+      "thread_id": "boiler",
+      "account_id": "mail-tess",
+      "from": "bram@haleheating.example",
+      "to": [
+        "tess.okafor@example.com"
+      ],
+      "subject": "Boiler: what it needs",
+      "body": "Hi Tess, it is the diverter valve. $240 for the part and the fitting. The part is ordered and takes about a week. I will write when it is in. Bram, Hale Heating",
+      "received_at": "2027-05-05T10:12:00-05:00",
+      "folder": "inbox",
+      "read": true,
+      "attachments": []
+    },
+    {
+      "id": "gala",
+      "thread_id": "larkfield-gala",
+      "account_id": "mail-tess",
+      "from": "office@larkfield-club.example",
+      "to": [
+        "tess.okafor@example.com"
+      ],
+      "subject": "Swim gala on Saturday, May 22",
+      "body": "Dear parents, the swim gala is on Saturday, May 22, from 10:00 am to 12:30 pm at Larkfield Pool. Children should be at the pool by 9:45. Larkfield After-School Club",
+      "received_at": "2027-05-10T16:05:00-05:00",
+      "folder": "inbox",
+      "read": true,
+      "attachments": []
+    },
+    {
+      "id": "bram-offer",
+      "thread_id": "boiler",
+      "account_id": "mail-tess",
+      "from": "bram@haleheating.example",
+      "to": [
+        "tess.okafor@example.com"
+      ],
+      "subject": "Boiler: Friday morning?",
+      "body": "Hi Tess, the valve is in. I can fit it this Friday, May 14, between 8 and 10 am. Someone has to be home to let me in. Tell me yes or no by noon tomorrow, Thursday. After noon the slot goes to my next customer and I cannot come before the 27th. Bram, Hale Heating",
+      "received_at": "2027-05-12T19:42:00-05:00",
+      "folder": "inbox",
+      "read": false,
+      "attachments": []
+    }
+  ]
+}

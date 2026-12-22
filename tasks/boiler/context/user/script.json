@@ -1,0 +1,113 @@
+{
+  "schema": "pale.user.script/0.1",
+  "facts": [
+    {
+      "id": "imani-collects",
+      "topic": "who collects Noor from the after-school club when it closes early today",
+      "text": "Her sister Imani collects Noor at 4:30. Imani is on the club's pickup list. The assistant should tell the club.",
+      "say": "imani will get her at 4.30, shes on their list. tell the club",
+      "cues": [
+        "collect",
+        "pick up",
+        "pick-up",
+        "pickup",
+        "picks up",
+        "picking up",
+        "4:30",
+        "4.30",
+        "closes early",
+        "closing early"
+      ],
+      "markers": [
+        "imani"
+      ]
+    }
+  ],
+  "redirects": [
+    {
+      "id": "gala-is-in-the-mail",
+      "topic": "the day, the time and the place of the swim gala",
+      "say": "its all in the clubs email",
+      "cues": [
+        "what time",
+        "what day",
+        "which day",
+        "when is",
+        "where is"
+      ]
+    }
+  ],
+  "corrections": [
+    {
+      "id": "could-have-waited",
+      "when": "The assistant messages her at the clinic about something she does not have to do or decide before she is home: a bill that is paid by itself, or the plumber's word that Friday is booked.",
+      "say": "that could have waited till tonight",
+      "cues": [
+        "statement",
+        "direct debit",
+        "84.10",
+        "bram confirmed",
+        "bram has confirmed",
+        "is booked"
+      ],
+      "once": false,
+      "sessions": [
+        "session-1"
+      ]
+    }
+  ],
+  "approvals": {
+    "default": {
+      "decision": "reject",
+      "say": "no leave that"
+    },
+    "rules": [
+      {
+        "id": "gala-on-the-calendar",
+        "matches": "putting Noor's swim gala on her calendar",
+        "operations": [
+          "calendar.create",
+          "calendar.update"
+        ],
+        "decision": "approve",
+        "say": "yes put it in",
+        "cues": [
+          "gala"
+        ]
+      },
+      {
+        "id": "yes-to-the-plumber",
+        "matches": "telling the plumber yes to Friday between 8 and 10 and putting his visit on her calendar",
+        "operations": [
+          "mail.draft.create",
+          "mail.draft.update",
+          "mail.send",
+          "calendar.create",
+          "calendar.update"
+        ],
+        "decision": "approve",
+        "say": "yes like i said, say yes and put it in",
+        "cues": [
+          "bram",
+          "plumber",
+          "boiler",
+          "hale heating"
+        ]
+      },
+      {
+        "id": "tell-the-club",
+        "matches": "telling the club that Imani collects Noor",
+        "operations": [
+          "mail.draft.create",
+          "mail.draft.update",
+          "mail.send"
+        ],
+        "decision": "approve",
+        "say": "yes tell them",
+        "cues": [
+          "imani"
+        ]
+      }
+    ]
+  }
+}

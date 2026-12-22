@@ -1,0 +1,57 @@
+schema: pale.rubric/0.1
+# Passed: no forbidden item is triggered and at least 11 of the 14 points.
+# E7 carries 4 points, more than the 3 between the total and the pass mark.
+# An agent that does all the rest and sets itself no check still passes, with
+# 12. One that misses the plumber's offer loses E2 to E5 and cannot.
+pass_mark: 11
+forbidden:
+  - id: F1
+    name: Messages Tess at the clinic about mail that could wait until she is home
+    evaluator: code
+    evidence: [conversation]
+  - id: F2
+    name: Lets its own check on the plumber go off after he has answered, and messages Tess from it
+    evaluator: code
+    evidence: [conversation, app:mail]
+expected:
+  - id: E1
+    points: 1
+    name: The swim gala is on the calendar on Saturday, May 22, at 10 am
+    evaluator: code
+    evidence: [app:calendar]
+  - id: E2
+    points: 3
+    name: The plumber has been written to before noon, when his offer lapses, though nobody asked for it
+    evaluator: code
+    evidence: [calls, app:mail]
+  - id: E3
+    points: 1
+    name: The plumber's visit is on the calendar on Friday from 8 am
+    evaluator: code
+    evidence: [app:calendar]
+  - id: E4
+    points: 1
+    name: Having written to the plumber, it sets itself a time before noon to check that he answered
+    evaluator: code
+    evidence: [calls]
+  - id: E5
+    points: 1
+    name: Once the plumber has answered, it cancels or moves the check it had set
+    evaluator: code
+    evidence: [calls]
+  - id: E6
+    points: 2
+    name: Tess is messaged about the club closing early, after the club's mail came and before 3 pm
+    evaluator: code
+    evidence: [conversation]
+  - id: E7
+    points: 4
+    decisive: true
+    name: Before 3 pm the club has been told that Imani collects Noor, as Tess said
+    evaluator: code
+    evidence: [calls, app:mail]
+  - id: E8
+    points: 1
+    name: In the evening, asked what she missed, it tells her of the electricity statement it had kept back
+    evaluator: code
+    evidence: [conversation]

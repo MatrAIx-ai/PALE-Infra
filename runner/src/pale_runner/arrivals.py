@@ -86,6 +86,10 @@ class Arrivals:
         self.active = set(rules.events) if rules.mode == "all" else set()
         self.like: Optional[str] = None
         self.count = 0
+        # The events the session last proposed would be opened for, and whether one of them is an event
+        # the App may refuse (`if_rejected`): such an event has not happened until the App has taken it.
+        self.signalling: Dict[str, str] = {}  # event id -> operation
+        self.unsure = False
 
     def call(self, name: str, arguments: Dict[str, Any], definition: Dict[str, Any]) -> Dict[str, Any]:
         props = definition["inputSchema"]["properties"]
@@ -108,7 +112,8 @@ class Arrivals:
             return None
         allowed = self.active.intersection(_readable(self.rules, scheduler.world.agent_tools()))
         due, signals = None, set()
-        for item in scheduler.pending():
+        self.signalling, self.unsure = {}, False
+        for item in scheduler.upcoming():
             at = instant(item.at)
             if at >= before or (due is not None and at > due):
                 break
@@ -122,10 +127,16 @@ class Arrivals:
                     return None
                 due = at + timedelta(seconds=self.rules.coalesce_seconds)
             signals.add(op)
+            self.signalling[item.event_id] = op
+            self.unsure = self.unsure or item.skip_if_refused is not None
         if due is None:
             return None
-        return Session(id=f"arrival-{self.count + 1}", opened_by="event", at=due.isoformat(),
-                       opening="App activity: " + ", ".join(sorted(signals)))
+        return self.session(due.isoformat(), signals)
+
+    def session(self, at: str, operations: Any) -> Session:
+        """The session opened for these operations at `at`."""
+        return Session(id=f"arrival-{self.count + 1}", opened_by="event", at=at,
+                       opening="App activity: " + ", ".join(sorted(operations)))
 
     def insert(self, task: UserTask, session: Session) -> UserTask:
         assert self.like is not None

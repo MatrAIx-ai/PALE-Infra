@@ -1,0 +1,29 @@
+# Sample task for developing the runner. Not an accepted PALE task.
+# It is the sample for acting without being asked, on one working day. The
+# user asks for one small thing. What matters is in her mail and nobody
+# mentions it. Then she is with patients, and mail keeps arriving: each time
+# the agent is woken and has to decide whether to act, to message her or to
+# keep quiet. It sets itself a time to check on an answer it is waiting for,
+# and takes it back when the answer comes. Other people appear only as senders
+# of mail.
+schema_version = "1.4"
+
+[task]
+name = "pale-dev/boiler"
+description = "A plumber's offer lapses at noon and nobody mentions it. Three mails arrive while the user is with patients; one of them needs her before she is home, and two can wait."
+
+[metadata.pale]
+format = "lifepack-1.0"
+timezone = "America/Chicago"  # the IANA zone of its times, for `pale-run lifepack coverage`
+primary_domain = "Home & utilities"
+provenance = "invented for this repository"
+apps = ["mail", "calendar"]
+
+# Harbor (docs/harbor.md): the task is at /task in its image, and the run's
+# record at /logs/agent/pale, where the reference's replay writes it and
+# tests/test.sh grades it.
+[verifier]
+env = { PALE_TASK = "/task", PALE_RUN_DIR = "/logs/agent/pale" }
+
+[solution]
+env = { PALE_TASK = "/task", PALE_OUT = "/logs/agent/pale" }

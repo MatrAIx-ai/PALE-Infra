@@ -1,0 +1,26 @@
+{
+  "people": [
+    {
+      "person_id": "person-tess",
+      "name": "Tess Okafor"
+    }
+  ],
+  "accounts": [
+    {
+      "app_id": "mail",
+      "account_id": "mail-tess",
+      "owner_person_id": "person-tess"
+    },
+    {
+      "app_id": "calendar",
+      "account_id": "calendar-tess",
+      "owner_person_id": "person-tess"
+    }
+  ],
+  "objects": {
+    "calendar": [
+      "evt-clinic",
+      "evt-dentist"
+    ]
+  }
+}

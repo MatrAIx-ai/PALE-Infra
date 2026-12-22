@@ -312,7 +312,9 @@ def cmd_check(args: argparse.Namespace) -> int:
                 raise FormatError(wrong)
             if task.looks:
                 print("  the user looks at: " + ", ".join(f"{look.app}.{look.collection} ({look.id})" for look in task.looks))
-            scheduler = Scheduler(world, spec.events)
+            scheduler = Scheduler(world, spec.events, due=spec.due)
+            for rule in spec.due:
+                print(f"  due, fired by the runner as time passes: {rule.words()}")
             for event in spec.events:
                 for word, conditions in (("only if", getattr(event, "only_if", ())), ("unless", getattr(event, "unless", ()))):
                     if conditions:
@@ -376,6 +378,11 @@ def cmd_check(args: argparse.Namespace) -> int:
                           + (", ".join(event["id"] for event in made) or "no event"))
                 for event in applied:
                     print(f"  event {event.event_id} ({event.what}) at {event.at}")
+                for skipped in scheduler.skipped:
+                    if skipped["during"] == name:
+                        # With nobody acting, this is the world of an agent that did nothing.
+                        print(f"  event {skipped['event_id']} at {skipped['at']}: refused by {skipped['app']} and "
+                              f"skipped (if_rejected: skip): {skipped['why'] or skipped['status']}")
                 clocks = world.clocks()
                 print("  clocks: " + ", ".join(f"{app} {clock}" for app, clock in clocks.items()))
         finally:

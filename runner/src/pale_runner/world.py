@@ -47,6 +47,16 @@ OK_STATUSES = ("ok", "committed", "ready")
 TRANSPORT_ERROR = "transport_error"  # the App did not answer; not a result of the App
 
 
+# The statuses with which Core itself turns an event away: the event is not well formed, its id was
+# used for other content, the version or the clock is not where the runner holds it. These are a
+# defect of the task or of the run, never the App saying that what the event is about is not there,
+# and no event is skipped for one of them. Any other status that is not `committed` is the App's own
+# refusal (`invalid_event`, or a code of the App's own such as Calendar's `stale_event`).
+NOT_THE_APPS_REFUSAL = frozenset({
+    "invalid_arguments", "invalid_configuration", "invalid_seed", "invalid_plugin_result", "invalid_state",
+    "invalid_time", "idempotency_conflict", "permission_denied", "stale_version", "unknown_tool"})
+
+
 class WorldError(Exception):
     """An App could not be started, loaded or brought to the required time."""
 
@@ -402,10 +412,19 @@ class World:
             raise WorldError(f"{app}: the task's data was not accepted: {result.get('status')}: {result.get('message', '')}")
         return result
 
-    def apply_event(self, app: str, event: Dict[str, Any]) -> Dict[str, Any]:
-        """Apply one scripted event. The App's clock moves to the event's time."""
+    def apply_event(self, app: str, event: Dict[str, Any],
+                    may_be_refused: Optional[Sequence[str]] = None) -> Dict[str, Any]:
+        """Apply one scripted event. The App's clock moves to the event's time.
+        With `may_be_refused`, an event the App itself refuses (what it is
+        about is not there, or no longer open) is handed back as refused, with
+        nothing changed, instead of stopping the run: for any refusal of the
+        App's own when the list is empty, else for the statuses it names."""
         arguments = {"expected_version": self.snapshot(app)["version"], "event": event}
         result = self._infra_call(app, "env.apply_event", arguments, {"event_id": event.get("event_id"), "at": event.get("at")})
+        status = result.get("status")
+        if may_be_refused is not None and isinstance(status, str) and status not in NOT_THE_APPS_REFUSAL \
+                and status not in ("committed", TRANSPORT_ERROR) and (not may_be_refused or status in may_be_refused):
+            return result
         if result.get("status") != "committed":
             raise WorldError(
                 f"{app}: event '{event.get('event_id')}' at {event.get('at')} was not applied: "

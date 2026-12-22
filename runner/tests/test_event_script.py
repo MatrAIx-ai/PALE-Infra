@@ -301,3 +301,124 @@ def test_check_says_whether_an_optional_session_is_held_when_nothing_is_done(tmp
     assert "--- session-3 at" in said
     assert main(["check", str(opening(tmp_path / "b", "undefined")), "--runtime", str(RUNTIME)]) == 2
     assert "exports no function `opens`" in capsys.readouterr().err
+
+
+# -- an event the App refuses (`if_rejected: skip`) ---------------------------------------------------------------
+
+REVIEW = {"id": "evt-review", "uid": "design-review@pale.example", "account_id": "calendar-maya",
+          "calendar_id": "cal-personal", "title": "Design review", "start": "2026-11-16T10:00:00-08:00",
+          "end": "2026-11-16T11:00:00-08:00", "timezone": "America/Los_Angeles", "organizer_person_id": "person-maya",
+          "attendees": ["person-maya", "person-alex"], "location": "Room B", "status": "confirmed", "attachments": []}
+# The organizer's change arrives, and then an older one after it: Calendar takes the first and refuses the second.
+NEWER = {"app": "calendar", "event_id": "review-moved", "at": "2026-11-15T11:00:00-08:00", "operation": "calendar.upsert",
+         "payload": {**REVIEW, "sequence": 3, "location": "Room C"}}
+OLDER = {"app": "calendar", "event_id": "review-older", "at": "2026-11-15T12:00:00-08:00", "operation": "calendar.upsert",
+         "payload": {**REVIEW, "sequence": 1, "location": "Room A"}}
+SKIPPED = {"event_id": "review-older", "app": "calendar", "at": "2026-11-15T12:00:00-08:00", "status": "stale_event",
+           "why": "Older event sequence", "during": "session-2"}
+
+
+def refusing(tmp_path, **more):
+    return timeline(tmp_path, lambda data: data["events"].extend([NEWER, {**OLDER, **more}]))
+
+
+def test_an_event_the_app_refuses_stops_the_run_unless_the_task_lets_it_be_skipped(tmp_path):
+    """Some events are about something that may not be there when their time
+    comes: a slot taken from a reservation the agent never opened, a renewal
+    reminder for a subscription it has cancelled already. The App refuses
+    such an event. By default that is a defect of the task and the run
+    stops; with `if_rejected: skip` the event has not happened and the run
+    goes on, so that an agent that did nothing, or did the right thing early,
+    gets a grade and not an error."""
+    stopped = run(refusing(tmp_path / "a"), SILENT, tmp_path / "a" / "run")
+    assert stopped["status"] == "stopped" and "'review-older'" in stopped["problem"] and "stale_event" in stopped["problem"]
+
+    result = run(refusing(tmp_path / "b", if_rejected="skip"), SILENT, tmp_path / "b" / "run")
+    assert result["status"] == "completed" and result["faults"] == []
+    assert result["events_skipped"] == [SKIPPED]
+    # It is not among the events applied, the ones around it were, and the App is as the event before left it.
+    assert result["sessions"][1]["events_applied"] == ["review-moved", "alex-offers-1pm"] and result["events_not_applied"] == []
+    kept = json.loads((tmp_path / "b" / "run" / "snapshots" / "session-2" / "calendar.json").read_text())
+    assert next(e for e in kept["snapshot"]["data"]["events"] if e["id"] == "evt-review")["location"] == "Room C"
+    assert not [problem for check in verify(tmp_path / "b" / "run") for problem in check.problems]
+    made = state(tmp_path / "b" / "run")
+    assert made["skipped"] == [{"id": "review-older", "app": "calendar", "at": "2026-11-15T12:00:00-08:00",
+                                "status": "stale_event", "reason": "Older event sequence", "session": "session-2"}]
+    assert "review-older" not in [event["id"] for event in made["delivered"]]
+
+
+def test_a_task_may_name_the_refusals_it_lets_pass(tmp_path):
+    named = run(refusing(tmp_path / "a", if_rejected={"skip": ["stale_event"]}), SILENT, tmp_path / "a" / "run")
+    assert named["status"] == "completed" and named["events_skipped"] == [SKIPPED]
+    # Refused with another status than the ones named: that was not foreseen, and the run stops.
+    other = run(refusing(tmp_path / "b", if_rejected={"skip": ["not_due"]}), SILENT, tmp_path / "b" / "run")
+    assert other["status"] == "stopped" and "stale_event" in other["problem"] and other["events_skipped"] == []
+
+
+def test_an_event_that_is_not_in_order_is_never_skipped(tmp_path):
+    """What Core itself turns away says the task or the run is wrong, not
+    that the App refuses what the event is about: an operation the App does
+    not have stops the run whatever the event says of being refused."""
+    wrong = {**OLDER, "event_id": "no-such", "operation": "calendar.no_such_event", "if_rejected": "skip"}
+    result = run(timeline(tmp_path, lambda data: data["events"].append(wrong)), SILENT, tmp_path / "run")
+    assert result["status"] == "stopped" and "invalid_arguments" in result["problem"] and result["events_skipped"] == []
+
+
+def test_check_says_which_events_an_untouched_world_refuses(tmp_path, capsys):
+    assert main(["check", str(refusing(tmp_path, if_rejected="skip")), "--runtime", str(RUNTIME)]) == 0
+    assert "event review-older at 2026-11-15T12:00:00-08:00: refused by calendar and skipped (if_rejected: skip): " \
+           "Older event sequence" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("written, problem", [
+    ("ignore", "'if_rejected' is 'skip'"),
+    ({"skip": []}, "'if_rejected' is 'skip'"),
+    ({"skip": ["stale_event"], "else": "stop"}, "'if_rejected' is 'skip'"),
+    ({"skip": ["stale_version"]}, "cannot skip ['stale_version']"),
+    ({"skip": ["stale_event", "invalid_arguments"]}, "cannot skip ['invalid_arguments']"),
+])
+def test_what_an_event_says_of_being_refused_is_checked_when_the_task_loads(tmp_path, written, problem):
+    root = refusing(tmp_path, if_rejected=written)
+    with pytest.raises(FormatError) as raised:
+        load_world(root, load_task(root))
+    assert any(problem in line for line in raised.value.problems)
+
+
+def watching(tmp_path, *events):
+    """The agent is woken when Calendar takes an event between sessions."""
+    def edit(data):
+        data["wakeups"] = {"observe": {"events": ["calendar.upsert"], "max": 3}}
+        data["events"].extend(events)
+    return timeline(tmp_path, edit)
+
+
+def test_a_refused_event_does_not_wake_the_agent(tmp_path):
+    """An agent woken by "App activity" for an event the App turned away would
+    be told of something that did not happen."""
+    steps = {**SILENT, "arrival-1": [tool("calendar.list"), say("Seen.")], "session-3": [say("Done.")]}
+    out = tmp_path / "run"
+    result = run(watching(tmp_path, NEWER, {**OLDER, "if_rejected": "skip"}), steps, out)
+    assert result["status"] == "completed" and result["faults"] == [], result.get("problem")
+    # One wake-up, for the change Calendar took at 11:00; none at 12:00, where it refused the older one.
+    assert [(s["session"], s["at"]) for s in result["sessions"]] == [
+        ("session-1", S1), ("arrival-1", "2026-11-15T11:00:00-08:00"), ("session-2", S2),
+        ("session-3", result["sessions"][-1]["at"])]
+    assert result["sessions"][1]["events_applied"] == ["review-moved"]
+    # The refused event is told of the session held next, and the mail due by then is applied there as written.
+    assert result["events_skipped"] == [SKIPPED] and result["sessions"][2]["events_applied"] == ["alex-offers-1pm"]
+    assert not [problem for check in verify(out) for problem in check.problems]
+    made = state(out)
+    assert [(e["id"], e["session"]) for e in made["delivered"]][1:3] == [("review-moved", "arrival-1"), ("alex-offers-1pm", "session-2")]
+
+
+def test_an_event_that_may_be_refused_wakes_the_agent_when_the_app_takes_it(tmp_path):
+    steps = {**SILENT, "arrival-1": [tool("calendar.list"), say("Seen.")], "session-3": [say("Done.")]}
+    out = tmp_path / "run"
+    result = run(watching(tmp_path, {**NEWER, "if_rejected": "skip"}), steps, out)
+    assert result["status"] == "completed" and result["faults"] == [], result.get("problem")
+    woken = result["sessions"][1]
+    assert (woken["session"], woken["opened_by"], woken["at"]) == ("arrival-1", "event", "2026-11-15T11:00:00-08:00")
+    assert woken["events_applied"] == ["review-moved"] and result["events_skipped"] == []
+    opening = next(i for i in lines(out / "conversation.jsonl") if i["session"] == "arrival-1")
+    assert opening["role"] == "event" and opening["text"] == "App activity: calendar.upsert"
+    assert not [problem for check in verify(out) for problem in check.problems]

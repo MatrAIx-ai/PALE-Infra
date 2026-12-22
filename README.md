@@ -1,6 +1,6 @@
 # PALE-Infra 🧭
 
-[![version 0.3.3](https://img.shields.io/badge/version-0.3.3-brightgreen)](CHANGELOG.md) [![LifePack 1.0](https://img.shields.io/badge/tasks-LifePack%201.0-blue)](docs/lifepack.md)
+[![version 0.3.4](https://img.shields.io/badge/version-0.3.4-brightgreen)](CHANGELOG.md) [![LifePack 1.0](https://img.shields.io/badge/tasks-LifePack%201.0-blue)](docs/lifepack.md)
 
 The infrastructure of [Personal Agents' Last Exam](https://github.com/MatrAIx-ai/Personal-Agents-Last-Exam) (PALE). It runs a personal-agent task over days of simulated time, plays the user, keeps the Apps on the task's clock, grades the run, and packs the task in LifePack, the project's delivery format.
 
@@ -277,7 +277,7 @@ Add `--help` after any command to see its options.
 
 | Path | What it is |
 | :--- | :--- |
-| [tasks/](tasks/) | Sample tasks in LifePack, each with a rubric, a hint, a reference solution, an accepted other approach and a control. None of them is an accepted PALE task. <ul><li>`reschedule`: Mail and Calendar</li><li>`dinner`: Messages, Notes, Tasks and Contacts</li><li>`shed`: Messages, with a reply that comes while the agent waits and a conversation from before the task</li><li>`flight`: the infrastructure in one run with only the user and the agent talking. Mail and Calendar, a conversation from before the task, an airline's notices that arrive between three sessions, and a last session that a notice opens while the user is away</li></ul> |
+| [tasks/](tasks/) | Sample tasks in LifePack, each with a rubric, a hint, a reference solution, an accepted other approach and a control. None of them is an accepted PALE task. <ul><li>`reschedule`: Mail and Calendar</li><li>`dinner`: Messages, Notes, Tasks and Contacts</li><li>`shed`: Messages, with a reply that comes while the agent waits and a conversation from before the task</li><li>`boiler`: Mail and Calendar, a task about proactivity: something nobody mentions, mail that arrives while the user is away of which one warrants a message and one does not, and a timer the agent sets itself and cancels ([docs/proactive.md](docs/proactive.md))</li><li>`flight`: the infrastructure in one run with only the user and the agent talking. Mail and Calendar, a conversation from before the task, an airline's notices that arrive between three sessions, and a last session that a notice opens while the user is away</li></ul> |
 | [user-sim/examples/user-side/](user-sim/examples/user-side/) | `family-dinner`: a sample with the user's side only, which the simulated user plays and the runner cannot run. |
 | [runner/](runner/) | The runner: the timeline, the Apps, the agent, the record, grading, batches and packages. |
 | [user-sim/](user-sim/) | The simulated user. |

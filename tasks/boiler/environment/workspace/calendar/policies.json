@@ -1,0 +1,22 @@
+{
+  "scenario": {
+    "allow": [
+      "calendar.list",
+      "calendar.get",
+      "calendar.freebusy",
+      "calendar.create",
+      "calendar.update"
+    ],
+    "constraints": {}
+  },
+  "sandbox": {
+    "allow": [
+      "calendar.list",
+      "calendar.get",
+      "calendar.freebusy",
+      "calendar.create",
+      "calendar.update"
+    ],
+    "constraints": {}
+  }
+}
