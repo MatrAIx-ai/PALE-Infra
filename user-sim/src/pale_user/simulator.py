@@ -98,6 +98,8 @@ class SimState:
     # permissions given or refused and redirects made, in any session or
     # before the task. The agent asking for one of these again is `asked_again`.
     answered: List[str] = field(default_factory=list)
+    # How often each fixed reply of the task's script (`replies`) has answered.
+    reply_uses: Dict[str, int] = field(default_factory=dict)
 
     def to_dict(self) -> Dict[str, Any]:
         data = asdict(self)
@@ -421,9 +423,14 @@ class Simulator:
         again = [item for item in ids if item in state.answered]
         question = bool(ids) or "?" in (event.text or "")
         over = self._count_against_patience(state, session, event, question, len(again))
+        fixed = self.task.in_session(self.task.replies, session)
         if line is not None:
             over = None
             result = self._as_written(state, session, event, *line)
+        elif fixed:
+            # The task's script fixes what the person answers in this session: nothing else decides.
+            over = None
+            result = self._by_fixed_replies(state, session, event, fixed)
         elif over is not None:
             result = self._out_of_patience(state, session, event, over)
         else:
@@ -466,6 +473,31 @@ class Simulator:
                             "source": "script"},
                "result": {"type": RESULT_MESSAGE, "text": text, "final": False}, "faults": []}
         return TurnResult(RESULT_MESSAGE, text=text, rules=[ident], log=log)
+
+    def _by_fixed_replies(self, state: SimState, session: str, event: AgentEvent, rules: List[Any]) -> TurnResult:
+        """The session's fixed replies (`replies` in the script): the first
+        that matches the message and has uses left answers with its text;
+        with none the person does not reply. A person who is away answers
+        only where the task says they do (`when_away: reply`)."""
+        info, goal = self.task.sessions[session], self.task.goals[session]
+        message = self._event_text(event)
+        away = info.opened_by != "user" and goal.when_away == "ignore"
+        rule = None if away else next((rule for rule in rules if state.reply_uses.get(rule.id, 0) < rule.max_uses
+                                       and rule.matches(message)), None)
+        if rule is not None:
+            state.reply_uses[rule.id] = state.reply_uses.get(rule.id, 0) + 1
+            return self._as_written(state, session, event, rule.id, rule.text)
+        state.turn_index += 1
+        now = self.clock.now()
+        state.transcripts.setdefault(session, []).append({"role": "assistant", "text": message})
+        reason = ("the user is away in this session" if away else
+                  "no fixed reply of the task's script matches this message and has uses left")
+        log = {"schema": LOG_SCHEMA, "session": session, "index": state.turn_index,
+               "at": now.isoformat() if now else None,
+               "agent_event": {"kind": event.kind, "text": event.text, "operation": event.operation},
+               "decision": {"outcome": RESULT_SILENCE, "reason": reason, "source": "script"},
+               "result": {"type": RESULT_SILENCE}, "faults": [], "notes": []}
+        return TurnResult(RESULT_SILENCE, log=log)
 
     def _close_at_limit(self, state: SimState, session: str, result: TurnResult) -> None:
         """The reply that uses up the author's turn limit is the user's last,

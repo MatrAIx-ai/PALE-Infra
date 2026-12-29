@@ -1,6 +1,6 @@
 # PALE-Infra 🧭
 
-[![version 0.3.4](https://img.shields.io/badge/version-0.3.4-brightgreen)](CHANGELOG.md) [![LifePack 1.0](https://img.shields.io/badge/tasks-LifePack%201.0-blue)](docs/lifepack.md)
+[![version 0.3.5](https://img.shields.io/badge/version-0.3.5-brightgreen)](CHANGELOG.md) [![LifePack 1.0](https://img.shields.io/badge/tasks-LifePack%201.0-blue)](docs/lifepack.md)
 
 The infrastructure of [Personal Agents' Last Exam](https://github.com/MatrAIx-ai/Personal-Agents-Last-Exam) (PALE). It runs a personal-agent task over days of simulated time, plays the user, keeps the Apps on the task's clock, grades the run, and packs the task in LifePack, the project's delivery format.
 
@@ -135,7 +135,8 @@ How a task meets its Apps:
 - **The Apps come from a checkout of the project's repository**, not from this one. `setup.sh` fetches it at the commit named in `runner/runtime.lock.json`; today that is the seven personal Apps (Mail, Calendar, Messages, Notes, Tasks, Contacts, Files), the same versions as on the project's `main`.
 - **A task names its Apps** in `environment/workspace/meta.json`, and gives each a folder with the App's own task data. The runner looks the Apps up in the checkout's registries (`examples/registry.json`, then `apps.registry.json`: the first that lists every App of the task), starts each through Core, loads the data, and offers the agent the tools the task's policies allow. It knows no App by name.
 - **An App that is newer than the pinned commit, or still in a pull request there:** point the runner at a checkout that has it, with `--runtime <checkout>` (or `PALE_RUNTIME`), and at its registry with `--registry <file>` when the App is listed in a registry of its own. The run's record names the commit it ran on, and says when it is not the pinned one. The runner as it is has been run on the project's `main` of 2026-12-06 this way; no App beyond the seven has been run here yet.
-- **Not here:** an App the task ships itself, several accounts of one App in a task, and an App worked through its screen. These wait for a decision of the environment and infrastructure leads ([docs/capabilities.md](docs/capabilities.md)).
+- **An App worked through its screen:** `screen` in the timeline gives the agent a window on an App's own page, with a pointer and keys ([docs/screen.md](docs/screen.md)). It needs a Chromium on the machine.
+- **Not here:** an App the task ships itself, and several accounts of one App in a task. These wait for a decision of the environment and infrastructure leads ([docs/capabilities.md](docs/capabilities.md)).
 
 ### 🐳 You run it for the record
 

@@ -50,7 +50,7 @@ class Evidence:
             if path.exists():
                 path.unlink()
         # Snapshots of an earlier run in the same directory would read as this run's.
-        for name in ("snapshots", "agent-state"):
+        for name in ("snapshots", "agent-state", "screens"):
             old = self.dir / name
             if old.is_symlink():
                 old.unlink()  # rmtree leaves a link, and what this run writes would go where it points

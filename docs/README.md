@@ -12,6 +12,7 @@ Start with [concepts.md](concepts.md) for the parts and the words, then the page
 | [task-format.md](task-format.md) | All the files of a task on one page, in LifePack and in the draft layout |
 | [task-user.md](task-user.md) | The sessions and the user's side: persona, goals, facts, approvals, corrections, openings, what the user sees |
 | [task-world.md](task-world.md) | The Apps, the timeline, events, reactions, conditions, interjections, wake-ups, changes, sessions that may be left out, and ends |
+| [screen.md](screen.md) | A screen for the agent: an App's own page worked by pointer and keys, one line in the timeline, and each call recorded with the requests it caused |
 | [grading.md](grading.md) | The rubric and its checks, the judge, the hint, solutions and controls, `validate`, `diff`, the judge against people, `qualify` |
 | [lifepack.md](lifepack.md) | The delivery format: packages, manifests, evidence, Harbor's reward, and what is not done |
 | [harbor.md](harbor.md) | A task run through Harbor: the runner as its agent, the task's image, what the harness can read |

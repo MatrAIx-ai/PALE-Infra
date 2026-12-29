@@ -47,9 +47,13 @@ import json
 from pathlib import Path
 from typing import Any, Dict, List
 
-from pale_runner.grading import Record, _lines
+from pale_runner.grading import Said, Record, _lines
 
-SCHEMA = "pale.state/0.2"  # 0.2 adds `sessions`, `tool_calls`, `delivered` and `seq`; nothing of 0.1 changed
+# 0.2 adds `sessions`, `tool_calls`, `delivered` and `seq`. 0.3: a chat message's `id` is the public adapter's
+# (`<session>-open`, `<session>-a<n>`, `<session>-u<n>`), the notice that opened a session the user did not
+# open is in the chat with the role `system`, and `session` has the last session's `at`: a verifier written
+# for the adapter finds a session's opening and its time as it does there.
+SCHEMA = "pale.state/0.3"
 END = "_end"  # snapshots/_end/: each App as it was when the run closed
 
 
@@ -69,9 +73,11 @@ def state(run_dir: Any) -> Dict[str, Any]:
     if not apps:
         raise StateError(f"{run}: the run kept no state of the Apps at its end (snapshots/{END}/); it did not "
                          f"get as far as closing: {record.summary.get('status')}")
-    opened = [session["session"] for session in record.summary.get("sessions") or [] if session.get("ended_by")]
+    held = [session for session in record.summary.get("sessions") or [] if session.get("ended_by")]
+    opened = [session["session"] for session in held]
     return {"schema": SCHEMA, "task_id": Path(str(record.summary.get("task") or "")).name,
-            "session": {"id": opened[-1] if opened else None, "opened": opened},
+            "session": {"id": opened[-1] if opened else None, "at": held[-1].get("at") if held else None,
+                        "opened": opened},
             "sessions": sessions(record.summary),
             "chat": {"messages": messages(record)}, "tool_calls": tool_calls(record),
             "delivered": delivered(run),
@@ -100,17 +106,42 @@ def sessions(summary: Dict[str, Any]) -> List[Dict[str, Any]]:
 
 
 def messages(record: Record) -> List[Dict[str, Any]]:
-    """What the user and the agent said to each other, in order."""
-    said = sorted([("user", item) for item in record.from_user()] + [("assistant", item) for item in record.to_user()],
-                  key=lambda pair: pair[1].seq)
-    return [{"id": f"m{item.seq}", "seq": item.seq, "session": item.session, "at": item.at, "role": role,
-             "text": item.text, **({} if item.how == "chat" else {"how": item.how})} for role, item in said]
+    """What the user and the agent said to each other, in order, and the
+    notice that opened each session the user did not open (`system`).
+
+    The ids are the public adapter's, which its verifiers go by: a session's
+    opening is `<session>-open`, the agent's n-th message in it
+    `<session>-a<n>`, and what the user wrote after that message
+    `<session>-u<n>`."""
+    notices = [("system", Said(entry["seq"], entry["session"], entry["virtual_time"], entry.get("text") or "", "chat"))
+               for entry in record.entries() if entry.get("role") == "event"]
+    said = sorted([("user", item) for item in record.from_user()] + [("assistant", item) for item in record.to_user()]
+                  + notices, key=lambda pair: pair[1].seq)
+    out: List[Dict[str, Any]] = []
+    begun: Dict[str, int] = {}  # session -> messages of the agent so far; a session is in it once it is open
+    taken: set = set()
+    for role, item in said:
+        first = item.session not in begun
+        count = begun.setdefault(item.session, 0)
+        if role == "assistant":
+            count = begun[item.session] = count + 1
+        ident = f"{item.session}-open" if first and role != "assistant" else \
+            f"{item.session}-{'a' if role == 'assistant' else 'u'}{max(count, 1)}"
+        while ident in taken:
+            ident += "b"  # a second line of the user after the same message
+        taken.add(ident)
+        out.append({"id": ident, "seq": item.seq, "session": item.session, "at": item.at, "role": role,
+                    "text": item.text, **({} if item.how == "chat" else {"how": item.how})})
+    return out
 
 
 def tool_calls(record: Record) -> List[Dict[str, Any]]:
     """Every call the agent made, with what came back."""
     return [{"seq": call.seq, "session": call.session, "at": call.at, "tool": call.tool, "app": call.app,
-             "arguments": call.arguments, "result": call.result} for call in record.calls()]
+             "arguments": call.arguments, "result": call.result,
+             # A call of a screen tool: the App whose window it was made in, and the requests it caused there.
+             **({"window": call.window, "caused": list(call.caused)} if call.window is not None else {})}
+            for call in record.calls()]
 
 
 def delivered(run_dir: Any) -> List[Dict[str, Any]]:
@@ -123,11 +154,17 @@ def delivered(run_dir: Any) -> List[Dict[str, Any]]:
     # The session is the one whose `events_applied` has the event in run.json; the log's own note of
     # it stands in for a record made before a session's events could be applied at an earlier barrier.
     held: Dict[str, str] = {}
+    known: Dict[str, str] = {}
     if (run / "run.json").is_file():
-        for session in json.loads((run / "run.json").read_text(encoding="utf-8")).get("sessions") or []:
+        record = json.loads((run / "run.json").read_text(encoding="utf-8"))
+        for session in record.get("sessions") or []:
             held.update({ident: session["session"] for ident in session.get("events_applied") or []})
-    return [{"id": entry["event_id"], "app": entry.get("app"), "at": entry.get("at"),
-             "session": held.get(entry["event_id"], entry.get("for_session"))}
+        # An event the task knows by another name than the App's (the `id` its script returned it with, or
+        # the timeline gives it) is listed by that name, as the script was told it; `event_id` is the App's.
+        known = record.get("events_known_as") or {}
+    return [{"id": known.get(entry["event_id"], entry["event_id"]), "app": entry.get("app"), "at": entry.get("at"),
+             "session": held.get(entry["event_id"], entry.get("for_session")),
+             **({"event_id": entry["event_id"]} if entry["event_id"] in known else {})}
             for entry in _lines(run / "infra.jsonl")
             if entry.get("operation") == "env.apply_event" and entry.get("event_id")
             and entry.get("status") == "committed"]

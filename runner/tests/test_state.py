@@ -24,7 +24,9 @@ def test_the_end_of_a_run_is_every_apps_last_state_and_what_was_said(tmp_path, c
     assert "the state of messages at the end of the run" in capsys.readouterr().out
     made = json.loads(out.read_text())
     assert (made["schema"], made["task_id"]) == (SCHEMA, "shed")
-    assert made["session"] == {"id": "session-2", "opened": ["session-1", "session-2"]}
+    summary = json.loads((run / "run.json").read_text())
+    assert made["session"] == {"id": "session-2", "at": summary["sessions"][-1]["at"],
+                               "opened": ["session-1", "session-2"]}
     # Each App as Core gave it when the run closed: the same as the record's own last snapshot.
     kept = json.loads((run / "snapshots" / "_end" / "messages.json").read_text())["snapshot"]
     assert made["apps"] == {"messages": kept} and kept["audit"] and kept["virtual_now"]
@@ -33,6 +35,11 @@ def test_the_end_of_a_run_is_every_apps_last_state_and_what_was_said(tmp_path, c
     assert [(m["role"], m["session"], m["text"]) for m in made["chat"]["messages"]] == [
         (entry["role"], entry["session"], entry["text"]) for entry in said]
     assert made["chat"]["messages"][0]["at"] == said[0]["virtual_time"]
+    # The ids are the public adapter's: a session's opening, then the agent's messages and the user's answers.
+    ids = [m["id"] for m in made["chat"]["messages"]]
+    assert ids[0] == "session-1-open" and "session-2-open" in ids and len(set(ids)) == len(ids)
+    assert all(m["id"].startswith(f"{m['session']}-" + {"assistant": "a", "user": "u"}[m["role"]])
+               for m in made["chat"]["messages"] if not m["id"].endswith("-open"))
     assert all(set(m) <= {"id", "seq", "session", "at", "role", "text", "how"} for m in made["chat"]["messages"])
 
 

@@ -46,6 +46,56 @@ def scripted(tmp_path, source, name="world.cjs"):
     return root
 
 
+# The same, written as packages of the public project write it: the event has an id of its own in the App
+# (`evt-...`), and the script looks for what it made before among `delivered`, by the id it returned it with.
+OWN_ID = """
+module.exports = ({ session, apps, delivered, fixed }) => {
+  if (delivered.some((event) => event.id === 'alex-answers')) return [];
+  const sent = apps.mail.data.messages.filter((m) => m.folder === 'sent' && m.to.includes('alex.rivera@example.com'));
+  if (session.id === 'session-1' || !sent.length) return [];
+  const AT = '2026-11-15T12:00:00-08:00', BODY = JSON.stringify({ delivered: delivered.map((e) => e.id), fixed: fixed.map((e) => e.id) });
+  return [{ id: 'alex-answers', app: 'mail', event: { event_id: 'evt-alex-answers', at: AT, operation: 'mail.deliver', payload: %s } }];
+};
+""" % MAIL
+
+
+def test_the_script_and_the_verifier_know_an_event_by_the_id_the_script_gave_it(tmp_path):
+    def named(data):
+        data.update(event_script="world.cjs")
+        # A timeline event with a second name, as `pale-run adopt` writes one whose package names it otherwise.
+        data["events"][0]["id"] = "first-of-the-timeline"
+
+    root = timeline(tmp_path, named)
+    (root / "context" / "world.cjs").write_text(OWN_ID)
+    first = yaml.safe_load((root / "context" / "timeline.yaml").read_text())["events"][0]["event_id"]
+    result = run(root, ASKS, tmp_path / "run")
+    # Asked again before session 3, the script finds its event among `delivered` and does not make it twice.
+    assert result["status"] == "completed" and result["faults"] == []
+    assert result["events_from_script"] == [{"id": "alex-answers", "event_id": "evt-alex-answers", "app": "mail",
+                                             "at": "2026-11-15T12:00:00-08:00", "before_session": "session-2"}]
+    assert result["events_known_as"] == {first: "first-of-the-timeline", "evt-alex-answers": "alex-answers"}
+    # In the App and in the run's own lists it has the App's id.
+    assert "evt-alex-answers" in result["sessions"][1]["events_applied"]
+    told = json.loads(mails(tmp_path / "run", "session-2")["alex-yes"]["body"])
+    assert "first-of-the-timeline" in told["delivered"] + told["fixed"] and first not in told["delivered"] + told["fixed"]
+    # The verifier's file names both as the script was told them, with the App's id beside.
+    listed = {event["id"]: event for event in state(tmp_path / "run")["delivered"]}
+    assert listed["alex-answers"]["event_id"] == "evt-alex-answers" and listed["alex-answers"]["session"] == "session-2"
+    assert listed["first-of-the-timeline"]["event_id"] == first
+    assert all("event_id" not in event for name, event in listed.items() if name not in ("alex-answers", "first-of-the-timeline"))
+
+
+@pytest.mark.parametrize("edit, said", [
+    (lambda events: events[0].update(id="not a name"), "'id' is a short name of letters, digits"),
+    (lambda events: [event.update(id="twice") for event in events[:2]], "id 'twice' is used twice"),
+])
+def test_a_second_name_that_cannot_be_one_is_refused(tmp_path, edit, said):
+    root = timeline(tmp_path, lambda data: edit(data["events"]))
+    with pytest.raises(FormatError) as refused:
+        load_world(root, load_task(root))
+    assert said in str(refused.value)
+
+
 def test_an_event_follows_from_what_an_app_holds(tmp_path):
     result = run(scripted(tmp_path, ANSWERS), ASKS, tmp_path / "run")
     assert result["status"] == "completed" and result["faults"] == []

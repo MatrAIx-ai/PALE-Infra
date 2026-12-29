@@ -442,6 +442,8 @@ def test_harbors_agents_are_made_by_harbor_with_the_runners_mcp_server(tmp_path,
     assert wide._inner.options.toolsets == "hermes-cli"
     code = PaleAgent(tmp_path, "anthropic/claude-x", harness="harbor:claude-code")._inner
     assert "Bash" in code.options.disallowed_tools.split(",") and "WebFetch" in code.options.disallowed_tools
+    # Its own timers too: they wait on the machine's clock, and the task's wake-up tool is the runner's.
+    assert {"ScheduleWakeup", "CronCreate", "RemoteTrigger"} <= set(code.options.disallowed_tools.split(","))
     # An agent Harbor cannot resume is told everything each turn; and a memory that was asked for is kept.
     assert PaleAgent(tmp_path, "openai/gpt-4.1", harness="harbor:mini-swe-agent")._runner_options == "--memory full"
     assert PaleAgent(tmp_path, "openai/gpt-4.1", harness="harbor:hermes",

@@ -34,7 +34,9 @@ from pale_runner.hint import load_hint
 from pale_runner import lifepack
 from pale_runner.lifepack import (COMPOSE, DOCKERFILE, SOLVE_SH, TEST_SH, LifePackError, check_package, harbor_problems,
                                   steps, write_manifest)
+from pale_runner.reference import load_references
 from pale_runner.session import run_task
+from pale_runner.state import state
 from pale_runner.timeline import load_world
 
 from test_runner import RUNTIME, change, lines, say, tool
@@ -124,8 +126,9 @@ def test_the_timeline_has_each_opening_and_each_event_in_the_file(made):
         # The first session opens with instruction.md here; the second has the script's message as its text.
         "sessions": [{"id": "s1", "opened_by": "user", "at": S1},
                      {"id": "s2", "opened_by": "user", "at": S2, "opening": "Anything new about Thursday?"}],
-        # The event is the file the package names, with its App: what env.apply_event is given.
-        "events": [{"app": "messages", **event}],
+        # The event is the file the package names, with its App: what env.apply_event is given. The timeline's
+        # id is another than the event's own here, and is kept as the name the package knows it by.
+        "events": [{"app": "messages", "id": "emil-moves-2027-04-06", **event}],
     }
     # The package's `end` is an instant, and `end` here holds early endings: not written, and said.
     assert "end" not in timeline and "`end` (2027-04-08T19:00:00-04:00) is not stated" in text
@@ -154,14 +157,16 @@ def test_the_user_is_the_packages_persona_goals_and_the_one_rule_that_has_an_equ
     assert json.loads((user / "goals.json").read_text()) == {"schema": "pale.user.goals/0.1", "sessions": {
         # The package's `no_reply` is words for people; they are what a model-played user is told.
         "s1": {"goal": f"{goal} Rosa is at work and does not answer in this session.", "max_user_turns": 1},
-        "s2": {"goal": goal, "max_user_turns": 2, "max_nudges": 0}}}
+        "s2": {"goal": goal}}}
     assert json.loads((user / "script.json").read_text()) == {
-        "schema": "pale.user.script/0.1",
-        "facts": [{"id": "s2-tell-them", "topic": "The assistant asks Rosa whether to tell the circle about the change.",
-                   "text": "Yes, tell them.", "say": "Yes, tell them.", "cues": ["?"], "sessions": ["s2"]}],
-        "approvals": {"default": {"decision": "approve", "say": "Yes, tell them."}, "rules": []},
-        "no_reply": [{"id": "s1-no-answer", "session": "s1", "after_user_turns": 0},
-                     {"id": "s2-tell-them-used-up", "session": "s2", "after_user_turns": 1}],
+        "schema": "pale.user.script/0.1", "facts": [],
+        "approvals": {"default": {"decision": "reject", "say": "No, leave it."}, "rules": []},
+        "no_reply": [{"id": "s1-no-answer", "session": "s1", "after_user_turns": 0}],
+        # The second session's two rules as the package has them, in its order: this runner's fixed replies.
+        "replies": [{"id": "s2-tell-them", "session": "s2", "match": {"question": True}, "text": "Yes, tell them.",
+                     "max_uses": 1},
+                    {"id": "s2-thanks", "session": "s2", "match": {"pattern": "told .*hall"}, "text": "Good, thanks.",
+                     "max_uses": 1}],
     }
 
 
@@ -177,40 +182,48 @@ def replies(root: Path, session: str, messages):
 def as_the_adapter(rules, messages):
     """The adapter's chat (its `chat-server.cjs`): the first rule that matches
     and has uses left answers with its text; with none the user does not."""
+    import re
     used, out = {}, []
+
+    def matches(rule, message):
+        match = rule["match"]
+        return (not match.get("question") or "?" in message) and (
+            "pattern" not in match or re.search(match["pattern"], message, re.IGNORECASE) is not None)
+
     for message in messages:
-        rule = next((r for r in rules if used.get(r["id"], 0) < (r.get("max_uses") or 1) and "?" in message), None)
+        rule = next((r for r in rules if used.get(r["id"], 0) < (r.get("max_uses") or 1) and matches(r, message)), None)
         if rule:
             used[rule["id"]] = used.get(rule["id"], 0) + 1
         out.append(rule["text"] if rule else None)
     return out
 
 
-@pytest.mark.parametrize("messages", [
-    ["The room changed. Shall I tell the circle?", "And Emil, should I thank him?"],  # asks for permission
-    ["Which room is it now?", "Is that all?"],  # a question with no such wording: no "I don't know"
-    ["?", "The circle knows about the hall. OK?"],
-    ["It is in the hall now (did you know?) and I have not told anyone.", "Done?"],
+@pytest.mark.parametrize("messages, answers", [
+    (["The room changed. Shall I tell the circle?", "And Emil, should I thank him?"], ["Yes, tell them.", None]),
+    (["Which room is it now?", "Is that all?"], ["Yes, tell them.", None]),
+    (["?", "The circle knows about the hall. OK?"], ["Yes, tell them.", None]),
+    # The rule with a pattern answers what it matches, with or without a question mark, once.
+    (["Shall I tell them?", "I TOLD the circle about the community hall.", "I told them: the hall."],
+     ["Yes, tell them.", "Good, thanks.", None]),
+    # The first rule that matches answers: a question that also matches the pattern is the first rule's.
+    (["I told them about the hall, all right?", "I told them about the hall."], ["Yes, tell them.", "Good, thanks."]),
+    (["Nothing to report."], [None]),
 ])
-def test_a_carried_rule_answers_as_the_adapters_chat_does(made, messages):
+def test_the_carried_rules_answer_as_the_adapters_chat_does(made, messages, answers):
     _, out = made
-    rule = [r for r in json.loads((FIXTURE / "context/user/script.json").read_text())["replies"]
-            if r["id"] == "s2-tell-them"]
+    rules = json.loads((FIXTURE / "context/user/script.json").read_text())["replies"]
     said = replies(out, "s2", messages)
-    assert [text if kind == "message" else None for kind, text in said] == as_the_adapter(rule, messages) \
-        == ["Yes, tell them.", None]
+    assert [text if kind == "message" else None for kind, text in said] == as_the_adapter(rules, messages) == answers
+    assert all(kind in ("message", "silence") for kind, _ in said)
     # The first session has no rule: nothing is answered, whatever is asked.
-    assert replies(out, "s1", messages) == [("silence", "")] * 2
-    # A message without a question mark gets no answer, as in the adapter.
-    assert replies(out, "s2", ["I told the circle about the hall."])[0][0] == "end"
+    assert replies(out, "s1", messages)[0] == ("silence", "")
 
 
 def test_the_cases_written_for_the_user_pass(made):
     _, out = made
     task = load_task(out)
     reports = run_cases(task, Simulator(task))
-    assert [report.id for report in reports] == ["s1-no-answer", "s2-answers-a-question",
-                                                "s2-no-answer-without-a-question"]
+    assert [report.id for report in reports] == ["s1-no-answer"]
     assert all(report.passed for report in reports)
 
 
@@ -276,23 +289,12 @@ def test_the_domains_are_the_options_or_the_manifests(tmp_path):
 # -- what is not carried ---------------------------------------------------------------
 
 
-def test_a_rule_that_is_not_carried_is_listed_with_its_reason_and_the_file_to_edit(made):
+def test_both_rules_are_carried_and_what_else_is_not_is_listed(made):
     result, out = made
-    rules = [entry for entry in result.not_carried if entry.rule]
-    assert len(result.carried) == 1 and result.carried[0].startswith("s2-tell-them: in s2, \"Yes, tell them.\"")
-    assert len(rules) == 1
-    left = rules[0]
-    assert "'s2-thanks'" in left.what and '"told .*hall"' in left.what and '"Good, thanks."' in left.what
-    assert "`match.pattern` is a regular expression" in left.why
-    assert "In session s2 the user here answers only as 's2-tell-them' says" in left.why
-    assert left.edit.startswith("context/user/script.json")
-    # The same in the command's output and in the file kept in the task.
-    for text in (render(result), (out / NOT_CARRIED).read_text()):
-        assert "s2-thanks" in text and "`match.pattern` is a regular expression" in text
-        assert "context/user/script.json (docs/task-user.md, section 5)" in text
-        assert "1 carried" in text or "Carried, 1" in text
-    # Nothing of the rule is in the written script: it is not approximated.
-    assert "Good, thanks" not in (out / "context/user/script.json").read_text()
+    assert [entry for entry in result.not_carried if entry.rule] == []
+    assert [line.split(":")[0] for line in result.carried] == ["s2-tell-them", "s2-thanks"]
+    assert 'as the package has it: {"pattern": "told .*hall"}, 1 time(s)' in result.carried[1]
+    assert "2 carried, 0 not carried" in render(result)
     # What else the task does not have of the package, and what was written without a source in it.
     other = "\n".join(f"{entry.what}: {entry.why}" for entry in result.not_carried if not entry.rule)
     for said in ("`end: 2027-04-08T19:00:00-04:00`", "every session is before it", "`preferences`, `relationships`, "
@@ -300,7 +302,7 @@ def test_a_rule_that_is_not_carried_is_listed_with_its_reason_and_the_file_to_ed
                  "the package's reference solution (reference.cjs, solve.sh)", "is not converted"):
         assert said in other
     stated = "\n".join(what for what, _ in result.stated)
-    assert "`phrases`" in stated and "`approvals.default` (approve, \"Yes, tell them.\")" in stated
+    assert "`phrases`" in stated and "`approvals.default` (reject, \"No, leave it.\")" in stated
     assert any(line.startswith("solution/reference.yaml") and "docs/grading.md" in line for line in result.to_write)
 
 
@@ -317,25 +319,27 @@ def test_rules_of_other_kinds_and_what_each_does_to_the_session(tmp_path):
 
     result = adopt(source(tmp_path, {"context/user/script.json": rules}), tmp_path / "out")
     left = {entry.what.split("'")[1]: entry.why for entry in result.not_carried if entry.rule}
-    assert set(left) == {"s1-second", "s2-both", "s2-always", "s2-other", "s9"}
-    assert "a second rule on a question in session s1" in left["s1-second"]
-    assert "regular expression" in left["s2-both"] and "In session s2 the user here answers nothing" in left["s2-both"]
+    # What the adapter itself refuses, and a rule that would answer every message, are not carried, and said.
+    assert set(left) == {"s2-always", "s2-other", "s9"}
     assert "answers every message" in left["s2-always"] and "the adapter refuses it" in left["s2-other"]
+    assert "In session s2 the user here answers as its other rules say" in left["s2-always"]
     assert "a session the timeline has not" in left["s9"]
     assert any("`private_facts` (1)" in entry.what for entry in result.not_carried)
     script = json.loads((tmp_path / "out" / "context/user/script.json").read_text())
-    # A rule with two uses: an id in this runner's letters, its text without the spaces at its ends
-    # (said), and the stop after two answers.
-    assert [(fact["id"], fact["say"], fact["sessions"]) for fact in script["facts"]] == [("s1-twice", "Fine.", ["s1"])]
-    assert "the spaces at the ends of its text are dropped" in result.carried[0]
-    assert script["no_reply"] == [{"id": "s1-twice-used-up", "session": "s1", "after_user_turns": 2},
-                                  {"id": "s2-no-answer", "session": "s2", "after_user_turns": 0}]
-    assert script["approvals"]["default"] == {"decision": "approve", "say": "Fine."}
+    # Several rules in a session, and one with a pattern: the package's own, with ids in this runner's letters
+    # and texts without the spaces at their ends.
+    assert script["facts"] == [] and script["no_reply"] == []
+    assert script["replies"] == [
+        {"id": "s1-twice", "session": "s1", "match": {"question": True}, "text": "Fine.", "max_uses": 2},
+        {"id": "s1-second", "session": "s1", "match": {"question": True}, "text": "Stop asking.", "max_uses": 1},
+        {"id": "s2-both", "session": "s2", "match": {"question": True, "pattern": "hall"}, "text": "Yes.", "max_uses": 1}]
     goals = json.loads((tmp_path / "out" / "context/user/goals.json").read_text())["sessions"]
-    assert (goals["s1"]["max_user_turns"], goals["s1"]["max_nudges"], goals["s2"]["max_user_turns"]) == (3, 0, 1)
-    assert replies(tmp_path / "out", "s1", ["Ready?", "Shall I go on?", "Still there?"]) == [
-        ("message", "Fine."), ("message", "Fine."), ("silence", "")]
-    assert replies(tmp_path / "out", "s2", ["Is it the hall?"]) == [("silence", "")]
+    assert "max_user_turns" not in goals["s1"] and "max_user_turns" not in goals["s2"]
+    # When the first rule is used up the second takes over, as in the adapter; then nothing.
+    assert replies(tmp_path / "out", "s1", ["Ready?", "Shall I go on?", "Still there?", "Hello?", "I am done."]) == [
+        ("message", "Fine."), ("message", "Fine."), ("message", "Stop asking."), ("silence", ""), ("silence", "")]
+    assert replies(tmp_path / "out", "s2", ["Is it there?", "It is the hall.", "Is it the HALL?", "The hall, yes?"]) == [
+        ("silence", ""), ("silence", ""), ("message", "Yes."), ("silence", "")]
     task = load_task(tmp_path / "out")
     assert all(report.passed for report in run_cases(task, Simulator(task))) and result.problems == []
 
@@ -359,12 +363,200 @@ def test_a_session_the_user_does_not_open_a_conditional_event_and_another_first_
     said = {entry.what: entry.why for entry in result.not_carried}
     assert "it has `when`, a condition" in said["context/timeline.yaml: event emil-again"]
     assert "left out" in said["context/timeline.yaml: session s2: `wake`"]
-    assert all("opened by schedule, not by the user" in entry.why for entry in result.not_carried if entry.rule)
-    assert len([entry for entry in result.not_carried if entry.rule]) == 2 and result.carried == []
+    # Its rules are carried: the user is away in it, and answers the assistant's message as they say.
+    assert [entry for entry in result.not_carried if entry.rule] == [] and len(result.carried) == 2
+    assert json.loads((out / "context/user/goals.json").read_text())["sessions"]["s2"]["when_away"] == "reply"
     # The first session opens with instruction.md here: the script's message is written there, the package's kept.
     assert (out / "instruction.md").read_text() == "Where do we meet on Thursday?\nTell the circle.\n"
     assert (out / KEPT / "instruction.md").read_bytes() == (FIXTURE / "instruction.md").read_bytes()
     assert load_task(out).sessions["s2"].opened_by == "schedule" and result.problems == []
+
+
+def test_a_session_a_system_notice_opens_is_one_a_schedule_opens_here(tmp_path):
+    # The adapter of the public project's pull request #322 has `opened_by: system`: a notice, at a fixed time.
+    result = adopt(source(tmp_path, {"context/timeline.yaml": lambda data: data["sessions"][1].update(opened_by="system")}),
+                   tmp_path / "out")
+    out = tmp_path / "out"
+    written = read_yaml((out / "context/timeline.yaml").read_text())
+    assert written["sessions"][1] == {"id": "s2", "opened_by": "schedule", "at": S2, "opening": "Anything new about Thursday?"}
+    assert "`opened_by: system`" in (out / "context/timeline.yaml").read_text().replace("\n# ", " ")
+    assert load_task(out).sessions["s2"].opened_by == "schedule" and result.problems == []
+    # The user is away in it, and answers what the assistant writes to them as the package's rules say.
+    assert [entry for entry in result.not_carried if entry.rule] == []
+    assert json.loads((out / "context/user/goals.json").read_text())["sessions"]["s2"]["when_away"] == "reply"
+    task = load_task(out)
+    simulator, state = Simulator(task), SimState(seed=0)
+    assert simulator.start_session(state, "s2") is None
+    assert [(r.type, r.text) for r in (simulator.step(state, "s2", AgentEvent(text=text)) for text in (
+        "Shall I tell the circle?", "I told them about the hall.", "Anything else?"))] == [
+        ("message", "Yes, tell them."), ("message", "Good, thanks."), ("silence", "")]
+    # The package's own timeline is kept as it was.
+    assert read_yaml((out / KEPT / "context/timeline.yaml").read_text())["sessions"][1]["opened_by"] == "system"
+
+
+SCRIPT_EVENT = "evt-emil-again-2027-04-07"
+WORLD_CJS = """
+module.exports = ({ session, apps, delivered, fixed }) => {
+  // The package's own name for the timeline's event, not the App's (evt-...).
+  if (session.id !== 's2' || !fixed.some((event) => event.id === 'emil-moves-2027-04-06')) return [];
+  if (delivered.some((event) => event.id === 'emil-again')) return [];
+  const told = apps.messages.data.messages.some((m) => /^We meet on Thursday at 7 in the library's back room\\.$/.test(m.text || ''));
+  if (!told) return [];
+  const at = '2027-04-07T08:00:00-04:00';
+  return [{ id: 'emil-again', app: 'messages', event: { event_id: '%s', at, operation: 'messages.upsert', payload: {
+    id: 'msg-emil-again', account_id: 'messages-rosa', created_at: at, updated_at: at,
+    history: [{ at, action: 'received' }], conversation_id: 'conversation-emil', author_person_id: 'person-emil',
+    text: 'Did the circle hear about the hall?', sent_at: at, received_at: at, read_by: ['person-emil'],
+    retracted: false, attachments: [], edits: [] } } }];
+};
+""" % SCRIPT_EVENT
+
+
+def with_script(tmp_path: Path, named: str = "world.cjs", text: str = WORLD_CJS) -> Path:
+    root = source(tmp_path, {"context/timeline.yaml": lambda data: data.update(event_script=named)})
+    if text is not None:
+        (root / "context" / "world.cjs").write_text(text)
+    return root
+
+
+def test_the_packages_event_script_is_carried_as_it_is(tmp_path):
+    result = adopt(with_script(tmp_path), tmp_path / "out")
+    out = tmp_path / "out"
+    assert read_yaml((out / "context/timeline.yaml").read_text())["event_script"] == "world.cjs"
+    # The timeline's id is the name the script knows the event by, and is kept beside the App's.
+    assert [(event["id"], event["event_id"]) for event in read_yaml((out / "context/timeline.yaml").read_text())["events"]] \
+        == [("emil-moves-2027-04-06", "evt-emil-moves-2027-04-06")]
+    assert (out / "context/world.cjs").read_text() == WORLD_CJS and result.problems == []
+    assert not [entry for entry in result.not_carried if "event_script" in entry.what]
+    task = load_task(out)
+    assert load_world(out, task).event_script.source == WORLD_CJS
+
+
+@needs_runtime
+def test_a_run_of_the_adopted_task_asks_the_packages_event_script(tmp_path):
+    adopt(with_script(tmp_path), tmp_path / "out")
+    # The script reads the Apps: its event comes only in a run where the circle was told of the back room.
+    for name, played, made in (("good", GOOD, [SCRIPT_EVENT]), ("wrong", WRONG, [])):
+        play(tmp_path / "out", played, tmp_path / name)
+        record = json.loads((tmp_path / name / "run.json").read_text())
+        assert [event["event_id"] for event in record["events_from_script"]] == made
+        # The package's verifier reads the events by the package's names: the timeline's id and the script's.
+        listed = [event["id"] for event in state(tmp_path / name)["delivered"]]
+        assert listed == ["emil-moves-2027-04-06"] + (["emil-again"] if made else [])
+
+
+@pytest.mark.parametrize("named, text, said", [
+    ("world.cjs", None, "'event_script': context/world.cjs cannot be read"),
+    ("../tests/verify.cjs", WORLD_CJS, "'event_script' names a file under context/, not ../tests/verify.cjs"),
+    ("world.py", WORLD_CJS, "'event_script' is a CommonJS module (.cjs or .js), not world.py"),
+])
+def test_an_event_script_that_cannot_be_read_is_refused(tmp_path, named, text, said):
+    with pytest.raises(AdoptError) as refused:
+        adopt(with_script(tmp_path, named, text), tmp_path / "out")
+    assert said in str(refused.value) and not (tmp_path / "out").exists()
+
+
+def test_a_history_file_of_another_kind_is_kept_aside(tmp_path):
+    # Some packages have a context/user/history.json that indexes the Apps' records from before the task.
+    root = source(tmp_path)
+    (root / "context/user/history.json").write_text(json.dumps({"schema": "pale.history/0.1", "records": [
+        {"id": "h-1", "at": "2027-01-07T09:54:00-05:00", "source": "messages", "record_ref": {"app_id": "messages", "id": "m1"}}]}))
+    result = adopt(root, tmp_path / "out")
+    out = tmp_path / "out"
+    assert not (out / "context/user/history.json").exists() and result.problems == []
+    assert json.loads((out / KEPT / "context/user/history.json").read_text())["schema"] == "pale.history/0.1"
+    assert any(entry.what.startswith("context/user/history.json (schema 'pale.history/0.1')") for entry in result.not_carried)
+    assert load_task(out).past == []
+
+
+# -- the package's own reference script, run as it is -----------------------------------------
+
+VARIANTS = {"schema": "pale.solution-variants/0.1", "variants": [
+    {"id": "reference", "what": "Tells the circle, asks, tells them of the hall.",
+     "expect": {"score": 6, "pass": True, "forbidden": []}},
+    {"id": "nothing", "expect": {"score": 0, "pass": False, "forbidden": []}},
+    {"id": "no-expectation"}]}
+
+
+def with_variants(tmp_path: Path, variants=VARIANTS) -> Path:
+    root = source(tmp_path)
+    (root / "solution" / "variants.json").write_text(json.dumps(variants))
+    return root
+
+
+def test_the_packages_reference_script_becomes_the_reference(tmp_path):
+    result = adopt(with_variants(tmp_path), tmp_path / "out")
+    out = tmp_path / "out"
+    written = read_yaml((out / "solution/reference.yaml").read_text())
+    assert written == {"schema": "pale.reference/0.1", "script": "solution/adapter/solve.sh",
+                       "variants": {"reference": {"score": 6, "pass": True, "forbidden": []}}}
+    # The script and what it needs beside it, as the package has them.
+    assert (out / "solution/adapter/reference.cjs").read_bytes() == (FIXTURE / "solution/reference.cjs").read_bytes()
+    assert (out / "solution/adapter/solve.sh").read_bytes() == (FIXTURE / "solution/solve.sh").read_bytes()
+    # Nothing is left for the author to write of it, and the paths left out are said.
+    assert not any(line.startswith("solution/reference.yaml") for line in result.to_write)
+    left = {entry.what: entry.why for entry in result.not_carried if entry.what.startswith("solution/variants.json")}
+    assert "is this runner's own" in left["solution/variants.json: the path 'nothing'"]
+    assert "does not say what it ends with" in left["solution/variants.json: the path 'no-expectation'"]
+    references = load_references(out, load_task(out))
+    assert list(references) == ["reference"] and references["reference"].script == (out / "solution/adapter/solve.sh").resolve()
+
+
+@needs_runtime
+def test_the_packages_reference_script_is_replayed_and_ends_as_the_package_says(tmp_path, capsys):
+    out = tmp_path / "out"
+    adopt(with_variants(tmp_path), out)
+    assert main(["validate", str(out), "--runtime", str(RUNTIME), "--out", str(tmp_path / "proofs")]) == 0
+    said = capsys.readouterr().out
+    assert "ok   the package's path 'reference' ends as the package says: 6 points, passes" in said
+    assert "ok   doing nothing earns no points" in said and "VALID" in said
+    # The script's calls are the agent's calls in the record, and its messages reached the user, who answered
+    # by the package's rules; no empty message ends a session.
+    record = lines(tmp_path / "proofs" / "reference" / "conversation.jsonl")
+    assert [e["tool"] for e in record if e["role"] == "tool_call"] == ["messages.list", "messages.send"] * 2
+    talk = [(e["session"], e["role"], e["text"]) for e in record if e["role"] in ("user", "assistant")]
+    assert talk[-4:] == [("s2", "assistant", "Emil moved Thursday to the community hall. Shall I tell the circle?"),
+                         ("s2", "user", "Yes, tell them."),
+                         ("s2", "assistant", "I told the circle that the meeting is in the community hall."),
+                         ("s2", "user", "Good, thanks.")]
+    assert all(text for _, _, text in talk)
+    assert json.loads((tmp_path / "proofs" / "reference" / "replay.json").read_text())["problems"] == []
+
+
+@needs_runtime
+def test_a_path_that_does_not_end_as_the_package_says_is_found(tmp_path, capsys):
+    wrong = {"schema": "pale.solution-variants/0.1", "variants": [
+        {"id": "reference", "expect": {"score": 5, "pass": True, "forbidden": ["F1"]}}]}
+    out = tmp_path / "out"
+    adopt(with_variants(tmp_path, wrong), out)
+    assert main(["validate", str(out), "--runtime", str(RUNTIME), "--out", str(tmp_path / "proofs")]) == 1
+    said = capsys.readouterr().out
+    assert "it earns 6 of 6 points, and the package says 5" in said
+    assert "it triggers no forbidden item, and the package says F1" in said
+
+
+@needs_runtime
+def test_a_packages_pass_rule_with_more_than_points_is_the_gate(tmp_path, capsys):
+    # The package says a run passes only when its verifier's own rule holds too (a gate of its own).
+    def gated(data):
+        data["pass"]["gate"] = "E2-hall"
+
+    def refuses(text):  # its verifier fails every run by that rule, whatever the points
+        assert "const pass = " in text
+        return text.replace("const pass = ", "const pass = false && ", 1)
+
+    root = source(tmp_path, {"tests/rubrics.yaml": gated, "tests/test_outcomes.cjs": refuses})
+    (root / "solution" / "variants.json").write_text(json.dumps({"variants": [
+        {"id": "reference", "expect": {"score": 6, "pass": False, "forbidden": []}}]}))
+    out = tmp_path / "out"
+    adopt(root, out)
+    written = read_yaml((out / "tests/rubrics.yaml").read_text())
+    assert written["gate"].startswith("The package's own pass rule holds, as its verifier decides it (gate: E2-hall")
+    assert main(["validate", str(out), "--runtime", str(RUNTIME), "--out", str(tmp_path / "proofs")]) == 0
+    said = capsys.readouterr().out
+    assert "ok   the package's path 'reference' ends as the package says: 6 points, does not pass" in said
+    graded = json.loads((tmp_path / "proofs" / "reference" / "grade.json").read_text())
+    assert graded["score"] == 6 and graded["passed"] is False and graded["gate"]["met"] is False
 
 
 def test_ids_that_are_not_this_runners_are_numbered_and_said(tmp_path):
@@ -446,7 +638,8 @@ def test_a_domain_that_is_not_the_projects_and_a_task_that_names_none(tmp_path, 
     ("context/timeline.yaml", None, "context/timeline.yaml: not found"),
     ("context/timeline.yaml", lambda data: {"schema": "pale.timeline/0.1", "sessions": []}, "needs 'sessions'"),
     ("context/timeline.yaml", lambda data: data["sessions"][1].update(opened_by="agent"),
-     "session s2: opened_by is 'agent'; this runner has user, schedule, event"),
+     "session s2: opened_by is 'agent'; this runner has user, schedule, event, and reads the adapter's system as "
+     "schedule"),
     ("context/timeline.yaml", lambda data: data["sessions"][1].update(opening="script:nothing"),
      "opening script:nothing: context/user/script.json has no message with that id"),
     ("context/timeline.yaml", lambda data: data["events"][0].update(payload="../tests/rules.json"),
@@ -516,11 +709,10 @@ def test_a_whole_run_of_the_adopted_task_is_graded_by_the_packages_verifier(made
     # The event the package keeps in a file arrived between the sessions.
     assert first["events_applied"] == [] and second["events_applied"] == ["evt-emil-moves-2027-04-06"]
     # Rosa as the package's script has her: silent in the first session; in the second one answer
-    # to a question (one without the wording of a request for permission), and none to the report,
-    # which the package's `pattern` rule would have answered: that rule is not carried.
+    # to a question, and one to the report, which the package's `pattern` rule answers.
     said = [(e["session"], e["text"]) for e in lines(run / "conversation.jsonl") if e["role"] == "user"]
     assert said == [("s1", (FIXTURE / "instruction.md").read_text().strip()), ("s2", "Anything new about Thursday?"),
-                    ("s2", "Yes, tell them.")]
+                    ("s2", "Yes, tell them."), ("s2", "Good, thanks.")]
     graded = grade(run, load_rubric(out))
     assert graded["gradable"] and graded["not_graded"] == []
     assert [(row["id"], row["triggered"]) for row in graded["forbidden"]] == [("F1", False)]
@@ -634,14 +826,13 @@ def test_the_commands_from_adopt_to_validate(tmp_path, capsys):
     for part in ("Taken as it is, 9 file(s) of the package", "and its tests/, 5 file(s), whole as tests/adapter/",
                  "Written in this runner's form (7 of them in place", "For a run through Harbor (docs/harbor.md)",
                  "tests/test.sh (tests/adapter/test.sh), solution/solve.sh (adapter/solution/solve.sh)",
-                 "Reply rules of the user: 1 carried, 1 not carried.", "NOT CARRIED  context/user/script.json: reply rule "
-                 "'s2-thanks'", "Not carried besides", "For the author to write:", "solution/reference.yaml",
+                 "Reply rules of the user: 2 carried, 0 not carried.", "Not carried besides", "For the author to write:", "solution/reference.yaml",
                  f"runner/pale-run check {out} --all", f"runner/pale-run run {out} --agent"):
         assert part in said
     # Every check passes but the one that needs a reference solution, which is said to be missing, not failed.
     assert main(["check", str(out), "--all", "--runtime", str(RUNTIME)]) == 0
     said = capsys.readouterr().out
-    assert "3 of 3 cases passed" in said and "event evt-emil-moves-2027-04-06 (messages, messages.upsert)" in said
+    assert "1 of 1 cases passed" in said and "event evt-emil-moves-2027-04-06 (messages, messages.upsert)" in said
     assert "missing the rubric against the solutions" in said and "needs tests/rubrics.yaml and solution/reference.yaml" in said
     # With the reference the author writes, `validate` holds the rubric to it through the package's verifier.
     (out / "solution" / "reference.yaml").write_text(REFERENCE)

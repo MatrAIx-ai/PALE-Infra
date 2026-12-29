@@ -18,7 +18,7 @@ Every file of the task is copied unchanged. The files below are then written in 
 
 | File | From what |
 | :--- | :--- |
-| `context/timeline.yaml` | The package's sessions, times and events. `opening: instruction.md` and `opening: script:<id>` become the opening itself; an event's `payload: <file>` becomes the event, in the file ([task-world.md](task-world.md)) |
+| `context/timeline.yaml` | The package's sessions, times and events. `opening: instruction.md` and `opening: script:<id>` become the opening itself; an event's `payload: <file>` becomes the event, in the file ([task-world.md](task-world.md)). Where the timeline's `id` of an event is another than the event's own `event_id`, it is kept beside it as `id`: the package's script and verifier know the event by that name. Of the adapter of the public pull request #322: a session with `opened_by: system` is written `opened_by: schedule` (the notice is the opening, the user is away), and `event_script` is carried as it is, since this runner asks the same script with the same contract |
 | `context/user/persona.json` | `name`, `person_id`; `background` and `communication` as the summary; as examples, what the package has the person say (the openings and the replies). The two phrases this runner requires are stock wording |
 | `context/user/goals.json` | For each session, every goal's `summary`, and the words of the package's `no_reply` for that session; the session's limits |
 | `context/user/script.json` | The reply rules that have an equal here (below), and silence where the package's user does not answer |
@@ -35,28 +35,49 @@ The verifier is run in a copy of `tests/adapter/`, among the package's own files
 
 ## Reply rules
 
-The adapter tries a session's rules on each message of the agent; the first that matches and has uses left answers with its text, and with none the user does not answer. A rule is carried only where this runner's rules-only user then does the same, to the word ([task-user.md](task-user.md), sections 5 and 6):
+The adapter tries a session's rules on each message of the agent; the first that matches and has uses left answers with its text, and with none the user does not answer. Here the user does the same, to the word ([task-user.md](task-user.md), sections 5 and 6):
 
 - **A session with no rule.** The user answers nothing. Here: `no_reply` from the first turn, which code holds whoever plays the user.
 - **A rule that matches `question` alone.** Its text to every message with a question mark, `max_uses` times, then no answer. Here: a fact whose cue is the question mark and whose fixed wording is the text, `no_reply` after `max_uses` answers, and `max_nudges: 0`. The cue is in every question the rules-only reader finds, so neither the approval default nor the persona's "I don't know" answers in its place.
 
-Not carried, and listed with this reason in the output and in `adapter/NOT-CARRIED.md`:
+- **Every other session: the package's rules as they are.** A rule with a `pattern`, several rules in one session, and the rules of a session a system notice opens are written as this runner's fixed replies (`replies` in `script.json`, [task-user.md](task-user.md) section 5.9): the same `match`, text and `max_uses`, in the package's order, with the adapter's meaning. In a session a notice opens the user is away and answers because the task says so (`when_away: reply`).
 
-- **A rule with `pattern`.** It is a regular expression on the whole message. Rules here match the author's cue words, and no rule answers the words of a whole message with one fixed line and nothing else.
-- **A second rule on a question in one session**, and a rule in a session the user does not open.
+A pattern is read by Python's `re` here and by JavaScript in the adapter, with ASCII classes and whatever the case on both sides. The 29 patterns of nine packages built on the adapter were tried on 3,041 texts from those packages in both, and gave the same answer every time. A pattern that Python does not read is not carried, and is said.
 
-Nothing of a rule that is not carried is written. In its session the user answers as the carried rule says, or not at all.
+Not carried, and listed with its reason in the output and in `adapter/NOT-CARRIED.md`: a rule the adapter itself refuses (no text, a `match` of another kind), and a rule with neither `question` nor `pattern`, which would answer every message.
+
+## The reference solution
+
+A package's reference is a script, run once for each session (`solve.sh SESSION`), that reaches the Apps and the chat through the adapter's library, as the evaluated agent does. It is not rewritten. `adopt` keeps the package's `solution/` whole as `solution/adapter/` and writes `solution/reference.yaml`, which names the script and each of its paths with what the package says the path ends with:
+
+```yaml
+schema: pale.reference/0.1
+script: solution/adapter/solve.sh
+variants:
+  reference: {score: 20, pass: true, forbidden: []}
+  no-letter: {score: 8, pass: false, forbidden: [F2]}
+```
+
+`pale-run validate` then replays every path and holds each to those numbers; `pale-run replay` and Harbor's oracle replay the reference.
+
+- **How the script runs here.** Where the adapter gives it `lib.cjs` (found through `PALE_TASK_DIR`), this runner gives it a file of that name whose one function, `withConns('agent', ...)`, sends every call to the runner. A tool call is made as the agent's and recorded; `chat.send` is the agent's message to the user, answered by the task's user (the package's reply rules); `chat.history` is the conversation so far. The script decides when a session's work is over by ending, as in the adapter: a message the user does not answer does not end the session.
+- **What it must not need.** Anything else of the adapter's library, or the Infra role (`withConns('infra', ...)`): a reference has what the agent has. A script that asks for more stops with that said.
+- **A pass rule with more than points.** Where the package's `pass` has more than `min_score` and `no_forbidden` (a gate of its own, a judge that must have answered), the rubric here has a `gate` ([grading.md](grading.md)): the run passes only if the package's verifier says so too.
+- **What a package's image installs.** A run through Harbor here uses this repository's image, not the package's `environment/Dockerfile`. A program the package installs there for its reference script or its verifier (one package reads a PDF with `pdftotext`) has to be on the machine, or in the image, as well.
+- **A verifier that asks a model.** Some packages' verifiers judge an item with a model of their own, set through their own variables (a key, a command, a file of recorded answers). The verifier is run with this process's environment, so those variables are given as the package's README says; this runner's `--judge` is for its own judged items and does not reach them. Without what the verifier needs, its items are not graded and the validation says which.
+- **The path named `nothing`** is not replayed from the package: the run in which the agent does nothing is this runner's own, in every validation.
 
 ## What else is not carried
 
-- **The reference solution.** The package's is a script against the adapter's own library. `validate` needs `solution/reference.yaml`, and each other path as an accepted approach or a control, written by the author ([grading.md](grading.md), "Reference solutions"). Until then `check --all` says that part is missing; its other three parts pass.
+- **A reference solution without stated outcomes.** A package's reference is a script; it is run here as it is (above). That needs `solution/solve.sh` and a `solution/variants.json` whose paths each say what they end with (`expect: {score, pass, forbidden}`). Without them nothing is made up: `validate` waits for a `solution/reference.yaml` the author writes ([grading.md](grading.md), "Reference solutions").
 - **`end` of the timeline.** In the package it is an instant; here `end` holds early endings. It is not stated, and a run ends with its last session. The verifier holds its cutoffs to its own rubric.
 - **A conditional event** (`when`, `condition`), which the adapter does not run either: left out and listed.
+- **Files of a package's own making that this runner reads otherwise.** A `context/user/history.json` that is not conversations from before the task (some packages keep an index of the Apps' earlier records there), keys of `environment/workspace/meta.json` and of `context/permissions.yaml` that this runner does not read, and goals in a schema of the package's own: each is kept under `adapter/`, left out of the task or taken as plain text, and listed. A persona with no person's id is given one made from the name, which is said.
 - **Fields with no place here**: the persona's `relationships`, `preferences`, `timezone`; the goals' `depends_on`, `changes_when`, `complete_when`; the rubric's `cutoff`, `partial`, `note` (the verifier still reads those in its `rubrics.json`).
 - **Harbor's settings in a `task.toml` table written inline**, or one whose `env` is on one line. `adopt` adds under a table's own heading and nowhere else; it names what is missing, and `lifepack check` does too.
 - **A verifier that writes no `outcome.json`.** The checks read each item from that file (`forbidden.<id>.triggered`, `expected.<id>.points`). It is the public example's convention, not a standard. With another verifier every item is left ungraded and the grade says why; `tests/test_outcomes.py` is then written by hand.
 
-`adopt` refuses, with nothing written, a task it cannot read as the adapter's: a timeline that does not parse, a session opened by something other than `user`, `schedule` or `event`, an event whose file is missing or has another time, a rubric whose pass rule lets a forbidden item through.
+`adopt` refuses, with nothing written, a task it cannot read as the adapter's: a timeline that does not parse, a session opened by something other than `user`, `system`, `schedule` or `event`, an event whose file is missing or has another time, an `event_script` that is not a `.cjs` or `.js` file under `context/`, a rubric whose pass rule lets a forbidden item through.
 
 ## Where a run here is not a run of the adapter
 
