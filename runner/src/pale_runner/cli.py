@@ -289,10 +289,20 @@ def cmd_check(args: argparse.Namespace) -> int:
             if spec.publishers:
                 print("  publishers through Messaging: " + ", ".join(p["app_id"] for p in spec.publishers))
             world.open_agent()
-            print("  the agent may call: " + ", ".join(tool["name"] for tool in world.agent_tools()))
+            # Of an App the agent has only the window of (`screen`, `tools: false`), it has no tools.
+            only_seen = spec.screen.without_tools if spec.screen else []
+            agent_has = [tool for tool in world.agent_tools() if tool["app"] not in only_seen]
+            print("  the agent may call: " + ", ".join(tool["name"] for tool in agent_has))
             notes = author_notes(task, spec, world.agent_tools()) + (
                 rubric_notes(rubric, may_not_be_held(list(task.sessions), spec.endings, spec.gates)) if rubric else [])
-            reference_tools = list(world.agent_tools())
+            reference_tools = list(agent_has)
+            if spec.screen:
+                from pale_runner.screen import definitions, find_browser
+                reference_tools.extend(definitions(spec.screen.apps))
+                print("  the agent's screen has a window for: " + ", ".join(
+                    app + (" (the window only, not its tools)" if app in only_seen else "") for app in spec.screen.apps))
+                # A run needs it, so a missing browser is said here and not in the middle of one.
+                print(f"  the screen's browser on this machine: {find_browser(world.node)}")
             if spec.wakeups and spec.wakeups.manage:
                 from pale_runner.wakeups import MANAGEMENT
                 reference_tools.extend(MANAGEMENT.values())

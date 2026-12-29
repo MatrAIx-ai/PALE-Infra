@@ -1,6 +1,6 @@
 # What a task can ask of the platform
 
-Task authors collected what their proposals need from the platform, as opposed to from one App, in [issue #135](https://github.com/MatrAIx-ai/Personal-Agents-Last-Exam/issues/135) of the public repository. This page answers it row by row: what is here in version 0.3.4, what the author writes to have it, where the contract is written down, and what is not here. For an App that lacks an operation, see the App's own issue there.
+Task authors collected what their proposals need from the platform, as opposed to from one App, in [issue #135](https://github.com/MatrAIx-ai/Personal-Agents-Last-Exam/issues/135) of the public repository. This page answers it row by row: what is here in version 0.3.5, what the author writes to have it, where the contract is written down, and what is not here. For an App that lacks an operation, see the App's own issue there.
 
 "Here" means built, with tests on the real runtime. How far each part has been run with models is in [STATUS.md](../STATUS.md).
 
@@ -35,6 +35,7 @@ Task authors collected what their proposals need from the platform, as opposed t
 | A reply of another person that targets the request the agent actually made, none when no request stands, and one bound to the request it was queued for when a request is cancelled and made again (#151, #152, #153) | `reactions` with `{result.id}` in the payload and `unless` on the reaction itself ([task-world.md](task-world.md)) |
 | A hint injected in the sessions the author chooses | `sessions` in `tests/hints.md` |
 | A script of the task's own that reads the saved state and makes the events before the next session (#310) | `event_script` |
+| A built-in tool that works an App through its screen, with its calls and the App requests they caused in the verifier's file (#381) | `screen` in the timeline ([screen.md](screen.md)) |
 | Search over several hundred conversations, newest first, with paging (#258, #259) | `--memory search` |
 
 ## Not here
@@ -43,7 +44,6 @@ Task authors collected what their proposals need from the platform, as opposed t
 - Another person played by a model, turn by turn. Other people answer in the author's words, on the paths the author wrote.
 - Several accounts of one App in a task, and delivery of what the agent sends into another person's account.
 - An App that is not in the runtime's registry, shipped by the task.
-- A tool that works an App through its screen, and its calls in the record.
 - An event script asked inside a session.
 
-The last four are asked for in open pull requests against the public project's adapter. They touch what an App and the runtime are, so they are for the environment and infrastructure leads to settle together, not for this repository alone.
+The last three are asked for in open pull requests against the public project's adapter. They touch what an App and the runtime are, so they are for the environment and infrastructure leads to settle together, not for this repository alone.

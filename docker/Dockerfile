@@ -42,6 +42,18 @@ RUN [ -z "$AGENTS" ] || ./docker/agents.sh $AGENTS
 ARG HARBOR_AGENTS=""
 RUN [ -z "$HARBOR_AGENTS" ] || ./docker/harbor-agents.sh $HARBOR_AGENTS
 
+# A browser, when asked for, for tasks that give the agent a screen (docs/screen.md):
+#
+#     docker build -f docker/Dockerfile --build-arg SCREEN=1 -t pale-world .
+#
+# Chromium's own sandbox cannot start in a container without more rights than a run is given, so the
+# screen runs it without: the boundary of a run is the container's.
+ARG SCREEN=""
+RUN [ -z "$SCREEN" ] || (apt-get update \
+ && apt-get install -y --no-install-recommends chromium fonts-liberation \
+ && rm -rf /var/lib/apt/lists/*)
+ENV PALE_BROWSER_NO_SANDBOX=1
+
 ENV PALE_RUNTIME=/pale/.upstream/runtime \
     PATH=/pale/runner:/pale/user-sim:$PATH
 CMD ["bash"]

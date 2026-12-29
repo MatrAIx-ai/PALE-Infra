@@ -54,6 +54,8 @@ from pale_user.schema import FormatError, UserTask
 from pale_runner.course import Change, Ending, Gate, read_changes, read_endings, read_gates
 from pale_runner.due import KEY as DUE, DueRule, read_due, waiting
 from pale_runner.event_script import KEY as EVENT_SCRIPT, EventScript, read_event_script
+from pale_runner.event_script import _ID as NAME_PATTERN
+from pale_runner.screen import KEY as SCREEN, ScreenRules, read_screen
 from pale_runner.reactions import (Condition, Interjection, Reaction, Reactor, check_follows, read_conditions,
                                    read_interjections, read_reactions)
 from pale_runner.arrivals import ObservationRules, read_observe
@@ -62,6 +64,7 @@ from pale_runner.world import NOT_THE_APPS_REFUSAL, World, instant
 
 TIMELINE = "context/timeline.yaml"
 IF_REJECTED, SKIP = "if_rejected", "skip"  # an event's own word for what happens when the App refuses it
+NAME = "id"  # an event's second name, which the task's script and verifier are told in place of its event_id
 PUBLISHER_KEYS = ("app_id", "account_id", "owner_person_id", "package_root", "contribution_ref", "allowed_recipients")
 
 
@@ -78,6 +81,8 @@ class WorldEvent:
     # `if_rejected: skip`: when the App refuses the event, it has not happened and the run goes on.
     # None: a refused event stops the run. (): any refusal of the App's own. Else the statuses named.
     skip_if_refused: Optional[Tuple[str, ...]] = None
+    # `id`: what the task's script and its verifier know the event by, where that is not its event_id.
+    name: Optional[str] = None
 
     @property
     def at(self) -> str:
@@ -186,6 +191,8 @@ class WorldSpec:
     # of one task are still equal.
     workspace: Dict[str, Any] = field(default_factory=dict, compare=False)
     observation: Optional[ObservationRules] = None
+    # The Apps that have a window on the agent's screen, and whether it has their tools beside (screen.py).
+    screen: Optional[ScreenRules] = None
 
     def conditions(self) -> List[Tuple[str, Condition]]:
         """Every condition on a call of the agent, with where it is written."""
@@ -579,6 +586,7 @@ def load_world(root: Any, task: UserTask) -> WorldSpec:
 
     events: List[Timed] = []
     seen = set()
+    named: set = set()
     listed = raw.get("events") or []
     if not isinstance(listed, list):
         problems.append(f"{path}: 'events' is a list")
@@ -599,7 +607,7 @@ def load_world(root: Any, task: UserTask) -> WorldSpec:
             continue
         # A message through Messaging is published by another App's own module,
         # which the runner does not hold back; only an event Infra applies can be conditional.
-        conditional = () if published else ("only_if", "unless", IF_REJECTED)
+        conditional = () if published else ("only_if", "unless", IF_REJECTED, NAME)
         unknown = sorted(set(item) - set(keys) - set(conditional))
         if unknown:
             problems.append(f"{where}: unknown keys {unknown}")
@@ -614,6 +622,14 @@ def load_world(root: Any, task: UserTask) -> WorldSpec:
         if item["event_id"] in seen:
             problems.append(f"{where}: event_id '{item['event_id']}' is used twice")
         seen.add(item["event_id"])
+        if NAME in item:
+            # A second name, for a task whose script or verifier knows its events by another than the App's.
+            if not isinstance(item[NAME], str) or not NAME_PATTERN.match(item[NAME]):
+                problems.append(f"{where}: '{NAME}' is a short name of letters, digits, '.', '_' and '-'")
+            elif item[NAME] in named:
+                problems.append(f"{where}: {NAME} '{item[NAME]}' is used twice")
+            else:
+                named.add(item[NAME])
         body = "message" if published else "payload"
         if not isinstance(item[body], dict):
             problems.append(f"{where}: '{body}' is a mapping")
@@ -631,6 +647,7 @@ def load_world(root: Any, task: UserTask) -> WorldSpec:
                 unless=read_conditions(item["unless"], f"{where}: unless", list(task.sessions), problems)
                 if "unless" in item else (),
                 skip_if_refused=skip_on,
+                name=item[NAME] if isinstance(item.get(NAME), str) and item[NAME] != item["event_id"] else None,
             ))
     reactions = read_reactions(raw.get("reactions"), list(apps), list(task.sessions),
                                [ident for ident in seen if isinstance(ident, str)], str(path), problems)
@@ -650,6 +667,7 @@ def load_world(root: Any, task: UserTask) -> WorldSpec:
     endings = read_endings(raw.get("end"), list(task.sessions), taken + [c.id for c in changes], str(path), problems)
     event_script = read_event_script(root, raw.get(EVENT_SCRIPT), str(path), problems)
     due = read_due(raw.get(DUE), list(apps), str(path), problems)
+    screen = read_screen(raw.get(SCREEN), list(apps), str(path), problems)
     gates = read_gates(raw.get("sessions"), list(task.sessions), raw.get(EVENT_SCRIPT) is not None, str(path), problems)
     check_follows([(f"{path}: {where}", condition)
                    for where, condition in _conditions(events, reactions, interjections, changes, endings, gates)],
@@ -692,7 +710,8 @@ def load_world(root: Any, task: UserTask) -> WorldSpec:
         raise FormatError(problems)
     return WorldSpec(apps=apps, start=start, events=events, publishers=publishers, reactions=reactions,
                      wakeups=wakeups, interjections=interjections, changes=changes, endings=endings, gates=gates,
-                     event_script=event_script, due=due, workspace=workspace_info, observation=observation)
+                     event_script=event_script, due=due, workspace=workspace_info, observation=observation,
+                     screen=screen)
 
 
 def version_problems(spec: WorldSpec, versions: Dict[str, Any]) -> List[str]:
@@ -725,6 +744,10 @@ class Scheduler:
         # Events an App refused that the task lets it refuse (`if_rejected: skip`): they have not happened.
         self.skipped: List[Dict[str, Any]] = []
         self.from_script: List[Dict[str, str]] = []  # the events that script made, and before which session
+        # event_id -> the name the task's script and verifier know the event by, where it has another: the
+        # `id` the script returned it with, or the `id` the timeline gives it. They are told that name.
+        self.known_as: Dict[str, str] = {event.event_id: event.name for event in events
+                                         if isinstance(event, WorldEvent) and event.name}
         # What the agent has done, for events that depend on it.
         self.reactor = reactor or Reactor()
         self.left_out: List[Dict[str, str]] = []  # events whose condition did not hold at their time
@@ -746,15 +769,18 @@ class Scheduler:
         the session each applied event came before or happened in."""
         given = {
             **self._given(session, at, previous, start, said, of_session),
-            "fixed": [{"id": event.event_id, "at": event.at,
+            "fixed": [{"id": self.known_as.get(event.event_id, event.event_id), "at": event.at,
                        "app": event.publisher if isinstance(event, Delivery) else event.app}
                       for event in self.due_by(at)],
         }
-        used = self.applied + [event.event_id for event in self._pending] + [left["event_id"] for left in self.left_out]
+        used = self.applied + [event.event_id for event in self._pending] \
+            + [left["event_id"] for left in self.left_out] + list(self.known_as.values())
         clocks = [snapshot["virtual_now"] for snapshot in given["apps"].values()]
         made = script.events(given, list(self.world.apps), used, not_before=max(clocks, key=instant) if clocks else None)
         for event in made:
             self.add(event["app"], event["event"], reaction=False)
+            if event["id"] != event["event"]["event_id"]:
+                self.known_as[event["event"]["event_id"]] = event["id"]
             self.from_script.append({"id": event["id"], "event_id": event["event"]["event_id"], "app": event["app"],
                                      "at": event["event"]["at"], "before_session": session})
         return made
@@ -778,7 +804,9 @@ class Scheduler:
             "session": {"id": session, "at": at}, "previous": previous, "start": start,
             "apps": {app: self.world.snapshot(app)["snapshot"] for app in self.world.apps},
             "chat": {"messages": said},
-            "delivered": [{**event, "session": of_session.get(event["id"])} for event in self.delivered],
+            # Each by the name the script knows it by: the `id` it returned it with, as the adapter has it.
+            "delivered": [{**event, "id": self.known_as.get(event["id"], event["id"]),
+                           "session": of_session.get(event["id"])} for event in self.delivered],
         }
 
     def _falling_due(self) -> List[Tuple[Any, DueRule, Dict[str, Any], Dict[str, Any]]]:

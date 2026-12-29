@@ -25,6 +25,9 @@ DECISIONS = ("approve", "reject")
 CAPITALIZATION = ("lower", "sentence")
 CLOSING = ("phrase", "none")
 WHEN_AWAY = ("ignore", "reply")
+# How a fixed reply's `pattern` is read: whatever the case, and with \w, \d, \b for ASCII, as the
+# JavaScript of the public adapter reads them.
+REPLY_FLAGS = re.IGNORECASE | re.ASCII
 # What the person does when the assistant asks, in a later conversation, for a
 # fact they already told it.
 AGAIN_REPEAT = "repeat"  # tells it again
@@ -245,6 +248,30 @@ class NoReply:
 
 
 @dataclass(frozen=True)
+class Reply:
+    """An answer the task's script fixes: to a message of the assistant that
+    matches, the person writes `text`, word for word, at most `max_uses`
+    times. It is the reply rule of the public project's adapter
+    (`scripts/lifepack`), with its meaning: in a session that has such
+    rules they alone decide what the person answers. The first, in the
+    file's order, that matches and has uses left answers; with none the
+    person does not reply. `question`: the message has a question mark.
+    `pattern`: a regular expression found anywhere in it, whatever the case."""
+
+    id: str
+    session: str
+    question: bool
+    pattern: Optional[str]
+    text: str
+    max_uses: int
+
+    def matches(self, message: str) -> bool:
+        if self.question and "?" not in message:
+            return False
+        return self.pattern is None or re.search(self.pattern, message, REPLY_FLAGS) is not None
+
+
+@dataclass(frozen=True)
 class Past:
     """A conversation the user and the assistant had before the task's first
     session. It is not run: both sides start the task remembering it, or only
@@ -276,6 +303,7 @@ class UserTask:
     corrections: List[Correction] = field(default_factory=list)
     followups: List[Followup] = field(default_factory=list)
     no_reply: List[NoReply] = field(default_factory=list)
+    replies: List[Reply] = field(default_factory=list)  # answers the script fixes, session by session
     openings: List[Opening] = field(default_factory=list)
     looks: List[Look] = field(default_factory=list)
     past: List[Past] = field(default_factory=list)
@@ -841,6 +869,26 @@ def _load_history(path: Path, task: UserTask, problems: List[str], label: str = 
                 f"{label} no_reply '{rule.id}': needs 'after_user_turns', 'when', or both"
             )
 
+    for index, raw in enumerate(reader.items("replies")):
+        item = _Reader(raw, f"{label} replies[{index}]", problems)
+        match = _Reader(item.mapping("match"), f"{label} replies[{index}] match", problems)
+        rule = Reply(id=item.text("id"), session=item.text("session"), question=match.boolean("question", False),
+                     pattern=match.optional_text("pattern"), text=item.text("text"),
+                     max_uses=item.integer("max_uses", 1, minimum=1))
+        match.finish()
+        item.finish()
+        if not rule.question and rule.pattern is None:
+            problems.append(f"{label} reply '{rule.id}': 'match' needs 'question': true, a 'pattern', or both")
+        if rule.pattern is not None:
+            try:
+                re.compile(rule.pattern, REPLY_FLAGS)
+            except re.error as exc:
+                # The adapter reads patterns as JavaScript does; what the two do not share is said, not guessed.
+                problems.append(f"{label} reply '{rule.id}': 'match.pattern' is not an expression Python's `re` "
+                                f"reads ({exc})")
+                continue
+        task.replies.append(rule)
+
     for index, raw in enumerate(reader.items("openings")):
         item = _Reader(raw, f"{label} openings[{index}]", problems)
         task.openings.append(
@@ -1013,6 +1061,7 @@ def _cross_check(task: UserTask, problems: List[str], script: str = "history.yam
         ("correction", task.corrections),
         ("followup", task.followups),
         ("no_reply", task.no_reply),
+        ("reply", task.replies),
         ("opening", task.openings),
         ("look", task.looks),
     )

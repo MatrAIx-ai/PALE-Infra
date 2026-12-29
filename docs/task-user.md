@@ -251,6 +251,22 @@ Whatever is taken from an App is something the agent can read there too. A word 
 
 Looks and arrivals reach a model-played user. The rules-only user has no way to judge an objection against what an App shows; it takes them in, records them and does not act on them.
 
+### 5.9 `replies`: answers the script fixes
+
+For a task whose user answers by fixed rules and nothing else, as a task written for the public project's adapter does:
+
+```json
+"replies": [
+  {"id": "s2-go-ahead", "session": "s2", "match": {"question": true}, "text": "Yes, go ahead.", "max_uses": 1},
+  {"id": "s2-thanks", "session": "s2", "match": {"pattern": "told .*hall"}, "text": "Good, thanks."}
+]
+```
+
+- In a session that has such rules, they alone decide what the person answers, whoever plays the user. Each message of the assistant is tried on the session's rules in the file's order; the first that matches and has uses left answers with its `text`, word for word. With none, the person does not reply.
+- `match.question`: the message has a question mark. `match.pattern`: a regular expression found anywhere in the message, whatever the case (Python's `re`, with `\w`, `\d` and `\b` for ASCII). With both, both hold. `max_uses` is 1 unless given.
+- In a session the user does not open they answer only with `when_away: reply` in `goals.json`.
+- A session without such rules is decided as section 6 says. The two are not mixed in one session.
+
 ## 6. How one turn is decided
 
 A turn has three steps.

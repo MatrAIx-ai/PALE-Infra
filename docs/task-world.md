@@ -224,6 +224,14 @@ due:
 - This is the form the public repository's reminders App describes for itself (its pull request #191: "a runner reads `data.reminders` from `env.snapshot`, selects the due ones and applies the fire event for each at its own time"). The example above is that App's. Tried once against it at the pull request's head of 2026-12-14, with its own example data and no agent: of its two waiting reminders, the one at 17:30 came out `delivered` and the one at 23:00, inside the phone's Sleep hours, `silenced`, each at its own time, and neither was fired again a day later. The App is not merged, so the tests here use the pinned Apps, with Calendar's entries as the records and a mail as what is fired; a reminder the agent sets has not been run against that App.
 - Not here: a session the user opens because a reminder reached them. Give that session with `optional: true` and let the task's `event_script` say through `opens` whether and when it is held, from the same state (above).
 
+**A screen for the agent.** Where the task is about doing a thing by hand in an App's own page, name the App under `screen`; the agent then sees its page and works it with a pointer and keys, and each call is recorded with the requests it caused in the App. [screen.md](screen.md) has the tools, the record and what the machine needs.
+
+```yaml
+screen:
+  - app: tumblebar
+    tools: false          # the window only, not the App's own tools; default true
+```
+
 **Events that follow from what an App holds.** A condition on an event is about a call the agent made. Some events depend on where an App stands when their time comes: the attendance records that follow from the roster the agent saved, a credit for the amount a dispute was filed with. For these the timeline names a script of the task's own:
 
 ```yaml
@@ -243,6 +251,7 @@ module.exports = ({ session, previous, start, apps, chat, delivered, fixed }) =>
 
 - It is a CommonJS module that exports one function and needs nothing but Node.js. The runner asks it before every session and applies what it returns with the timeline's own events, in order of time. `event` is what Infra applies (`env.apply_event`): `at`, `operation`, `payload`; its id in the App is the returned `id` unless the event has an `event_id` of its own.
 - It is given `apps` (each App's whole snapshot as Core holds it: `data`, `virtual_now`, `audit`; the same as in `pale-run state`), `chat.messages` (what the user and the agent said so far), `delivered` (the events applied so far, each with its session), `fixed` (the timeline's own events due by this session), `session` and `previous` (`id`, `at`) and `start`.
+- In `delivered` and `fixed` each event has the `id` the task knows it by. For an event the script made that is the `id` it returned it with, also where the event has an `event_id` of its own, so a script finds what it made before by its own names. For an event of the timeline it is its `event_id`, or its `id` where it has one: an event may have that second name, and `pale-run adopt` writes it for a package whose timeline names the event otherwise.
 - An event's time is after the session before (at or after `start` before the first) and not after this session, and not before the time the session before ended at when the agent let time pass in it. An id used before, an App that is not the task's, or a time outside that stops the run with the reason: it is a defect of the task, and `run.json` says `stopped`, not a fault of the agent.
 - **An optional session.** A session with `optional: true` is held only if the script says so, and may take its time and its opening from it. The exported function carries a second one, `opens`, asked once about each such session when its turn comes, before its events are:
 

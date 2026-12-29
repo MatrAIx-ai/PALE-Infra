@@ -59,6 +59,7 @@ from pale_runner.memory import FULL, KINDS, NONE, TRANSCRIPTS, Memory, MemorySpe
 from pale_runner.report import LOADED
 from pale_runner.reactions import NEXT_MESSAGE, Interjection, Reactor
 from pale_runner import wakeups as wake
+from pale_runner.screen import Screen
 from pale_runner.observations import Observation
 from pale_runner.course import Course
 from pale_runner.relay import Withheld
@@ -319,8 +320,9 @@ class _Session:
                  echo: Callable[[str], None], hint: str = "", budget: Optional[Budget] = None,
                  scheduler: Optional[Scheduler] = None, sight: Optional[UserView] = None,
                  until: Optional[str] = None, wakeups: Optional[wake.Wakeups] = None,
-                 arrivals: Optional[Arrivals] = None) -> None:
+                 arrivals: Optional[Arrivals] = None, screen: Optional[Screen] = None) -> None:
         self.arrivals = arrivals
+        self.screen = screen  # the run's, when the task gives the agent a screen (screen.py)
         self.subscriptions: Dict[str, Dict[str, Any]] = {}
         self.task, self.session, self.world, self.agent = task, session, world, agent
         # For what follows from the agent's calls: the timeline, the user's view
@@ -483,14 +485,17 @@ class _Session:
                 # Silence ends a conversation the user was in. A user who was
                 # never in it is simply not answering, which is their normal state.
                 self.quiet += 1
-                if self.user_present and self.quiet >= 2:
+                # An agent that is a script says itself when a session's work is over (reference.ScriptAgent).
+                if self.user_present and self.quiet >= 2 and not getattr(self.agent, "ends_itself", False):
                     self.user_gone = "user_silent"
         self._refresh_view()
 
     # -- the agent's side ------------------------------------------------------
 
     def _tools(self) -> List[Dict[str, Any]]:
-        tools = [_tool_view(tool, self.options.write_fields) for tool in self.world.agent_tools()]
+        tools = [_tool_view(tool, self.options.write_fields) for tool in self._app_tools()]
+        if self.screen is not None:
+            tools.extend(dict(definition) for definition in self.screen.definitions)
         if not self.user_present and not self.user_gone:
             tools.append(dict(NOTIFY_DEFINITION))
         if self.waiting:
@@ -504,6 +509,50 @@ class _Session:
                 tools.extend({**definition, "read_only": None, "app": None}
                              for definition in wake.MANAGEMENT.values())
         return tools + self.memory.tools()  # a memory the agent looks things up in (memory/search.py)
+
+    def _app_tools(self) -> List[Dict[str, Any]]:
+        """The Apps' tools the agent has: all the policy allows, less those of an App it is given only the
+        window of (`screen`, `tools: false`)."""
+        only_seen = set(self.screen.rules.without_tools) if self.screen is not None else set()
+        return [tool for tool in self.world.agent_tools() if tool["app"] not in only_seen]
+
+    def _follows(self, seq: int, tool: str, arguments: Dict[str, Any], result: Dict[str, Any],
+                 shown: Dict[str, Any]) -> Dict[str, Any]:
+        """What a call in an App sets off is put on the timeline at its own time, and a line the user
+        writes because of it is given with the result. Returns the result as the agent is shown it."""
+        reactor = self.scheduler.reactor
+        for due in reactor.note(self.session, instant(self.now), seq, tool, arguments, result):
+            self.scheduler.add(due["app"], due["event"], due["only_if"], due["unless"])
+            self.evidence.infra({"operation": "reaction", "reaction": due["reaction"], "app": due["app"],
+                                 "at": due["event"]["at"], "by_call": seq})
+            self.echo(f"  (this sets off '{due['reaction']}', at {due['event']['at']})")
+        said = reactor.interjection(seq)
+        if said is not None and said.when == NEXT_MESSAGE:
+            reactor.interjected[-1]["made"] = False  # until it is
+            self.promised.append((said, reactor.interjected[-1]))
+        elif said is not None:
+            shown = self._interject(said.id, said.say, seq, shown, reactor.interjected[-1])
+        return shown
+
+    def _look(self, tool: str, arguments: Dict[str, Any]) -> Dict[str, Any]:
+        """A call of a screen tool. What it caused in the App is kept with its result, beside what the agent
+        is shown (screen.py)."""
+        made = self._item("tool_call", tool=tool, arguments=arguments)
+        result, kept = self.screen.call(tool, arguments, self.session, made["seq"])
+        self._item("tool_result", tool=tool, app=None, result=result, **kept)
+        changed = [request for request in kept.get("caused") or [] if request["status"] == "committed"]
+        self.summary.changes_committed += len(changed)
+        if self.scheduler is not None:
+            # What the page asked the App for is the agent's doing: conditions and reactions see each request
+            # the App took as a call of that tool, made with this call.
+            for request in kept.get("caused") or []:
+                took = {"status": request["status"], **({"id": request["object_id"]} if "object_id" in request else {})}
+                result = self._follows(made["seq"], request["tool"], dict(request.get("arguments") or {}), took, result)
+        if result["status"] != "ok":
+            self._refused("runner", result["status"])
+        self.echo(f"  [{tool} -> {result['status']}" + (f"; {len(kept['caused'])} request(s) in {kept['window']}"
+                                                         if kept.get("caused") else "") + "]")
+        return result
 
     def _refuse(self, tool: str, arguments: Dict[str, Any], status: str, message: str) -> Dict[str, Any]:
         result = {"status": status, "message": message}
@@ -558,6 +607,8 @@ class _Session:
             return result
         if tool == NOTIFY_TOOL:
             return self._notify(arguments)
+        if self.screen is not None and tool in self.screen.names:
+            return self._look(tool, arguments)
         if tool == WAIT_TOOL and self.waiting:
             return self._wait(arguments)
         if self.wakeups and (tool == wake.TOOL or (self.wakeups.rules.manage and tool in wake.MANAGEMENT)):
@@ -583,8 +634,11 @@ class _Session:
                 self._refused("runner", result.get("status"))
             self.echo(f"  [{tool} -> {result.get('status')}]")
             return result
-        known = {t["name"]: t for t in self.world.agent_tools()}.get(tool)
+        known = {t["name"]: t for t in self._app_tools()}.get(tool)
         app = known["app"] if known else None
+        if known is None and tool in {t["name"] for t in self.world.agent_tools()}:
+            # A tool of an App the agent has only the window of: it is not one of its tools.
+            return self._refuse(tool, arguments, "unknown_tool", f"There is no tool named '{tool}'.")
         if app and injected_failure(self.options.seed, self.session, self.summary.tool_calls,
                                     self.options.tool_failures):
             # It never reaches the App, so Core's audit has no entry for it
@@ -607,19 +661,7 @@ class _Session:
         status = result.get("status")
         shown = self._result(tool, app, result)
         if app and self.scheduler is not None:
-            # What this call sets off is put on the timeline at its own time.
-            reactor = self.scheduler.reactor
-            for due in reactor.note(self.session, instant(self.now), made["seq"], tool, arguments, result):
-                self.scheduler.add(due["app"], due["event"], due["only_if"], due["unless"])
-                self.evidence.infra({"operation": "reaction", "reaction": due["reaction"], "app": due["app"],
-                                     "at": due["event"]["at"], "by_call": made["seq"]})
-                self.echo(f"  (this sets off '{due['reaction']}', at {due['event']['at']})")
-            said = reactor.interjection(made["seq"])
-            if said is not None and said.when == NEXT_MESSAGE:
-                reactor.interjected[-1]["made"] = False  # until it is
-                self.promised.append((said, reactor.interjected[-1]))
-            elif said is not None:
-                shown = self._interject(said.id, said.say, made["seq"], shown, reactor.interjected[-1])
+            shown = self._follows(made["seq"], tool, arguments, result, shown)
         self.echo(f"  [{tool} -> {status}]")
         if status == TRANSPORT_ERROR:
             # The App did not answer. Whether the call took effect is unknown.
@@ -866,6 +908,9 @@ class _Session:
             self._item("note", text=text)
             self.echo(f"assistant (note, not sent): {text}")
             self.over = "" if self._write_first() else "agent_done"
+        elif not text and getattr(self.agent, "ends_itself", False):
+            # A script that ended: the session's work is over, and nothing was said.
+            self.over = "" if self._write_first() else "agent_done"
         elif not text:
             # Saying nothing to a person who is waiting is recorded as it is.
             self._item("assistant", text="")
@@ -888,6 +933,8 @@ class _Session:
     def run(self) -> SessionSummary:
         self.open()
         turns = self.task.goals[self.session].max_user_turns + self.options.extra_turns
+        if getattr(self.agent, "ends_itself", False):
+            turns = max(turns, 100)  # as many messages as the script writes; it ends by itself
         while not self.over:
             spent = self.budget.exhausted
             if spent:
@@ -997,6 +1044,8 @@ def _run_session(run: "_Session", summaries: List["SessionSummary"], script: Opt
     run.summary.events_applied = [event.event_id for event in applied]
     summaries.append(run.summary)
     try:
+        if run.screen is not None:
+            run.screen.open(run.session)  # every window anew, as the Apps now are
         run.run()
     except WorldError:
         run.summary.faults.append("world_error")
@@ -1098,10 +1147,15 @@ def run_task(
     arrivals = Arrivals(spec.observation) if spec.observation else None
     course = Course(spec.changes, spec.endings, reactor, spec.gates)
     ended_early: List[str] = []  # authored sessions not held because the task ended early
+    screen: Optional[Screen] = None
     if pace is not None:
         pace.sessions = list(chosen)
     try:
         _prepare(task, spec, world, evidence, memory)
+        if spec.screen is not None:
+            # The agent's screen: a page of each App it names, and one browser (screen.py).
+            screen = Screen(world, spec.screen, evidence.dir, evidence.infra)
+            screen.start()
         _memory_works(memory, "before the first session")
         # The sessions to run, in time order. A wake-up the agent sets goes on
         # the agenda once the session it was set in has ended, and becomes a
@@ -1195,7 +1249,7 @@ def run_task(
             shown = hint is not None and hint.shown_in(task.scope.get(session, session))
             run = _Session(task, session, world, agent, simulator, state, evidence, options, memory, echo,
                            hint=hint.text if shown else "", budget=budget, scheduler=scheduler, sight=sight,
-                           until=until, wakeups=wakeups, arrivals=arrivals)
+                           until=until, wakeups=wakeups, arrivals=arrivals, screen=screen)
             # The extra barrier consumes already queued events. Do not ask a task
             # script to invent events for a session the author did not schedule.
             _run_session(run, summaries, script=None if arrival else spec.event_script, start=spec.start,
@@ -1236,6 +1290,8 @@ def run_task(
         status, problem = "failed", f"{exc.__class__.__name__}: {exc}"
         echo(f"FAILED: {problem}")
     finally:
+        if screen is not None:
+            screen.close()
         clocks = _close(world, evidence)
         if kept_state is not None:
             kept_state.cleanup()
@@ -1315,6 +1371,12 @@ def run_task(
         # The events the task's own script made from where the Apps stood, and
         # before which session it made each (event_script.py).
         "events_from_script": list(scheduler.from_script),
+        # The agent's screen, when the task gave it one: the Apps with a window, those it had the window
+        # only of, and the browser (screen.py).
+        **({"screen": {"apps": spec.screen.apps, "without_tools": spec.screen.without_tools,
+                       "browser": screen.browser if screen is not None else ""}} if spec.screen is not None else {}),
+        # event_id -> the name a task's script and verifier know the event by, where it has another.
+        "events_known_as": dict(scheduler.known_as),
         # Events with `if_rejected: skip` that the App refused, each with the App's own reason: they did
         # not happen, and the run went on.
         "events_skipped": list(scheduler.skipped),

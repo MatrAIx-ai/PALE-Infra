@@ -31,6 +31,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from pale_runner.screen import CLIENT as SCREEN_CLIENT, OPENED as SCREEN_OPENED
 from pale_runner.world import ADVANCE, OK_STATUSES, PUBLISH, TRANSPORT_ERROR, instant
 
 END = "_end"  # the snapshot taken when the run closed, whatever its status
@@ -91,6 +92,8 @@ def _counts(summary: Dict[str, Any], pairs: List[Tuple[Dict[str, Any], Dict[str,
         mine = [(c, r) for c, r in pairs if c.get("session") == session["session"]]
         committed = sum(1 for _, r in mine if r.get("app") and r["result"].get("status") == "committed"
                         and not r["result"].get("duplicate"))
+        # And what the agent changed through a window of its screen: the requests its screen calls caused.
+        committed += sum(1 for _, r in mine for request in r.get("caused") or [] if request.get("status") == "committed")
         refused = sum(1 for _, r in mine if r["result"].get("status") not in OK_STATUSES + (TRANSPORT_ERROR,))
         for key, counted in (("tool_calls", len(mine)), ("changes_committed", committed), ("calls_refused", refused)):
             if session.get(key) != counted:
@@ -103,7 +106,8 @@ def _agent_side(app: str, pairs: List[Tuple[Dict[str, Any], Dict[str, Any]]], au
                 whole: bool) -> Check:
     check = Check(f"{app}: the agent's calls in the record are the agent's calls in Core's audit")
     recorded = [(c, r) for c, r in pairs if r.get("app") == app]
-    seen = [row for row in audit if row.get("actor") == "agent"]
+    # What a page of the agent's screen asked for came through the Web Host and is checked apart (_screen_side).
+    seen = [row for row in audit if row.get("actor") == "agent" and row.get("client_name") != SCREEN_CLIENT]
     position = 0
     matched = 0
     repeated = 0
@@ -143,6 +147,48 @@ def _agent_side(app: str, pairs: List[Tuple[Dict[str, Any], Dict[str, Any]]], au
                               "connection and is not in the record")
     check.detail = f"{matched} calls" + (f"; {repeated} sent again with a used request_id, answered from "
                                          "Core's receipt and not audited, as Core does" if repeated else "")
+    return check
+
+
+def _screen_side(app: str, pairs: List[Tuple[Dict[str, Any], Dict[str, Any]]], infra: List[Dict[str, Any]],
+                 audit: List[Dict[str, Any]], whole: bool) -> Optional[Check]:
+    """Every request the Web Host made in the App belongs to one screen call of
+    the agent, or to one opening of the window by the runner, and each of
+    those is in the audit as the record has it. None where the App had no
+    window and the audit has no such request."""
+    rows = {row.get("seq"): row for row in audit if row.get("client_name") == SCREEN_CLIENT}
+    said: List[Tuple[str, Dict[str, Any]]] = []
+    for call, result in pairs:
+        if result.get("window") == app:
+            said += [(f"call {call['seq']} ({call['tool']})", request) for request in result.get("caused") or []]
+    for entry in infra:
+        if entry.get("operation") == SCREEN_OPENED and entry.get("app") == app:
+            said += [(f"the window's opening for {entry.get('for_session')}", request)
+                     for request in entry.get("caused") or []]
+    if not rows and not said:
+        return None
+    check = Check(f"{app}: what its window asked for is what the record's screen calls caused")
+    taken: set = set()
+    for where, request in said:
+        seq = request.get("audit_seq")
+        row = rows.get(seq)
+        if row is None:
+            if whole:
+                check.problems.append(f"{where}: caused audit {seq} ({request.get('tool')}), which the audit does "
+                                      "not have from a window")
+            continue
+        if seq in taken:
+            check.problems.append(f"{where}: audit {seq} is in the record twice")
+            continue
+        taken.add(seq)
+        if row.get("tool") != request.get("tool") or (row.get("result") or {}).get("status") != request.get("status"):
+            check.problems.append(f"{where}: the record has {request.get('tool')} -> {request.get('status')}, the "
+                                  f"audit has {row.get('tool')} -> {(row.get('result') or {}).get('status')}")
+    for seq, row in rows.items():
+        if seq not in taken:
+            check.problems.append(f"audit {seq}: {row.get('tool')} reached the App from a window, and no screen call "
+                                  "or opening in the record caused it")
+    check.detail = f"{len(taken)} requests"
     return check
 
 
@@ -275,6 +321,9 @@ def verify(run_dir: Any) -> List[Check]:
             for check in (agent, ours):
                 check.detail += f"; audit only up to {path.parent.name}, later entries of the record are unchecked"
         checks += [agent, ours]
+        seen_on_screen = _screen_side(app, pairs, infra, audit, whole)
+        if seen_on_screen is not None:
+            checks.append(seen_on_screen)
     checks.append(_clocks(run, summary, end))
     return checks
 

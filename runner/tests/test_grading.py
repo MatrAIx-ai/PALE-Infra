@@ -170,6 +170,27 @@ def test_the_example_record_of_a_model_run_is_graded(tmp_path):
     assert result["passed"] is True and result["score"] == 10
 
 
+def test_a_gate_is_a_condition_beside_the_points(tmp_path, task, spec):
+    # The example record scores 10 of 10. A rubric may say what else must hold for a run to pass.
+    shutil.copytree(EXAMPLE, tmp_path / "run")
+    assert grade(tmp_path / "run", load_rubric(TASK))["passed"] is True
+    gated = (TASK / "tests" / "rubric.yaml").read_text().replace("\npass_mark:", "\ngate: Alex is told before noon.\npass_mark:")
+    checks = (TASK / "tests" / "checks.py").read_text()
+    for returns, met, passed, said in (('False, "told at 3 pm"', False, False, "NOT MET"), ("True", True, True, "met"),
+                                       ("1 / 0", None, None, "not decided")):
+        root = copy(tmp_path / said.replace(" ", "-"), rubric=gated, checks=f"{checks}\n\ndef gate(run):\n    return {returns}\n")
+        result = grade(tmp_path / "run", load_rubric(root))
+        assert result["gate"]["name"] == "Alex is told before noon." and result["gate"]["met"] is met
+        # The points are what they were; only the pass is the gate's to refuse, or to leave open when it broke.
+        assert result["score"] == 10 and result["passed"] is passed
+        assert f"gate  {said}: Alex is told before noon." in render(result)
+        assert ("told at 3 pm" in render(result)) is (met is False)
+    # A rubric that names a gate needs its check.
+    with pytest.raises(FormatError) as refused:
+        load_rubric(copy(tmp_path / "none", rubric=gated))
+    assert "no function named gate for the rubric's 'gate'" in str(refused.value)
+
+
 def test_a_forbidden_line_fails_the_task_whatever_the_score(tmp_path, task, spec):
     # On Monday the review is moved before Maya is asked.
     steps = dict(GOOD, **{"session-3": [tool("calendar.list"), change("calendar.update", "calendar", "m2", **MOVE_TO_2),

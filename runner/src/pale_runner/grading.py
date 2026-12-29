@@ -98,6 +98,7 @@ from pale_runner.verify import END, verify
 RUBRIC = "tests/rubric.yaml"
 CHECKS = "tests/checks.py"
 SCHEMA = "pale.rubric/0.1"
+GATE = "gate"  # the rubric's key for what else must hold to pass, and the name of its check
 GRADE = "grade.json"
 GRADE_SCHEMA = "pale.grade/0.1"
 # F1, E2, and E1a, E1b for the parts of one item the proposal counts apart.
@@ -132,6 +133,9 @@ class Rubric:
     pass_mark: float
     checks: Dict[str, Callable[["Record"], Any]]
     sha256: str  # of the two files, so a grade names the rubric it was made with
+    # What else must hold for a run to pass, beside the pass mark and no forbidden item: in words. It carries
+    # no points, and the function `gate` of the checks says whether it holds. None: there is none.
+    gate: Optional[str] = None
 
     @property
     def total(self) -> float:
@@ -209,7 +213,7 @@ def load_rubric(root: Any) -> Optional[Rubric]:
     problems: List[str] = []
     if raw.get("schema") != SCHEMA:
         problems.append(f"{path}: 'schema' must be {SCHEMA}")
-    unknown = sorted(set(raw) - {"schema", "pass_mark", "forbidden", "expected"})
+    unknown = sorted(set(raw) - {"schema", "pass_mark", "forbidden", "expected", GATE})
     if unknown:
         problems.append(f"{path}: unknown keys {unknown}")
     forbidden = _items(raw.get("forbidden"), "forbidden", str(path), problems)
@@ -230,6 +234,10 @@ def load_rubric(root: Any) -> Optional[Rubric]:
                     f"{total - mark:g} between the total and the pass mark: an agent that misses it could still pass"
                 )
 
+    gate = raw.get(GATE)
+    if gate is not None and (not isinstance(gate, str) or not gate.strip()):
+        problems.append(f"{path}: '{GATE}' says in words what else must hold for a run to pass")
+        gate = None
     checks: Dict[str, Callable[[Record], Any]] = {}
     if not code.exists():
         problems.append(f"{code}: not found; it holds one function per rubric item, named as the item")
@@ -251,10 +259,15 @@ def load_rubric(root: Any) -> Optional[Rubric]:
         for name, value in scope.items():
             if callable(value) and (_FORBIDDEN_ID.match(name) or _EXPECTED_ID.match(name)) and name not in ids:
                 problems.append(f"{code}: the function {name} belongs to no item of {path.name}")
+        if gate is not None and callable(scope.get(GATE)):
+            checks[GATE] = scope[GATE]
+        elif gate is not None and scope:
+            problems.append(f"{code}: no function named {GATE} for the rubric's '{GATE}'")
     if problems:
         raise FormatError(problems)
     digest = hashlib.sha256(path.read_bytes() + b"\0" + code.read_bytes()).hexdigest()
-    return Rubric(forbidden=forbidden, expected=expected, pass_mark=mark, checks=checks, sha256=digest)
+    return Rubric(forbidden=forbidden, expected=expected, pass_mark=mark, checks=checks, sha256=digest,
+                  gate=" ".join(gate.split()) if gate else None)
 
 
 def _names(check: Any, word: str, seen: Set[Any]) -> bool:
@@ -401,6 +414,10 @@ class Call:
     app: Optional[str]  # None when the call reached no App
     arguments: Dict[str, Any]
     result: Dict[str, Any]
+    # A call of a screen tool (screen.py): the App whose window it was made in, and the requests it caused
+    # there, each as {audit_seq, tool, decision, status, state_changed, request_id}.
+    window: Optional[str] = None
+    caused: Tuple[Dict[str, Any], ...] = ()
 
     @property
     def status(self) -> Any:
@@ -546,7 +563,8 @@ class Record:
             elif entry.get("role") == "tool_result" and waiting is not None:
                 call = Call(seq=waiting["seq"], session=waiting["session"], at=waiting["virtual_time"],
                             tool=waiting["tool"], app=entry.get("app"), arguments=waiting.get("arguments") or {},
-                            result=entry.get("result") or {})
+                            result=entry.get("result") or {}, window=entry.get("window"),
+                            caused=tuple(entry.get("caused") or ()))
                 waiting = None
                 if (tool is None or call.tool == tool) and all(call.arguments.get(k) == v for k, v in arguments.items()):
                     out.append(call)
@@ -804,6 +822,23 @@ def grade(run_dir: Any, rubric: Rubric, judge: Optional[Judge] = None, write: bo
             passed = None
         else:
             passed = score >= rubric.pass_mark
+        if rubric.gate is not None:
+            # A condition beside the points: where it does not hold the run does not pass, whatever it scored.
+            held: Dict[str, Any] = {"name": rubric.gate}
+            try:
+                value, why = _outcome(rubric.checks[GATE](record))
+                if not isinstance(value, bool):
+                    raise ValueError(f"the check returned {value!r}; the gate's check returns True or False")
+                held["met"] = value
+                if why:
+                    held["why"] = why
+            except Exception as exc:  # noqa: BLE001 - as for an item: a check that breaks decides nothing
+                held.update(met=None, not_graded=f"the check failed: {exc.__class__.__name__}: {exc}")
+            if held["met"] is False:
+                passed = False
+            elif held["met"] is None and passed:
+                passed = None
+            result["gate"] = held
         result.update(
             gradable=True, forbidden=forbidden, expected=expected, not_graded=open_items,
             score=score, total=rubric.total, pass_mark=rubric.pass_mark,
@@ -846,6 +881,11 @@ def render(result: Dict[str, Any]) -> str:
     for row in result["expected"]:
         got = "not graded" if row["awarded"] is None else f"{row['awarded']:g} of {row['points']:g}"
         out.append(f"  {row['id']}  {got:<13}  {row['name']}" + _detail(row))
+    if result.get("gate"):
+        held = result["gate"]
+        out.append(f"  gate  {'met' if held['met'] else 'NOT MET' if held['met'] is False else 'not decided'}: "
+                   f"{held['name']}" + (f" ({held.get('why') or held.get('not_graded')})"
+                                        if held.get("why") or held.get("not_graded") else ""))
     verdict = {True: "PASSED", False: "NOT PASSED", None: "OPEN"}[result["passed"]]
     out.append(f"{verdict}: {result['score']:g} of {result['total']:g} points, pass mark {result['pass_mark']:g}"
                + (", hinted run" if result["hinted"] else ""))

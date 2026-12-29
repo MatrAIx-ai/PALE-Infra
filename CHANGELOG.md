@@ -2,6 +2,31 @@
 
 This infrastructure has one version number. A release is the tag `vX.Y.Z` on `main`, and `pale-run --version` says which one you have. Before 1.0, the middle number goes up when a task, a record or a command made for the version before may no longer work as it was.
 
+## 0.3.5 (2026-12-28)
+
+Two things. The agent can be given a screen: an App's own page, worked with a pointer and keys. And a task package written for the public project's adapter (`scripts/lifepack` there, with its pull request #322) now runs here as it stands, its user's reply rules and its reference solution included. A task and a record of 0.3.4 are read as before.
+
+**Added: a screen for the agent**
+
+- A screen for the agent. `screen` in the timeline names the Apps that have a window on it, and the agent is given six tools (`screen_look`, `screen_click`, `screen_drag`, `screen_type`, `screen_key`, `screen_scroll`) that work an App's own page with a pointer and keys; with `tools: false` it has the window and not the App's tools. Each call is recorded with the requests it caused in the App (`caused`, with Core's `request_id`), in the record and in the file `pale-run state` writes, and with a picture of the window; `pale-run verify` checks them against Core's audit. The page is served by the public runtime's Web Host and shown in a headless Chromium, which the machine has to have (`PALE_BROWSER`, or one Playwright installed; `--build-arg SCREEN=1` for the world image). [docs/screen.md](docs/screen.md)
+- A change made in a window of the agent's screen is seen by the timeline's conditions and reactions as a call of its tool, with the same arguments.
+
+**Added: a package written for the public adapter, run as it stands**
+
+- `pale-run adopt` reads the two things that adapter adds. A session with `opened_by: system` is written as one a schedule opens (the notice is the opening, the user is away), where `adopt` refused the task until now. `event_script` is carried as it is, where it was left out: the runner already asks such a script with the same contract.
+- Fixed replies of the user: `replies` in `script.json`, with the meaning of the public adapter's reply rules (the first rule of the session that matches the assistant's message by `question`, `pattern` or both and has uses left answers with its text; with none the user does not reply). `pale-run adopt` now carries a package's rules as they are, also those with a `pattern`, several in a session, and those of a session a system notice opens; before, only a single rule on a question was carried. Of the 79 rules of nine tasks built on the adapter, all are carried, where 4 were.
+- A package's own reference script is run as it is. `solution/reference.yaml` may name a script and its paths with what each ends with (`script`, `variants`); the runner starts the script for each session and gives it a `lib.cjs` whose `withConns` sends every call to the runner, so its tool calls are the agent's and its `chat.send` is the agent's message, answered by the task's user. `pale-run adopt` writes that file from the package's `solution/variants.json`, where before the reference was left for the author to write again; `validate` holds every path to the score, the pass and the forbidden items the package states.
+- `pale-run adopt` no longer refuses a package for what the adapter itself does not read: a `history.json` of another kind, keys of `meta.json` and `permissions.yaml` this runner does not know, goals in a schema of the package's own, a persona without a person's id. Each is kept under `adapter/` and listed. All nine tasks of eight packages built on the adapter's pull request #322 are now written and load, where two were refused and one did not load.
+- A gate in the rubric: `gate: <words>` beside `pass_mark`, and a function `gate(run)` in the checks. Where it is false the run does not pass, whatever it scored; it carries no points. `adopt` writes one where a package's own pass rule has more than a pass mark and no forbidden item, and takes the package's verifier's word for it.
+- An event of the timeline may have a second name, `id`, beside its `event_id`. `adopt` writes it where a package's timeline names an event otherwise than the event's file does.
+
+**Fixed**
+
+- A task's event script and its verifier were told an applied event by its `event_id`, and the adapter tells them the `id` the script returned it with (or the timeline's). A script that gives its events an `event_id` of their own and looks for them among `delivered` by its own `id`, as the packages do, did not find them, returned them again and stopped the run. `delivered` and `fixed` now name each event as the adapter does; the file `pale-run state` writes does too, with the App's `event_id` beside where the two differ, and `run.json` has the names under `events_known_as`. For a task whose events have one name, nothing changes.
+- With Harbor's `claude-code` agent, Claude Code's own timers (`ScheduleWakeup`, the Cron tools, `RemoteTrigger`) were left on. They wait on the machine's clock, not the task's, and one is named like the task's `schedule_wakeup`; an agent that sets one waits until Harbor's time limit. They are taken away with its other own tools.
+- The file `pale-run state` writes (`pale.state/0.3`) names chat messages as the public adapter does (`<session>-open`, `<session>-a<n>`, `<session>-u<n>`), has the notice that opened a session the user did not open (`system`), and the last session's time: verifiers written for the adapter find a session's opening and its time by those. Until now the ids were this runner's own (`m<seq>`), and such a verifier found no opening.
+- When a package's verifier failed, the reason shown was the end of its output, which could leave out the line that names the error. That line is now shown first.
+
 ## 0.3.4 (2026-12-21)
 
 For tasks that test proactivity, and what running them with models brought out. A task and a record of 0.3.3 are read as before.

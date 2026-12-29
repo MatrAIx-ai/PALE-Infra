@@ -24,7 +24,11 @@ What it does, file by file:
 - Timeline: `opening: instruction.md` and `opening: script:<id>` become the
   opening itself; an event's `payload: <file under context/>` becomes the
   event, in the file. The package's `end` is an instant, and `end` here holds
-  early endings: it is not stated, and the output says so.
+  early endings: it is not stated, and the output says so. From the adapter
+  of its pull request #322: a session with `opened_by: system` is one a
+  schedule opens here (the notice is the opening, the user is away), and
+  `event_script` is carried as it is, since this runner asks the same script
+  with the same contract.
 - User: the persona and the goals are converted field by field. A reply rule
   is carried only where this runner's rules-only user then does exactly what
   the adapter's chat does (`_replies`); every other rule is listed as not
@@ -39,8 +43,12 @@ What it does, file by file:
   lifepack.py holds them), in place of the adapter's, which build another
   image and grade another way.
 - The package's reference solution is a script against the adapter's own
-  library and is not converted: `validate` waits for a `solution/reference.yaml`
-  the author writes.
+  library. It is run as it is: its folder is kept whole as
+  `solution/adapter/`, and `solution/reference.yaml` names the script and
+  each of its paths with what the package says the path ends with
+  (reference.py, ScriptAgent). A package that does not say what its paths
+  end with gets no reference: `validate` then waits for one the author
+  writes.
 
 The adapter's formats are read as its README states them
 (`pale.timeline/0.1`, `pale.user-script/0.1`), and its YAML as its own reader
@@ -59,17 +67,20 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import yaml
 
-from pale_user.schema import DOMAINS, ID_PATTERN, OPENED_BY, FormatError, load_task, tomllib
+from pale_user.schema import DOMAINS, ID_PATTERN, OPENED_BY, REPLY_FLAGS, FormatError, load_task, tomllib
 from pale_user.selftest import SCHEMA as SELFTEST_SCHEMA
 from pale_user.selftest import load_cases
 
+from pale_runner.event_script import KEY as EVENT_SCRIPT
+from pale_runner.event_script import read_event_script
 from pale_runner.grading import _EXPECTED_ID, _FORBIDDEN_ID, load_rubric
 from pale_runner.hint import ALL as EVERY_SESSION
 from pale_runner.hint import SCHEMA as HINT_SCHEMA
 from pale_runner.hint import load_hint
 from pale_runner.lifepack import COMPOSE, DOCKERFILE, HARBOR_ENV, SOLVE_SH, TEST_SH, harbor_problems
-from pale_runner.reference import REFERENCE
-from pale_runner.timeline import load_world
+from pale_runner.reference import NOTHING, REFERENCE, _VARIANT
+from pale_runner.reference import SCHEMA as REFERENCE_SCHEMA
+from pale_runner.timeline import _META_KEYS, _PERMISSION_NOTES, load_world
 from pale_runner.world import instant
 
 KEPT = "adapter"  # the folder of DIR that holds the package's own form of each file written anew
@@ -82,6 +93,11 @@ HARBOR_FILES = {"environment/Dockerfile": DOCKERFILE, "environment/docker-compos
 NOT_CARRIED = f"{KEPT}/NOT-CARRIED.md"
 # The schemas of the adapter's files, and of this runner's files of the same name.
 TIMELINE_SCHEMA = "pale.timeline/0.1"  # the same name on both sides; the contents differ
+META_FILE = "environment/workspace/meta.json"
+PERMISSIONS_FILE = "context/permissions.yaml"
+PAST_FILE, PAST_SCHEMA = "context/user/history.json", "pale.user.past/0.1"
+# A session a notice opens at a fixed time: the adapter's word for it (its pull request #322) and this runner's.
+BY_SYSTEM, BY_SCHEDULE = "system", "schedule"
 THEIRS = {"context/user/persona.json": "pale.persona/0.1", "context/user/goals.json": "pale.goals/0.1",
           "context/user/script.json": "pale.user-script/0.1", "tests/rubrics.yaml": "pale.rubrics/0.1"}
 OURS = {"context/user/persona.json": "pale.user.persona/0.1", "context/user/goals.json": "pale.user.goals/0.1",
@@ -252,21 +268,29 @@ def _timeline(src: Path, raw: Any, script: Dict[str, Any], problems: List[str],
         listed = []
     messages = {message.get("id"): message for message in script.get("messages") or [] if isinstance(message, dict)}
     sessions: List[Dict[str, Any]] = []
+    noticed: List[str] = []  # the sessions the package has a system notice open
     for index, item in enumerate(listed):
         where = f"{name}: session {item.get('id') if isinstance(item, dict) else index}"
         if not isinstance(item, dict) or not isinstance(item.get("id"), str) or not isinstance(item.get("at"), str):
             problems.append(f"{name}: sessions[{index}]: needs 'id' and 'at', a time with its UTC offset, as text")
             continue
-        if item.get("opened_by") not in OPENED_BY:
+        opened = item.get("opened_by")
+        if opened == BY_SYSTEM:
+            # The adapter's session at a fixed time that a notice opens and no user message (its pull request
+            # #322) is this runner's session a schedule opens: the opening is the notice, and the user is away.
+            opened = BY_SCHEDULE
+            noticed.append(item["id"])
+        if opened not in OPENED_BY:
             # Who opens a session decides whether the user is in it at all; it is not guessed.
             problems.append(f"{where}: opened_by is {item.get('opened_by')!r}; this runner has "
-                            f"{', '.join(OPENED_BY)} (docs/task-user.md, section 2)")
+                            f"{', '.join(OPENED_BY)}, and reads the adapter's {BY_SYSTEM} as {BY_SCHEDULE} "
+                            "(docs/task-user.md, section 2)")
             continue
         opening = _opening(src, item.get("opening"), messages, where, problems)
         for key in sorted(set(item) - {"id", "at", "opened_by", "opening"}):
             missing.append(NotCarried(f"{name}: session {item['id']}: `{key}`", "not a key of the adapter's timeline "
                                       "(its README has id, at, opened_by, opening); left out", name))
-        sessions.append({"id": item["id"], "opened_by": item["opened_by"], "at": item["at"], "opening": opening})
+        sessions.append({"id": item["id"], "opened_by": opened, "at": item["at"], "opening": opening})
 
     events: List[Dict[str, Any]] = []
     given = raw.get("events") or []
@@ -303,7 +327,10 @@ def _timeline(src: Path, raw: Any, script: Dict[str, Any], problems: List[str],
         for key in sorted(set(item) - {"id", "at", "app", "payload"}):
             missing.append(NotCarried(f"{where}: `{key}`", "not a key of the adapter's timeline (its README has id, "
                                       "at, app, payload); left out", name))
-        events.append({"app": item["app"], **{key: event[key] for key in wanted}})
+        # The package's verifier and script know the event by the timeline's id: where the App's event has
+        # another, the timeline's is kept beside it (`id`), and `delivered` and `fixed` name it so.
+        events.append({"app": item["app"], **({"id": item["id"]} if item["id"] != event["event_id"] else {}),
+                       **{key: event[key] for key in wanted}})
 
     said = [f"Written by `pale-run adopt` from the package's timeline, which is kept as {KEPT}/{name}: its "
             "sessions, their times and its events in the form this runner reads. A later session's opening is its "
@@ -321,11 +348,24 @@ def _timeline(src: Path, raw: Any, script: Dict[str, Any], problems: List[str],
             f"held to. Here `end` holds early endings (docs/task-world.md), so it is not stated; {order}. A run here "
             "ends with its last session, and the package's verifier holds its cutoffs to its own rubric", ""))
         said += [f"The package's `end` ({end}) is not stated: here `end` holds early endings; {order}."]
-    for key in sorted(set(raw) - {"schema", "timezone", "start", "sessions", "events", "end"}):
+    if noticed:
+        said += [f"Session {', '.join(noticed)}: the package has a system notice open it (`opened_by: {BY_SYSTEM}`). "
+                 f"Here that is `opened_by: {BY_SCHEDULE}`: the opening is the notice the agent is woken with, and "
+                 "the user is away in it."]
+    for key in sorted(set(raw) - {"schema", "timezone", "start", "sessions", "events", "end", EVENT_SCRIPT}):
         missing.append(NotCarried(f"{name}: `{key}`", "not a key of the adapter's timeline (its README has schema, "
-                                  "timezone, start, sessions, events, end); left out", name))
+                                  f"timezone, start, sessions, events, end, {EVENT_SCRIPT}); left out", name))
     body: Dict[str, Any] = {"schema": TIMELINE_SCHEMA}
     body.update({key: raw[key] for key in ("timezone", "start") if isinstance(raw.get(key), str)})
+    if EVENT_SCRIPT in raw:
+        # The same script serves both: this runner asks it with the adapter's contract (event_script.py). The
+        # file itself is copied with the rest of the task, and only its name is carried here.
+        before = len(problems)
+        read_event_script(src, raw[EVENT_SCRIPT], name, problems)
+        if len(problems) == before:
+            body[EVENT_SCRIPT] = raw[EVENT_SCRIPT]
+            said += [f"`{EVENT_SCRIPT}: {raw[EVENT_SCRIPT]}` is the package's own, unchanged: it is asked before "
+                     "every session what is due, as in the package."]
     # The first session opens with instruction.md here, and only a later one has its opening in this file.
     body["sessions"] = [{"id": session["id"], "opened_by": session["opened_by"], "at": session["at"],
                          **({"opening": session["opening"]} if index and session["opening"] else {})}
@@ -351,7 +391,8 @@ def _fresh(wanted: str, taken: set) -> str:
 
 
 def _replies(script: Dict[str, Any], sessions: List[Dict[str, Any]], result: Adopted
-             ) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]], Dict[str, Dict[str, Any]], List[Dict[str, Any]]]:
+             ) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]], Dict[str, Dict[str, Any]], List[Dict[str, Any]],
+                        List[Dict[str, Any]]]:
     """The package's reply rules as this runner's rules-only user holds them:
     its facts, its stop rules, each session's limits, and the self-test cases
     that hold the result to the package's rule.
@@ -372,13 +413,19 @@ def _replies(script: Dict[str, Any], sessions: List[Dict[str, Any]], result: Ado
       `no_reply` after `max_uses` answers ends them. A message without a
       question mark gets no answer: `max_nudges: 0`.
 
-    Nothing else has an equal. A `pattern` is a regular expression on the
-    whole message; rules here match the author's cue words, from the start of
-    a word, and the kinds that read a whole message (a correction, a planned
-    request) are joined by the approval default when it asks for permission. And
-    one session answers a question one way, so a second question rule in it
-    cannot take over when the first is used up. Such a rule is listed as not
-    carried, with this reason.
+    Every other session keeps the package's rules as they are, as this
+    runner's fixed replies (`replies` in script.json, pale_user.schema.Reply):
+    the same `match` (`question`, `pattern`), text and `max_uses`, in the
+    package's order, with the adapter's meaning: the first that matches and
+    has uses left answers, and with none the person does not reply. That
+    holds for a rule with a `pattern`, for several rules in a session, and
+    for a session a system notice opens, where the person is away and answers
+    because the task says so (`when_away: reply`). A pattern is read by
+    Python's `re` here and by JavaScript in the adapter; one that Python does
+    not read is not carried and is said.
+
+    Returns the facts, the stop rules, each session's limits, the self-test
+    cases, and the fixed replies.
     """
     replies = [rule for rule in script.get("replies") or [] if isinstance(rule, dict)]
     known = {session["id"]: session for session in sessions}
@@ -387,6 +434,7 @@ def _replies(script: Dict[str, Any], sessions: List[Dict[str, Any]], result: Ado
     stops: List[Dict[str, Any]] = []
     limits: Dict[str, Dict[str, Any]] = {}
     cases: List[Dict[str, Any]] = []
+    fixed: List[Dict[str, Any]] = []
     waiting: List[NotCarried] = []  # the rules of the session at hand that are not carried
 
     def settle(then: str) -> None:
@@ -408,71 +456,115 @@ def _replies(script: Dict[str, Any], sessions: List[Dict[str, Any]], result: Ado
     for session in sessions:
         ident = session["id"]
         rules = [rule for rule in replies if rule.get("session") == ident]
-        if session["opened_by"] != "user":
-            # The user is away: this runner's user does not answer in it, and the adapter does not run it.
-            for rule in rules:
-                left(rule, f"session {ident} is opened by {session['opened_by']}, not by the user. The adapter does "
-                     "not run such a session; here the user is away in it and does not answer (goals.json "
-                     "`when_away`, docs/task-user.md section 4)")
-            settle("")
-            continue
-        answer: Optional[Dict[str, Any]] = None
+        good: List[Dict[str, Any]] = []
         for rule in rules:
             match, uses = rule.get("match"), rule.get("max_uses") or 1
             if not isinstance(rule.get("text"), str) or not rule["text"].strip():
                 left(rule, "it has no text; the adapter refuses it")
             elif not isinstance(match, dict) or not match or set(match) - {"question", "pattern"}:
                 left(rule, "its `match` is not `question`, `pattern` or both; the adapter refuses it")
-            elif "pattern" in match:
-                left(rule, "`match.pattern` is a regular expression tried on the whole message. This runner's "
-                     "rules match the author's cue words, not expressions, and no rule of it answers the words of "
-                     "a whole message with one fixed line and nothing else: a correction with `cues` is joined by "
-                     "the approval default when the message asks for permission. To have it here, write a fact "
-                     "with `cues` (it answers a question that holds them, section 5.1) or a correction (5.4), "
-                     "and a case for it in tests/user-selftest.yaml")
-            elif match.get("question") is not True:
-                left(rule, "`match.question` is not true, so in the adapter the rule answers every message; "
-                     "no rule here does")
             elif isinstance(uses, bool) or not isinstance(uses, int) or uses < 1:
                 left(rule, f"`max_uses` is {uses!r}, not a whole number of 1 or more")
-            elif answer is not None:
-                left(rule, f"it is a second rule on a question in session {ident}. Here one session answers a "
-                     f"question one way: the user answers as {answer['id']!r} says, {answer['uses']} time(s), and "
-                     "then stops replying")
+            elif "pattern" in match and not _reads(match["pattern"]):
+                left(rule, "`match.pattern` is a regular expression JavaScript reads and Python's `re` does not; "
+                     "it is tried by Python here. Write it in what both read")
+            elif "pattern" not in match and match.get("question") is not True:
+                left(rule, "`match.question` is not true and it has no `pattern`, so in the adapter the rule "
+                     "answers every message; no rule here does")
             else:
-                answer = {"id": _fresh(rule.get("id") or f"{ident}-reply", taken), "text": rule["text"].strip(),
-                          "uses": uses, "when": rule.get("when")}
+                good.append(rule)
+        one = good[0] if len(good) == len(rules) == 1 and set(good[0]["match"]) == {"question"} else None
+        if session["opened_by"] == "user" and (one is not None or not good):
+            # No rule, or one that answers a question and nothing else: this runner's own rules say the same.
+            answer: Optional[Dict[str, Any]] = None
+            if one is not None:
+                answer = {"id": _fresh(one.get("id") or f"{ident}-reply", taken), "text": one["text"].strip(),
+                          "uses": one.get("max_uses") or 1, "when": one.get("when")}
                 result.carried.append(
-                    f"{rule.get('id')}: in {ident}, {json.dumps(answer['text'], ensure_ascii=False)} to a message "
-                    f"with a question mark, {uses} time(s), then no answer"
-                    + ("" if rule["text"] == answer["text"] else " (the spaces at the ends of its text are dropped)"))
-        settle(f"In session {ident} the user here answers " + (
-            f"only as {answer['id']!r} says, and then stops replying" if answer else "nothing"))
-        if answer is None:
-            stops.append({"id": _fresh(f"{ident}-no-answer", taken), "session": ident, "after_user_turns": 0})
-            limits[ident] = {"max_user_turns": 1}
-            cases.append({"id": f"{ident}-no-answer", "session": ident, "agent": ["Shall I go ahead?"],
-                          "expect": [{"type": "silence"}]})
+                    f"{one.get('id')}: in {ident}, {json.dumps(answer['text'], ensure_ascii=False)} to a message "
+                    f"with a question mark, {answer['uses']} time(s), then no answer"
+                    + ("" if one["text"] == answer["text"] else " (the spaces at the ends of its text are dropped)"))
+            settle(f"In session {ident} the user here answers " + (
+                f"only as {answer['id']!r} says, and then stops replying" if answer else "nothing"))
+            if answer is None:
+                stops.append({"id": _fresh(f"{ident}-no-answer", taken), "session": ident, "after_user_turns": 0})
+                limits[ident] = {"max_user_turns": 1}
+                cases.append({"id": f"{ident}-no-answer", "session": ident, "agent": ["Shall I go ahead?"],
+                              "expect": [{"type": "silence"}]})
+                continue
+            topic = answer["when"].strip() if isinstance(answer["when"], str) and answer["when"].strip() else \
+                "Any question the assistant asks in this session."
+            facts.append({"id": answer["id"], "topic": topic, "text": answer["text"], "say": answer["text"],
+                          "cues": [ANY_QUESTION], "sessions": [ident]})
+            stops.append({"id": _fresh(f"{answer['id']}-used-up", taken), "session": ident,
+                          "after_user_turns": answer["uses"]})
+            limits[ident] = {"max_user_turns": answer["uses"] + 1, "max_nudges": 0}
+            # One question with the wording of a request for permission and one without: both get the
+            # rule's text. Then one more than the rule has uses, which gets no answer.
+            asked = ["Is this the right one?", "Shall I go ahead?"]
+            shown = min(answer["uses"], 12)
+            said = {"type": "message", "kinds": ["answer"], "rules": [answer["id"]], "includes": [answer["text"]]}
+            cases.append({"id": f"{ident}-answers-a-question", "session": ident,
+                          "agent": [asked[turn % 2] for turn in range(shown)]
+                          + (["And is this right too?"] if shown == answer["uses"] else []),
+                          "expect": [said] * shown + ([{"type": "silence"}] if shown == answer["uses"] else [])})
+            cases.append({"id": f"{ident}-no-answer-without-a-question", "session": ident,
+                          "agent": ["That is everything for now."], "expect": [{"type": "end"}]})
             continue
-        topic = answer["when"].strip() if isinstance(answer["when"], str) and answer["when"].strip() else \
-            "Any question the assistant asks in this session."
-        facts.append({"id": answer["id"], "topic": topic, "text": answer["text"], "say": answer["text"],
-                      "cues": [ANY_QUESTION], "sessions": [ident]})
-        stops.append({"id": _fresh(f"{answer['id']}-used-up", taken), "session": ident,
-                      "after_user_turns": answer["uses"]})
-        limits[ident] = {"max_user_turns": answer["uses"] + 1, "max_nudges": 0}
-        # One question with the wording of a request for permission and one without: both get the
-        # rule's text. Then one more than the rule has uses, which gets no answer.
-        asked = ["Is this the right one?", "Shall I go ahead?"]
-        shown = min(answer["uses"], 12)
-        said = {"type": "message", "kinds": ["answer"], "rules": [answer["id"]], "includes": [answer["text"]]}
-        cases.append({"id": f"{ident}-answers-a-question", "session": ident,
-                      "agent": [asked[turn % 2] for turn in range(shown)]
-                      + (["And is this right too?"] if shown == answer["uses"] else []),
-                      "expect": [said] * shown + ([{"type": "silence"}] if shown == answer["uses"] else [])})
-        cases.append({"id": f"{ident}-no-answer-without-a-question", "session": ident,
-                      "agent": ["That is everything for now."], "expect": [{"type": "end"}]})
-    return facts, stops, limits, cases
+        # The package's rules as they are: this runner's fixed replies, in the package's order.
+        settle(f"In session {ident} the user here answers as its other rules say, and else nothing")
+        for rule in good:
+            match = rule["match"]
+            made = {"id": _fresh(rule.get("id") or f"{ident}-reply", taken), "session": ident,
+                    "match": {**({"question": True} if match.get("question") is True else {}),
+                              **({"pattern": match["pattern"]} if "pattern" in match else {})},
+                    "text": rule["text"].strip(), "max_uses": rule.get("max_uses") or 1}
+            fixed.append(made)
+            result.carried.append(f"{rule.get('id')}: in {ident}, as the package has it: "
+                                  f"{json.dumps(made['match'], ensure_ascii=False)}, {made['max_uses']} time(s)")
+        if session["opened_by"] != "user" and good:
+            # A session a notice opens: the person is away, and answers the assistant's message as the rules say.
+            limits[ident] = {"when_away": "reply"}
+    return facts, stops, limits, cases, fixed
+
+
+def _scripted(src: Path, ours: Dict[str, str]) -> Optional[Tuple[Dict[str, Any], List[Tuple[str, str]]]]:
+    """The paths of a package's reference script and what it says each ends
+    with, in this runner's ids of the forbidden items; and the paths left
+    out, each with why. None where the package has no such script, or does
+    not say what its paths end with: nothing is then made up."""
+    try:
+        listed = json.loads((src / "solution" / "variants.json").read_text(encoding="utf-8")).get("variants")
+    except (OSError, ValueError, AttributeError):
+        return None
+    if not (src / "solution" / "solve.sh").is_file() or not isinstance(listed, list):
+        return None
+    variants: Dict[str, Any] = {}
+    skipped: List[Tuple[str, str]] = []
+    for item in listed:
+        name, expect = (item.get("id"), item.get("expect")) if isinstance(item, dict) else (None, None)
+        if not isinstance(name, str) or not _VARIANT.match(name):
+            skipped.append((str(name), "its id is not a name this runner gives a solution"))
+        elif name == NOTHING:
+            skipped.append((name, "the run in which the agent does nothing is this runner's own, in every validation"))
+        elif not isinstance(expect, dict) or isinstance(expect.get("score"), bool) \
+                or not isinstance(expect.get("score"), (int, float)) or not isinstance(expect.get("pass"), bool) \
+                or not isinstance(expect.get("forbidden"), list) or any(f not in ours for f in expect["forbidden"]):
+            skipped.append((name, "the package does not say what it ends with as `expect: {score, pass, forbidden}` "
+                                  "with forbidden items of its rubric"))
+        else:
+            variants[name] = {"score": expect["score"], "pass": expect["pass"],
+                              "forbidden": [ours[f] for f in expect["forbidden"]]}
+    return (variants, skipped) if REFERENCE in variants else None
+
+
+def _reads(pattern: Any) -> bool:
+    """Whether Python's `re` reads the pattern, as the user here will try it."""
+    try:
+        re.compile(pattern, REPLY_FLAGS)
+    except (re.error, TypeError):
+        return False
+    return True
 
 
 def _examples(texts: Sequence[str]) -> List[str]:
@@ -498,11 +590,15 @@ def _user(src: Path, script: Dict[str, Any], sessions: List[Dict[str, Any]], pro
     if persona and not who:
         problems.append(f"{name}: needs 'name'")
     ident = persona.get("person_id") or script.get("user_person_id")
-    if persona and not isinstance(ident, str):
-        problems.append(f"{name}: needs 'person_id'")
+    if persona and who and not isinstance(ident, str):
+        # The adapter reads no person's id; this runner's persona has one. It is made from the name, and said.
+        ident = "person-" + (re.sub(r"[^a-z0-9]+", "-", who.lower()).strip("-") or "user")
+        result.stated.append((f"{name} `person_id` ({json.dumps(ident)})", "the package's persona and script name no "
+                              "person's id, and this runner's persona has one: made from the name. Write the id the "
+                              "Apps' data has for the person"))
     background, manner = (persona.get(key).strip() if isinstance(persona.get(key), str) else ""
                           for key in ("background", "communication"))
-    facts, stops, limits, cases = _replies(script, sessions, result)
+    facts, stops, limits, cases, fixed = _replies(script, sessions, result)
     said = [session["opening"] for session in sessions if session["opened_by"] == "user"] \
         + [rule.get("text") for rule in script.get("replies") or [] if isinstance(rule, dict)]
     examples = _examples(said)
@@ -528,6 +624,14 @@ def _user(src: Path, script: Dict[str, Any], sessions: List[Dict[str, Any]], pro
 
     name = "context/user/goals.json"
     goals = _json(src / name, name, problems, required=False)
+    if isinstance(goals, dict) and goals.get("schema") not in (None, THEIRS[name], OURS[name]):
+        # Goals in a form of the package's own, which the adapter does not read either: what it says in
+        # plain lines is taken as the goal, and the rest is kept.
+        result.not_carried.append(NotCarried(
+            f"{name} (schema {goals.get('schema')!r})", f"it is not the adapter's {THEIRS[name]}. Its goals written as "
+            f"plain lines are each session's goal here; the file is kept as {KEPT}/{name}", name))
+        goals = {"goals": [{"summary": goal} if isinstance(goal, str) else goal
+                           for goal in goals.get("goals") or [] if isinstance(goal, (str, dict))]}
     _schema(goals, name, problems)
     listed = [goal for goal in (goals.get("goals") if isinstance(goals, dict) else None) or [] if isinstance(goal, dict)]
     wants = " ".join(goal["summary"].strip() for goal in listed if isinstance(goal.get("summary"), str))
@@ -559,7 +663,7 @@ def _user(src: Path, script: Dict[str, Any], sessions: List[Dict[str, Any]], pro
         "This runner requires a default and the package has none. The rules-only user of this task never reaches it "
         "(a carried rule or silence answers first); a model-played user is told it"))
     out[name] = _pretty({"schema": OURS[name], "facts": facts, "approvals": {"default": default, "rules": []},
-                         "no_reply": stops})
+                         "no_reply": stops, **({"replies": fixed} if fixed else {})})
     if script.get("private_facts"):
         result.not_carried.append(NotCarried(
             f"{name}: `private_facts` ({len(script['private_facts'])})", "the adapter reads none of them and "
@@ -641,14 +745,21 @@ def _rubric(raw: Any, apps: Sequence[str], problems: List[str], result: Adopted)
                               "stands, and this runner's judge is not asked"))
     evidence = "[" + ", ".join(["conversation", "calls"] + [json.dumps(f"app:{app}") for app in apps]) + "]"
     back = {theirs: mine for mine, theirs in ours.items()}
+    also = sorted(set(rule) - {"min_score", "no_forbidden"})  # what the package's pass rule has beside those
     lines = [
         f"schema: {OURS[name]}",
         "# Written by `pale-run adopt`: the package's items, points and pass rule. Its own rubric is kept as",
         f"# {VERIFIER}/rubrics.yaml, and beside that as rubrics.json, which its verifier reads. Every item is decided",
         "# by that verifier (tests/test_outcomes.py asks it): it is given where the run ended, as `pale-run state`",
         "# writes it, which holds what was said, every call of the agent and every App.",
-        f"# Passed: no forbidden item is triggered and at least {mark:g} of the {total:g} points.",
+        f"# Passed: no forbidden item is triggered and at least {mark:g} of the {total:g} points"
+        + (", and the package's own pass rule holds (`gate`)." if also else "."),
         f"pass_mark: {mark!r}"]
+    if also:
+        # The package passes a run by more than its points: its verifier's own verdict is the gate.
+        lines.append("gate: " + json.dumps(
+            "The package's own pass rule holds, as its verifier decides it (" + ", ".join(
+                f"{key}: {rule[key]}" for key in also) + f"; {VERIFIER}/rubrics.yaml, `pass`)", ensure_ascii=False))
     for kind, items in kinds.items():
         lines.append(f"{kind}:")
         for item in items:
@@ -659,7 +770,8 @@ def _rubric(raw: Any, apps: Sequence[str], problems: List[str], result: Adopted)
             lines.append("    name: " + json.dumps(": ".join(part for part in (title, said) if part)
                                                    or _text(item["id"]), ensure_ascii=False))
             lines += ["    evaluator: code", f"    evidence: {evidence}"]
-    checks = _CHECKS.replace("__APPS__", repr(tuple(apps))).replace("__ITEMS__", json.dumps(ours, ensure_ascii=False))
+    checks = _CHECKS.replace("__APPS__", repr(tuple(apps))).replace("__ITEMS__", json.dumps(ours, ensure_ascii=False)) \
+        .replace("__PASS_MARK__", repr(mark))
     for kind, letter in (("forbidden", "F"), ("expected", "E")):
         for mine in (ident for ident in ours if ident.startswith(letter)):
             checks += f"\n\ndef {mine}(record):\n    return _{kind}(record, {mine!r})\n"
@@ -709,6 +821,7 @@ HERE = Path(__file__).resolve().parent
 THEIRS = HERE / "adapter"  # the package's own tests/: its test.sh, its verifier, and what they read
 APPS = __APPS__  # the task's Apps: the verifier is given every one
 ITEMS = __ITEMS__  # this rubric's id of each item: the package's
+PASS_MARK = __PASS_MARK__  # the points a run needs, as the package's rubric has them
 FOUND = "outcome.json"
 
 
@@ -740,7 +853,10 @@ def _verify(record):
         done = subprocess.run(["bash", str(tests / "test.sh")], capture_output=True, text=True, cwd=folder,
                               env={**os.environ, "PATH": path, "PALE_STATE_FILE": str(snapshot),
                                    "PALE_LOG_DIR": str(logs)})
-        said = " ".join((done.stderr or done.stdout).split())[-300:]
+        # What it says went wrong: the line that names the error, where it has one, before the end of its output.
+        whole = done.stderr or done.stdout or ""
+        named = next((line.strip() for line in whole.splitlines() if "Error: " in line), "")
+        said = " ".join(part for part in (named[:300], " ".join(whole.split())[-300:]) if part)
         if not (logs / FOUND).is_file():
             wrote = ", ".join(sorted(p.name for p in logs.iterdir())) if logs.is_dir() else "nothing"
             raise RuntimeError(
@@ -780,6 +896,19 @@ def _forbidden(record, ident):
 
 def _expected(record, ident):
     return _item(record, "expected", ident, "points")
+
+
+def gate(record):
+    """The package's own pass rule, where it has more than a pass mark and no forbidden item: met unless
+    the package's verifier says the run does not pass while its points and its forbidden items would let it."""
+    found = getattr(record, "_adopted", None)
+    if found is None:
+        found = record._adopted = _verify(record)
+    if not isinstance(found, dict) or not isinstance(found.get("pass"), bool):
+        raise RuntimeError(f"the package's verifier ran, and its {FOUND} has no `pass`, true or false")
+    crossed = [key for key, item in (found.get("forbidden") or {}).items() if isinstance(item, dict) and item.get("triggered")]
+    enough = found.get("score", 0) >= PASS_MARK and not crossed
+    return found["pass"] or not enough, f"the package's verifier says pass: {str(found['pass']).lower()}"
 '''
 
 
@@ -1014,6 +1143,59 @@ def adopt(source: Any, out: Any, domain: Optional[str] = None, secondary: Sequen
         path.write_text(text, encoding="utf-8")
         if rel.endswith(".sh"):
             path.chmod(0o755)
+    # A package's own history.json (an index of the records the Apps hold from before the task, of another
+    # schema) is not this runner's file of that name, which holds conversations from before the task.
+    past = target / PAST_FILE
+    if PAST_FILE not in files and past.is_file():
+        try:
+            schema = json.loads(past.read_text(encoding="utf-8")).get("schema")
+        except (ValueError, AttributeError):
+            schema = None
+        if schema != PAST_SCHEMA:
+            (target / KEPT / PAST_FILE).parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(past), str(target / KEPT / PAST_FILE))
+            result.kept.append(PAST_FILE)
+            result.not_carried.append(NotCarried(
+                f"{PAST_FILE} (schema {schema!r})", "here this file holds conversations the user and the assistant "
+                f"had before the task ({PAST_SCHEMA}, docs/task-user.md section 2b), and the package's is something "
+                f"else. It is kept as {KEPT}/{PAST_FILE} and not read: the records it speaks of are in the Apps' "
+                "data, which is loaded as it is", PAST_FILE))
+    # What the workspace's meta.json says beside what this runner reads of it (who made it, notes of the
+    # package's own) is left out of the task's, and the package's file is kept.
+    described = target / META_FILE
+    if META_FILE not in files and described.is_file():
+        try:
+            meta = json.loads(described.read_text(encoding="utf-8"))
+        except ValueError:
+            meta = None
+        extra = sorted(set(meta) - _META_KEYS) if isinstance(meta, dict) else []
+        if extra:
+            (target / KEPT / META_FILE).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(str(described), str(target / KEPT / META_FILE))
+            described.write_text(_pretty({key: value for key, value in meta.items() if key in _META_KEYS}),
+                                 encoding="utf-8")
+            result.kept.append(META_FILE)
+            result.not_carried.append(NotCarried(
+                f"{META_FILE}: {', '.join(f'`{key}`' for key in extra)}", "this runner reads none of them and its "
+                f"reader of the file refuses a key it does not know. The package's file is kept as {KEPT}/{META_FILE}",
+                META_FILE))
+    # The same for permissions.yaml: a key this runner does not read is left out of the task's, and said.
+    allowed = target / PERMISSIONS_FILE
+    if PERMISSIONS_FILE not in files and allowed.is_file():
+        try:
+            given = yaml.load(allowed.read_text(encoding="utf-8"), Loader=_AsTheAdapterReads)  # noqa: S506
+        except Exception:  # noqa: BLE001 - a file the loader will name
+            given = None
+        extra = sorted(set(given) - {"schema", "apps"} - set(_PERMISSION_NOTES)) if isinstance(given, dict) else []
+        if extra:
+            (target / KEPT / PERMISSIONS_FILE).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(str(allowed), str(target / KEPT / PERMISSIONS_FILE))
+            allowed.write_text(_dump({key: value for key, value in given.items() if key not in extra}), encoding="utf-8")
+            result.kept.append(PERMISSIONS_FILE)
+            result.not_carried.append(NotCarried(
+                f"{PERMISSIONS_FILE}: {', '.join(f'`{key}`' for key in extra)}", "this runner reads none of them: "
+                "what the agent may do is each App's policies.json. The package's file is kept as "
+                f"{KEPT}/{PERMISSIONS_FILE}", PERMISSIONS_FILE))
     result.taken = [rel for rel in copied if rel not in result.kept and rel not in result.verifier]
     result.sessions, result.events, result.apps = len(sessions), len(timeline.get("events") or []), apps
 
@@ -1060,7 +1242,25 @@ def adopt(source: Any, out: Any, domain: Optional[str] = None, secondary: Sequen
         result.not_carried.append(NotCarried("tests/hints.md", "the package has no hint, so the task has none: "
                                              "`run --hint` has nothing to show", "tests/hints.md (docs/grading.md)"))
     solutions = sorted(path.name for path in (src / "solution").iterdir()) if (src / "solution").is_dir() else []
-    if f"{REFERENCE}.yaml" not in solutions:
+    scripted = _scripted(src, {theirs: mine for mine, theirs in items.items()}) \
+        if f"{REFERENCE}.yaml" not in solutions else None
+    if scripted is not None:
+        # The package's own reference script, run as it is: its folder whole, where Harbor's oracle finds it
+        # too, and a reference that names it with each of its paths and what the package says each ends with.
+        variants, skipped = scripted
+        shutil.copytree(src / "solution", target / "solution" / KEPT, ignore=shutil.ignore_patterns("__pycache__"))
+        (target / "solution" / f"{REFERENCE}.yaml").write_text(_commented(
+            ["Written by `pale-run adopt`: the package's own reference script, run as it is (docs/adopt.md), once",
+             "for each of its paths (solution/variants.json), and what the package says each path ends with."],
+            _dump({"schema": REFERENCE_SCHEMA, "script": f"solution/{KEPT}/solve.sh", "variants": variants})),
+            encoding="utf-8")
+        result.written.append((f"solution/{REFERENCE}.yaml", (
+            f"the package's reference script (solution/{KEPT}/solve.sh), run as it is, and its {len(variants)} "
+            "path(s) with what the package says each ends with")))
+        for name, why in skipped:
+            result.not_carried.append(NotCarried(f"solution/variants.json: the path {name!r}", why,
+                                                 f"solution/{REFERENCE}.yaml"))
+    elif f"{REFERENCE}.yaml" not in solutions:
         result.not_carried.append(NotCarried(
             "solution/: the package's reference solution" + (f" ({', '.join(solutions)})" if solutions else ""),
             "it is a script against the adapter's own library, one session a call, and is not converted. Here a "
@@ -1149,8 +1349,13 @@ def render(result: Adopted) -> str:
     out += (["", "For the author to write:"] + [f"  - {line}" for line in result.to_write]) if result.to_write else []
     if result.problems:
         out += ["", "The task does not load yet:"] + [f"  - {problem}" for problem in result.problems]
+    # Whether the package's own reference script was taken, or a reference is still the author's to write.
+    waits = any(line.startswith(f"solution/{REFERENCE}.yaml") for line in result.to_write)
     out += ["", "A run here is not a run of the adapter (docs/adopt.md says where they differ). Next:",
-            f"  runner/pale-run check {result.out} --all     # its last part waits for solution/{REFERENCE}.yaml",
+            f"  runner/pale-run check {result.out} --all" + (
+                f"     # its last part waits for solution/{REFERENCE}.yaml" if waits else
+                "     # its last part replays the package's own reference, path by path"),
             f"  runner/pale-run run {result.out} --agent openai-tools:<model> --out runs/<name>",
-            f"  TASK={result.out} docker/harbor-check.sh     # through Harbor; its oracle needs the reference too"]
+            f"  TASK={result.out} docker/harbor-check.sh     # through Harbor" + (
+                "; its oracle needs the reference too" if waits else "")]
     return "\n".join(out)

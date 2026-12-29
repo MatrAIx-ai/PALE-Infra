@@ -64,12 +64,16 @@ AGENT_LOGS = "/logs/agent"  # where Harbor's agents write their own logs, as AGE
 # Harbor's default, a model on the server answered that it had no tools: Hermes shows an MCP server's
 # tools through its tool search and not among the others.
 # Claude Code: its own tools that reach beyond the task are taken away (a shell, files, the web, agents of
-# its own), by the names they have had; the runner's MCP server's stay. mini-swe-agent has a shell and
-# nothing else, by its design, and no setting of it changes that.
+# its own), by the names they have had; the runner's MCP server's stay. So are its own timers
+# (ScheduleWakeup, the Cron tools, RemoteTrigger): they run on the machine's clock, not the task's, and one
+# is named like the task's `schedule_wakeup`. An agent that set one in a session a notice had opened then
+# waited for it until Harbor's time limit (the public project's pull request #282, 2026-12-27).
+# mini-swe-agent has a shell and nothing else, by its design, and no setting of it changes that.
 SETTINGS = {
     "hermes": {"toolsets": f"mcp-{MCP_SERVER}"},
     "claude-code": {"disallowed_tools": "Bash,BashOutput,KillShell,KillBash,Read,Write,Edit,MultiEdit,NotebookEdit,"
-                                        "Glob,Grep,WebFetch,WebSearch,Task,Agent,TodoWrite"},
+                                        "Glob,Grep,WebFetch,WebSearch,Task,Agent,TodoWrite,"
+                                        "ScheduleWakeup,CronCreate,CronDelete,CronList,RemoteTrigger"},
 }
 OWN = "own"  # the runner's memory that is the agent's own
 
