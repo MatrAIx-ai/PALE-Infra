@@ -2,6 +2,25 @@
 
 This infrastructure has one version number. A release is the tag `vX.Y.Z` on `main`, and `pale-run --version` says which one you have. Before 1.0, the middle number goes up when a task, a record or a command made for the version before may no longer work as it was.
 
+## 0.3.6 (2026-12-30)
+
+An App can be a service reached over HTTP, and two faults found when packages built on the public adapter were run with an agent of Harbor's are fixed. A task and a record of 0.3.5 are read as before.
+
+**Added**
+
+- An App that is a service. `served` in the timeline names the addresses of an App's two connections, and the runner speaks MCP with it over HTTP where it starts every other App as a process. The task may give the command that starts the service and a token by the name of its variable. The address is this machine's, a private one or a service of the task's compose file. [docs/served-apps.md](docs/served-apps.md)
+- `--memory full --memory-option limit=<characters>`: how much of the earlier sessions the agent is shown before the oldest tool results are left out.
+
+**Fixed**
+
+- With an agent of Harbor's own, a task with long sessions stopped at the start of a later one ("Argument list too long"). The earlier sessions are now held to what Harbor can hand its agent in one turn, and a text that still does not fit fails the turn with what to change.
+- A fixed reply of the user that matches any message answered the assistant's closing courtesy too, and that answer the next, until the session's turns ran out. The same reply is no longer given again to a message that asks nothing and follows no change in an App.
+
+**Checked**
+
+- Through Harbor in a container: a reference that is a script, and a task with a screen, with Harbor's oracle, this repository's baseline harness, Claude Code and Hermes Agent. [docs/harbor.md](docs/harbor.md)
+- Two packages built on the public adapter, with the agent, model and judge their authors used: the scores here are the ones the authors report. [docs/adopt.md](docs/adopt.md)
+
 ## 0.3.5 (2026-12-28)
 
 Two things. The agent can be given a screen: an App's own page, worked with a pointer and keys. And a task package written for the public project's adapter (`scripts/lifepack` there, with its pull request #322) now runs here as it stands, its user's reply rules and its reference solution included. A task and a record of 0.3.4 are read as before.

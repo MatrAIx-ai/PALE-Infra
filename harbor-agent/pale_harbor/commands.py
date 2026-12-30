@@ -244,6 +244,16 @@ def reply(text: Optional[str]) -> Dict[str, Any]:
     return {"state": "gone"}
 
 
+# Harbor's classes give their agent a turn's text as one variable of the environment (`docker exec -e`), and
+# Linux holds one such string to 131072 bytes (MAX_ARG_STRLEN); a longer one fails before the agent starts
+# ("Argument list too long"). TOLD_AT_MOST leaves room for the variable's name. MEMORY_LIMIT is what the
+# full memory shows at most for these agents, in characters of the recorded items: with it the text of a
+# turn stays under the limit for conversations in any script (a character is at most four bytes, and most
+# of a record is ASCII), and what does not fit is the oldest tool results, left out and said so.
+TOLD_AT_MOST = 130_000
+MEMORY_LIMIT = 80_000
+
+
 def instruction(turn: Mapping[str, Any], resumes: bool) -> tuple:
     """What to tell Harbor's agent for a turn the runner handed out, and
     whether it goes on from where it stopped.

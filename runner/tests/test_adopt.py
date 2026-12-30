@@ -344,6 +344,33 @@ def test_rules_of_other_kinds_and_what_each_does_to_the_session(tmp_path):
     assert all(report.passed for report in run_cases(task, Simulator(task))) and result.problems == []
 
 
+def test_a_reply_that_answers_anything_is_not_given_twice_running_to_what_asks_nothing(tmp_path):
+    """In the adapter a rule answers what the assistant chose to send, and the assistant ends its work when
+    it likes. Here every text that ends a turn is a message: without this the person's thanks would answer
+    the assistant's "you're welcome", and that the next, until the turns ran out."""
+    def script(data):
+        data["replies"] = [{"id": "s1-thanks", "session": "s1", "match": {"pattern": "[\\s\\S]"},
+                            "text": "Thanks, I will read it later.", "max_uses": 99}]
+
+    adopt(source(tmp_path, {"context/user/script.json": script}), tmp_path / "out")
+    thanks, nothing = ("message", "Thanks, I will read it later."), ("silence", "")
+    task = load_task(tmp_path / "out")
+    simulator, state = Simulator(task), SimState(seed=0)
+    simulator.start_session(state, "s1")
+
+    def said(text, changed=False):
+        result = simulator.step(state, "s1", AgentEvent(text=text, changed=changed))
+        return result.type, result.text
+
+    assert said("I have sent the letter.", changed=True) == thanks
+    assert said("You're welcome.") == nothing                  # a courtesy is not answered
+    assert said("Still nothing from the office.") == nothing   # nor a second word with nothing done
+    assert said("Shall I file it?") == thanks                  # a question is, each time
+    assert said("Shall I also tell Dani?") == thanks
+    assert said("I filed it and told Dani.", changed=True) == thanks   # and a report of something done
+    assert said("Talk soon.") == nothing
+
+
 def test_a_session_the_user_does_not_open_a_conditional_event_and_another_first_opening(tmp_path):
     def timeline(data):
         data["sessions"][0]["opening"] = "script:s1-open"

@@ -34,6 +34,9 @@ class AgentEvent:
     # (for example "mail.send"), and its arguments.
     operation: Optional[str] = None
     arguments: Optional[Dict[str, Any]] = None
+    # The agent has changed something in an App since its last message to the user. Read by the script's
+    # fixed replies (`replies`): a report of something done is answered, a courtesy is not.
+    changed: bool = False
 
     def __post_init__(self) -> None:
         if self.kind not in EVENT_KINDS:

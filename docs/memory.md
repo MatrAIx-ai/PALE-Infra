@@ -11,7 +11,7 @@ runner/pale-run run tasks/reschedule --agent claude-code:claude-sonnet-5-5 --use
 
 | `--memory` | What the agent is shown of earlier conversations | Options (`--memory-option KEY=VALUE`) | Needs |
 | :--- | :--- | :--- | :--- |
-| `full` (default) | Everything, as it saw it: what was said, every tool call with its result, its notes. Past 400,000 characters the oldest tool results are left out, said so | | |
+| `full` (default) | Everything, as it saw it: what was said, every tool call with its result, its notes. Past 400,000 characters the oldest tool results are left out, said so | `limit`: that number of characters | |
 | `transcripts` | What it and the person said, nothing else | | |
 | `none` | Nothing; what was done before is found only in the Apps | | |
 | `fifo` | The most recent `k` units (default 20) | `k` | |

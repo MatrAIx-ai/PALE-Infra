@@ -264,6 +264,7 @@ For a task whose user answers by fixed rules and nothing else, as a task written
 
 - In a session that has such rules, they alone decide what the person answers, whoever plays the user. Each message of the assistant is tried on the session's rules in the file's order; the first that matches and has uses left answers with its `text`, word for word. With none, the person does not reply.
 - `match.question`: the message has a question mark. `match.pattern`: a regular expression found anywhere in the message, whatever the case (Python's `re`, with `\w`, `\d` and `\b` for ASCII). With both, both hold. `max_uses` is 1 unless given.
+- The same reply is not given again to a message that asks nothing and follows no change in an App. In the adapter a rule answers what the assistant chose to send (`chat.send`) and the assistant ends its work when it likes; here every text that ends a turn is a message, so a rule that matches anything would answer the assistant's "you're welcome" too, and that answer the next. A message with a question mark is answered each time, and so is one that reports something the assistant has since done.
 - In a session the user does not open they answer only with `when_away: reply` in `goals.json`.
 - A session without such rules is decided as section 6 says. The two are not mixed in one session.
 

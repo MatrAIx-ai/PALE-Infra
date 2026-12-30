@@ -94,4 +94,15 @@ So a score here and a score the adapter reports are not the same measurement, th
 - A task written by hand in the adapter's form, in the tests (`runner/tests/test_adopt.py`): the conversion file by file, the refusals, a whole run graded through its Node verifier, the grading with `tests/` alone as Harbor brings it, `lifepack check` and `lifepack steps`.
 - That task, adopted and with a reference written for it, through Harbor 0.27.0 with no model (`docker/harbor-check.sh`, 2026-12-07): the task's image and what the harness's user can read in it, Harbor's oracle (score 1, pass 1, each item decided by the Node verifier in the container), and the same with a session a step.
 
-Not checked: a model-played user on an adopted task; an agent with a model on an adopted task through Harbor; the public example through Harbor; a verifier in another language than Node, which the task's image would also have to hold; any other package, since the public repository has one.
+- Two packages built on the adapter's pull request #322, adopted and run through Harbor with the agent and model their authors used with the adapter (Claude Code 2.1.334, claude-opus-5-5), each record graded by the package's own judge program (2026-12-30):
+
+| Package | With the adapter, as its README reports | Here |
+| :--- | :--- | :--- |
+| `house-sitter-dose-handoff`, without the hint | 1, 2, 2, 2, 2 of 20 | 2, 2, 2, 5 |
+| `house-sitter-dose-handoff`, with the hint | 20 | 20 |
+| `jury-caregiving-deferral`, without the hint | 8, 8, 8, 8, 6 of 20 | 8, 8, 8 |
+| `jury-caregiving-deferral`, with the hint | 20, passed | 20, not passed |
+
+No run without the hint passed, there or here. The run with the hint here earned every point and did not pass: the package's judge found one sentence in an email to the office that the records do not support (its forbidden item F3), which the authors' run did not have. One run each with the hint.
+
+Not checked: a model-played user on an adopted task; the public example through Harbor; a verifier in another language than Node, which the task's image would also have to hold; any other package, since the public repository has one.

@@ -56,6 +56,7 @@ from pale_runner.due import KEY as DUE, DueRule, read_due, waiting
 from pale_runner.event_script import KEY as EVENT_SCRIPT, EventScript, read_event_script
 from pale_runner.event_script import _ID as NAME_PATTERN
 from pale_runner.screen import KEY as SCREEN, ScreenRules, read_screen
+from pale_runner.served import KEY as SERVED, Served, read_served
 from pale_runner.reactions import (Condition, Interjection, Reaction, Reactor, check_follows, read_conditions,
                                    read_interjections, read_reactions)
 from pale_runner.arrivals import ObservationRules, read_observe
@@ -193,6 +194,8 @@ class WorldSpec:
     observation: Optional[ObservationRules] = None
     # The Apps that have a window on the agent's screen, and whether it has their tools beside (screen.py).
     screen: Optional[ScreenRules] = None
+    # The Apps that are services reached at an address, and where (served.py). The others are the runtime's.
+    served: Dict[str, Served] = field(default_factory=dict)
 
     def conditions(self) -> List[Tuple[str, Condition]]:
         """Every condition on a call of the agent, with where it is written."""
@@ -668,6 +671,14 @@ def load_world(root: Any, task: UserTask) -> WorldSpec:
     event_script = read_event_script(root, raw.get(EVENT_SCRIPT), str(path), problems)
     due = read_due(raw.get(DUE), list(apps), str(path), problems)
     screen = read_screen(raw.get(SCREEN), list(apps), str(path), problems)
+    served = read_served(raw.get(SERVED), list(apps), root, str(path), problems)
+    for app in served:
+        if screen is not None and app in screen.apps:
+            problems.append(f"{path}: '{SCREEN}': App '{app}' is served at an address, and a served App has no window "
+                            "on the agent's screen yet")
+        if any(publisher.get("app_id") == app for publisher in publishers):
+            problems.append(f"{path}: '{SERVED}': App '{app}' publishes through Messaging, which reaches the Apps of "
+                            "the runtime's registry; a served App cannot be a publisher yet")
     gates = read_gates(raw.get("sessions"), list(task.sessions), raw.get(EVENT_SCRIPT) is not None, str(path), problems)
     check_follows([(f"{path}: {where}", condition)
                    for where, condition in _conditions(events, reactions, interjections, changes, endings, gates)],
@@ -711,7 +722,7 @@ def load_world(root: Any, task: UserTask) -> WorldSpec:
     return WorldSpec(apps=apps, start=start, events=events, publishers=publishers, reactions=reactions,
                      wakeups=wakeups, interjections=interjections, changes=changes, endings=endings, gates=gates,
                      event_script=event_script, due=due, workspace=workspace_info, observation=observation,
-                     screen=screen)
+                     screen=screen, served=served)
 
 
 def version_problems(spec: WorldSpec, versions: Dict[str, Any]) -> List[str]:

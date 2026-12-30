@@ -86,7 +86,11 @@ class PaleAgent(BaseAgent):
             # Every agent of Harbor's is told the earlier sessions by the runner, the same for all: as
             # Harbor runs them, none of those tried keeps anything from one session to the next (it turns
             # Hermes's memory off). `--memory own` is for an agent whose own memory is to be measured.
-            self._runner_options = f"{self._runner_options} --memory full".strip()
+            # Harbor gives its agent a turn's text as one value of the environment, which the system holds
+            # to about 128 kB (commands.TOLD_AT_MOST): beyond the limit here the oldest tool results are
+            # left out, said so, and the agent finds them in the Apps again.
+            self._runner_options = (f"{self._runner_options} --memory full "
+                                    f"--memory-option limit={commands.MEMORY_LIMIT}").strip()
         # What Harbor's agent has in its environment beside what Harbor gives it (commands.ENVIRONMENT).
         self._inner_env = {name: value for name, value in
                            commands.ENVIRONMENT.get(self._inner.name() if self._inner is not None else "", {}).items()
@@ -247,6 +251,12 @@ class PaleAgent(BaseAgent):
         self._turns += 1
         text, goes_on = commands.instruction(turn, bool(inner.capabilities.resume))
         text = commands.told(text, inner.name())
+        size = len(text.encode("utf-8"))
+        if size > commands.TOLD_AT_MOST:
+            return {"error": f"what {inner.name()} is told for this turn is {size} bytes, and Harbor gives its agent a "
+                             f"turn's text as one value of the environment, which holds {commands.TOLD_AT_MOST} at most. "
+                             "Give the run a memory that shows less (runner_options=--memory full --memory-option "
+                             "limit=<characters>, or --memory fifo, rag, search)"}
         trajectory = Path(self.logs_dir) / "trajectory.json"
         trajectory.unlink(missing_ok=True)  # only this turn's is read below
         used = AgentContext()

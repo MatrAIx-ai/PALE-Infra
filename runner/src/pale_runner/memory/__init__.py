@@ -237,9 +237,20 @@ def make_memory(spec: Any, agent: Any = None) -> Memory:
     if isinstance(spec, str):
         spec = MemorySpec(spec)
     spec.check()
-    if spec.name in (FULL, TRANSCRIPTS, NONE):
+    if spec.name == FULL:
+        known_options(spec.options, ("limit",), spec.name)
+        if "limit" not in spec.options:
+            return FullContext()
+        try:
+            limit = int(spec.options["limit"])
+        except ValueError:
+            limit = 0
+        if limit < 1000:
+            raise ValueError("the memory full: limit is a number of characters, 1000 or more")
+        return FullContext(limit)
+    if spec.name in (TRANSCRIPTS, NONE):
         known_options(spec.options, (), spec.name)
-        return {FULL: FullContext, TRANSCRIPTS: Transcripts, NONE: NoMemory}[spec.name]()
+        return {TRANSCRIPTS: Transcripts, NONE: NoMemory}[spec.name]()
     if spec.name == OWN:
         known_options(spec.options, (), spec.name)
         from pale_runner.memory.own import Own
