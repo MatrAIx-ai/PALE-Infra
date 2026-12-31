@@ -90,6 +90,21 @@ VERIFIER = "tests/adapter"
 # What a run through Harbor needs of a task, the same in every task of this repository (docs/harbor.md).
 HARBOR_FILES = {"environment/Dockerfile": DOCKERFILE, "environment/docker-compose.yaml": COMPOSE,
                 "tests/test.sh": TEST_SH, "solution/solve.sh": SOLVE_SH}
+# An adopted task's test.sh. Every item is decided by the package's own verifier, so `PALE_JUDGE` is the
+# verifier's to read (its `command`, its stand-in) and is not given to this runner as a judge of its own;
+# and the Python packages the verifier needs, where the image has them (VERIFIER_PYTHON), come first.
+VERIFIER_PYTHON = "/opt/pale-verifier"
+ADOPTED_TEST_SH = TEST_SH.replace(
+    "Items a judge decides need PALE_JUDGE\n# (PROVIDER:MODEL) and its key; without them such a run is not graded.",
+    "Every item is decided by the package's own\n# verifier (tests/adapter/), which reads PALE_JUDGE and the key "
+    "itself: give\n# them as the package says (harbor run --ve).",
+).replace(
+    'mkdir -p "$out"\n', 'mkdir -p "$out"\n'
+    f'[ -d {VERIFIER_PYTHON}/bin ] && export PATH="{VERIFIER_PYTHON}/bin:$PATH"\n',
+).replace(' ${PALE_JUDGE:+--judge "$PALE_JUDGE"}', "")
+assert ADOPTED_TEST_SH.count("PALE_JUDGE") == 1 and VERIFIER_PYTHON in ADOPTED_TEST_SH
+# A Python package a Dockerfile installs at one version: `anthropic==2.16.0` on a `pip install` line.
+_PIN = re.compile(r"(?<![\w.-])([A-Za-z0-9][A-Za-z0-9._-]*==[A-Za-z0-9][A-Za-z0-9.+!-]*)")
 NOT_CARRIED = f"{KEPT}/NOT-CARRIED.md"
 # The schemas of the adapter's files, and of this runner's files of the same name.
 TIMELINE_SCHEMA = "pale.timeline/0.1"  # the same name on both sides; the contents differ
@@ -1036,6 +1051,29 @@ def _commented(said: Sequence[str], body: str) -> str:
     return "\n".join([first] + [f"# {line}" for line in lines]) + "\n" + rest
 
 
+def _pins(dockerfile: str) -> List[str]:
+    """The Python packages the package's own image installs at a fixed
+    version, in its order: what its verifier may need (its judge program)."""
+    found: List[str] = []
+    for line in dockerfile.replace("\\\n", " ").splitlines():
+        if "pip" in line and " install" in line and not line.lstrip().startswith("#"):
+            found += [pin for pin in _PIN.findall(line) if pin not in found]
+    return found
+
+
+def _dockerfile(pins: Sequence[str]) -> str:
+    """This repository's image of a task, with the package's pinned Python
+    packages in an environment of their own, which the system's Python (no
+    pip, by the distribution's rule) is left out of."""
+    if not pins:
+        return DOCKERFILE
+    return DOCKERFILE + (
+        "# What the package's own image installs for its verifier (adapter/environment/Dockerfile), at the\n"
+        "# versions it names: tests/test.sh puts them first on the PATH.\n"
+        f"RUN python3 -m venv {VERIFIER_PYTHON} \\\n"
+        f" && {VERIFIER_PYTHON}/bin/pip install --no-cache-dir {' '.join(pins)}\n")
+
+
 def adopt(source: Any, out: Any, domain: Optional[str] = None, secondary: Sequence[str] = ()) -> Adopted:
     """Write the adapter-form task at `source` as a task of this runner in
     `out`, which must not exist. Raises AdoptError, with nothing written, when
@@ -1111,6 +1149,10 @@ def adopt(source: Any, out: Any, domain: Optional[str] = None, secondary: Sequen
     with_harbor, not_set = _harbor_toml(toml_text)
     files["task.toml"] = _task_toml(with_harbor, zone, primary, others, apps, provenance)
     files.update(HARBOR_FILES)
+    theirs_image = src / "environment" / "Dockerfile"
+    pins = _pins(theirs_image.read_text(encoding="utf-8", errors="replace")) if theirs_image.is_file() else []
+    files["environment/Dockerfile"] = _dockerfile(pins)
+    files["tests/test.sh"] = ADOPTED_TEST_SH
     files["tests/rubrics.yaml"] = rubric_yaml
     # The package's rubric as its adapter's build converts it for the verifier, whose image has no YAML reader.
     files[f"{VERIFIER}/rubrics.json"] = _pretty(rubric)
@@ -1219,9 +1261,12 @@ def adopt(source: Any, out: Any, domain: Optional[str] = None, secondary: Sequen
         f"{VERIFIER}/rubrics.json": "the package's rubric as its adapter's build gives it to the verifier",
         "tests/test_outcomes.py": "one check per item; each asks the package's verifier, run once per record through "
                                   f"{VERIFIER}/test.sh",
-        "environment/Dockerfile": "for Harbor: this repository's image of a task, the world image with the task in it",
+        "environment/Dockerfile": "for Harbor: this repository's image of a task, the world image with the task in it"
+                                  + (f", and the Python packages the package's own image pins ({', '.join(pins)})"
+                                     if pins else ""),
         "environment/docker-compose.yaml": "for Harbor: the task's folder as the image's build context",
-        "tests/test.sh": "for Harbor: grades the run's record (`pale-run grade`) and writes the reward",
+        "tests/test.sh": "for Harbor: grades the run's record (`pale-run grade`) and writes the reward; "
+                         "PALE_JUDGE is left to the package's verifier",
         "solution/solve.sh": "for Harbor's oracle: replays solution/reference.yaml",
         "tests/hints.md": "the package's hint under this runner's header, for every session of a run with --hint",
         "tests/user-selftest.yaml": f"{len(cases)} case(s) that hold the user here to the package's reply rules",

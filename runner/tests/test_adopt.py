@@ -26,7 +26,7 @@ from pale_user.schema import load_task, tomllib
 from pale_user.selftest import run_cases
 from pale_user.simulator import SimState, Simulator
 
-from pale_runner.adopt import KEPT, NOT_CARRIED, VERIFIER, AdoptError, adopt, render
+from pale_runner.adopt import ADOPTED_TEST_SH, KEPT, NOT_CARRIED, VERIFIER, VERIFIER_PYTHON, AdoptError, adopt, render
 from pale_runner.agent import ScriptedAgent
 from pale_runner.cli import main
 from pale_runner.grading import grade, load_rubric
@@ -878,8 +878,13 @@ def test_what_harbor_needs_is_this_repositorys_in_place_of_the_adapters(made):
     are the ones every task here has, and the adapter's own are kept."""
     result, out = made
     for name, text in (("environment/Dockerfile", DOCKERFILE), ("environment/docker-compose.yaml", COMPOSE),
-                       ("tests/test.sh", TEST_SH), ("solution/solve.sh", SOLVE_SH)):
+                       ("solution/solve.sh", SOLVE_SH)):
         assert (out / name).read_text() == text == (SHED / name).read_text()
+    # test.sh is every task's but for the judge: the items are the package's verifier's to decide, so
+    # PALE_JUDGE is its own to read and is not handed to this runner as a judge.
+    ours, every = (out / "tests/test.sh").read_text(), TEST_SH
+    assert ours == ADOPTED_TEST_SH and "--judge" in every and "--judge" not in ours
+    assert 'pale-run grade "$run" --task "$task" --reward "$out/reward.json"\n' in ours
     assert all((out / name).stat().st_mode & 0o111 for name in ("tests/test.sh", "solution/solve.sh"))
     assert "pale-task/install.sh" in (out / KEPT / "environment/Dockerfile").read_text()
     assert "reference.cjs" in (out / KEPT / "solution/solve.sh").read_text()
@@ -892,6 +897,23 @@ def test_what_harbor_needs_is_this_repositorys_in_place_of_the_adapters(made):
         assert "in place of the package's environment/Dockerfile (adapter/environment/Dockerfile), tests/test.sh " \
                "(tests/adapter/test.sh), solution/solve.sh (adapter/solution/solve.sh)" in text
         assert "the timeouts the package states stand" in text
+
+
+def test_python_packages_the_packages_image_pins_are_in_the_image_for_its_verifier(tmp_path):
+    """A verifier that asks a model through a program of its own needs what
+    the package's image installed for it; the system's Python has no pip, so
+    they are in an environment of their own that test.sh puts first."""
+    source = tmp_path / "package-task"
+    shutil.copytree(FIXTURE, source)
+    theirs = source / "environment" / "Dockerfile"
+    theirs.write_text(theirs.read_text() + "\n# not this one: pip install left==0.1\nRUN apt-get install -y python3-pip \\\n"
+                      " && python3 -m pip install --no-cache-dir --break-system-packages anthropic==2.16.0 httpx==0.28.1\n")
+    result = adopt(source, tmp_path / "task")
+    image = (tmp_path / "task" / "environment" / "Dockerfile").read_text()
+    assert image.startswith(DOCKERFILE) and "left==" not in image
+    assert f"{VERIFIER_PYTHON}/bin/pip install --no-cache-dir anthropic==2.16.0 httpx==0.28.1\n" in image
+    assert f'export PATH="{VERIFIER_PYTHON}/bin:$PATH"' in (tmp_path / "task" / "tests" / "test.sh").read_text()
+    assert "anthropic==2.16.0, httpx==0.28.1" in dict(result.written)["environment/Dockerfile"]
 
 
 @pytest.mark.parametrize("theirs, wanted", [

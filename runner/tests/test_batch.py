@@ -91,7 +91,11 @@ def test_a_run_with_faults_or_a_damaged_record_is_not_counted_as_clean(tmp_path)
     assert group["runs"] == 3 and group["clean"] == 1
     reasons = [row.get("why_not_clean", "") for row in group["rows"]]
     assert "agent_error" in reasons[0] and reasons[1] == "" and "record not verified" in reasons[2]
-    assert "not clean:" in render(summarize(tmp_path / "batch"))
+    # Whose failure each was (failures.py): the agent's own in the first, the record's in the third.
+    assert group["failed"] == {"agent": 1, "runner": 1} and group["rows"][1]["failed"] == []
+    text = render(summarize(tmp_path / "batch"))
+    assert "not clean [agent]:" in text and "not clean [runner]:" in text
+    assert "of 3 run(s), 1 on the side of the agent, 1 on the side of the runner" in text
 
 
 def test_resume_keeps_finished_runs_and_makes_the_missing_ones(tmp_path):

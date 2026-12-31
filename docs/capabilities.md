@@ -1,6 +1,6 @@
 # What a task can ask of the platform
 
-Task authors collected what their proposals need from the platform, as opposed to from one App, in [issue #135](https://github.com/MatrAIx-ai/Personal-Agents-Last-Exam/issues/135) of the public repository. This page answers it row by row: what is here in version 0.3.6, what the author writes to have it, where the contract is written down, and what is not here. For an App that lacks an operation, see the App's own issue there.
+Task authors collected what their proposals need from the platform, as opposed to from one App, in [issue #135](https://github.com/MatrAIx-ai/Personal-Agents-Last-Exam/issues/135) of the public repository. This page answers it row by row: what is here in version 0.3.7, what the author writes to have it, where the contract is written down, and what is not here. For an App that lacks an operation, see the App's own issue there.
 
 "Here" means built, with tests on the real runtime. How far each part has been run with models is in [STATUS.md](../STATUS.md).
 

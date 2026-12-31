@@ -58,6 +58,7 @@ from pale_runner.hint import Hint
 from pale_runner.memory import FULL, KINDS, NONE, TRANSCRIPTS, Memory, MemorySpec, make_memory
 from pale_runner.report import LOADED
 from pale_runner.reactions import NEXT_MESSAGE, Interjection, Reactor
+from pale_runner import failures
 from pale_runner import wakeups as wake
 from pale_runner.screen import Screen
 from pale_runner.observations import Observation
@@ -288,6 +289,8 @@ class SessionSummary:
     # model not answering, a lost connection to an App. A session with faults
     # is not evidence about the agent, and the run ends with it (Faulted).
     faults: List[str] = field(default_factory=list)
+    # Each fault with the side it came from and what it said (failures.py).
+    failures: List[Dict[str, Any]] = field(default_factory=list)
     # Things the agent did that a grader may care about; they do not invalidate the run.
     notes: List[str] = field(default_factory=list)
 
@@ -416,11 +419,12 @@ class _Session:
             self._item("event", text=self.info.opening)
             self.echo(f"event: {self.info.opening}")
 
-    def _fault(self, ended_by: str, why: str, *faults: str) -> None:
+    def _fault(self, ended_by: str, why: str, *faults: str, said: str = "") -> None:
         """Something other than the agent failed. The session is over, whatever
         else would have ended it, and the run with it; the first failure is the
-        one they are said to have ended by."""
+        one they are said to have ended by. `said`: the failure's own words."""
         self.summary.faults += faults
+        self.summary.failures += [failures.of_fault(f"{self.session}:{fault}", said) for fault in faults]
         self.over = self.over or ended_by
         self.failure = self.failure or why
 
@@ -894,7 +898,9 @@ class _Session:
                 kind, what = ACCOUNT, "the model's server refused the key or the account"
             self._item("agent_error", error=f"{exc.__class__.__name__}: {exc}")
             self.echo(f"assistant: (the agent failed: {exc})")
-            self._fault(kind, f"{what}: {str(exc)[-300:]}", kind)
+            status = getattr(exc, "status", None)
+            self._fault(kind, f"{what}: {str(exc)[-300:]}", kind,
+                        said=(f"status {status}: " if status else "") + str(exc)[-300:])
             return
         if self.over:
             # The equipment failed during the turn.
@@ -1050,8 +1056,9 @@ def _run_session(run: "_Session", summaries: List["SessionSummary"], script: Opt
         if run.screen is not None:
             run.screen.open(run.session)  # every window anew, as the Apps now are
         run.run()
-    except WorldError:
+    except WorldError as exc:
         run.summary.faults.append("world_error")
+        run.summary.failures.append(failures.of_fault(f"{run.session}:world_error", str(exc)))
         run.summary.ended_by = "world_error"
         raise
     except Exception:
@@ -1300,15 +1307,22 @@ def run_task(
             kept_state.cleanup()
     ran = {s.session for s in summaries if s.ended_by}
     faults = [f"{s.session}:{fault}" for s in summaries for fault in s.faults]
+    failed = [one for s in summaries for one in s.failures]
     faults += [f"memory:{fault}" for fault in memory.faults()]
+    failed += [failures.of_fault(f"memory:{fault}") for fault in memory.faults()]
     # What the agent's own program kept during the run (harness.py), into the record.
     try:
         agent_state = agent.finish(evidence.dir)
     except Exception as exc:  # whatever a program left in its folder, the run that is over keeps its record
         agent_state = None
         faults.append(f"agent_state_not_kept: {exc.__class__.__name__}")
+        failed.append(failures.of_fault(faults[-1]))
     if status == "failed":
         faults.append("runner_error")
+        failed.append(failures.of_fault("runner_error", problem))
+    elif status == "stopped" and not failed:
+        # Stopped between sessions: an App that did not load, an event or a time barrier refused.
+        failed.append(failures.of_fault("world_error", problem))
     result = {
         "schema": "pale.run/0.1",
         "status": status,
@@ -1401,6 +1415,8 @@ def run_task(
         "clocks_at_end": clocks,
         # A run with faults is not evidence about the agent.
         "faults": faults,
+        # Each failure with the side it came from (environment, agent, gateway, user, runner) and what it said.
+        "failures": failed,
     }
     evidence.finish(result)
     return result
