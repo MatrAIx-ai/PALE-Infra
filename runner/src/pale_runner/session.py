@@ -354,6 +354,7 @@ class _Session:
         self.writes = 0
         self.calls_this_turn = 0
         # A session the agent set itself (wakeups.py) is opened by it.
+        self._changes_told = 0  # the changes the agent had made when it last wrote to the user
         self.summary = SessionSummary(session=session, at=self.info.at,
                                       opened_by=("agent" if session in task.scope and self.info.opened_by == "schedule"
                                                  else self.info.opened_by))
@@ -435,7 +436,9 @@ class _Session:
         self.summary.notifications += int(notification)
         self.messages.append({"role": "agent", "text": text})
         self._reply_delay()
-        event = AgentEvent(kind, text)
+        # Whether the agent has changed something in an App since it last wrote to the user (pale_user: fixed replies).
+        event = AgentEvent(kind, text, changed=self.summary.changes_committed > self._changes_told)
+        self._changes_told = self.summary.changes_committed
         if self.promised:
             # The task's script has the user write now: that is their answer to this message.
             said, entry = self.promised.pop(0)
@@ -984,7 +987,7 @@ def _prepare(task: UserTask, spec: WorldSpec, world: World, evidence: Evidence, 
     keep the state every later snapshot is compared with, and give the agent's
     memory the conversations from before the task, as far as it keeps
     conversations at all."""
-    world.start(list(spec.apps))
+    world.start(list(spec.apps), served=spec.served)
     wrong = version_problems(spec, world.app_versions())
     if wrong:
         raise WorldError("; ".join(wrong))
@@ -1326,6 +1329,8 @@ def run_task(
         "runtime": runtime_revision(runtime_root),
         "registry": world.registry_name(),
         "apps": list(spec.apps),
+        # The Apps that were services at an address, and where (served.py); no token is written.
+        **({"apps_served": {app: one.to_dict() for app, one in spec.served.items()}} if spec.served else {}),
         # The starting state meta.json names (LifePack); null in the draft layout.
         "snapshot": spec.workspace.get("snapshot"),
         # The folder the agent's own program kept, when it kept anything (`agent-state/`).

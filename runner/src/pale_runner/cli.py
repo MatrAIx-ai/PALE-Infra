@@ -278,10 +278,13 @@ def cmd_check(args: argparse.Namespace) -> int:
     with tempfile.TemporaryDirectory(prefix="pale-check-") as state:
         world = World(runtime, run_id="check", state_dir=state, registry=args.registry)
         try:
-            world.start(list(spec.apps))
+            world.start(list(spec.apps), served=spec.served)
             wrong_version = version_problems(spec, world.app_versions())
             if wrong_version:
                 raise FormatError(wrong_version)
+            for app, one in spec.served.items():
+                print(f"  {app} is served at {one.infra} (infra) and {one.agent} (agent)"
+                      + (", started by the runner" if one.start else ""))
             for app, load in spec.apps.items():
                 result = world.load(app, load, spec.start)
                 print(f"  loaded {app}: {result.get('loaded')} records")

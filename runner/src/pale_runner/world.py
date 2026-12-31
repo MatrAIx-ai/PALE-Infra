@@ -27,12 +27,15 @@ import hashlib
 import json
 import os
 import shutil
+import signal
 import subprocess
+import time
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
-from pale_runner.mcp import McpError, McpProcess
+from pale_runner.mcp import McpError, McpHttp, McpProcess
+from pale_runner.served import Served, launch
 
 try:  # Python 3.11+
     import tomllib
@@ -236,6 +239,10 @@ class World:
         self._can_advance: Dict[str, bool] = {}
         self._agent_tools: Dict[str, Dict[str, Any]] = {}
         self._routers: Dict[str, McpProcess] = {}
+        # The Apps that are services at an address (served.py), and those of them this run started.
+        self.served: Dict[str, Served] = {}
+        self._started: Dict[str, Any] = {}
+        self._served_versions: Dict[str, Any] = {}
 
     def registry_name(self) -> Optional[str]:
         """The registry in use, as a path inside the runtime checkout when it is one."""
@@ -252,7 +259,9 @@ class World:
 
     # -- starting and stopping ---------------------------------------------
 
-    def _open(self, app: str, role: str) -> McpProcess:
+    def _open(self, app: str, role: str) -> Any:
+        if app in self.served:
+            return self._open_served(self.served[app], role)
         argv = [self.node, str(self.server), "--app", app, "--role", role, "--run", self.run_id,
                 "--state-dir", str(self.state_dir), "--registry", str(self.registry)]
         process = McpProcess(argv, name=f"{app}/{role}", timeout=self.timeout, cwd=str(self.runtime_root))
@@ -263,21 +272,68 @@ class World:
             raise WorldError(str(exc)) from exc
         return process
 
-    def start(self, apps: Sequence[str]) -> None:
+    def _open_served(self, served: Served, role: str) -> McpHttp:
+        """A connection to an App that is a service. One the run started is
+        waited for: it is asked until it answers or its time is over."""
+        name = served.tokens[0 if role == "infra" else 1]
+        token = served.token(role)
+        if name and not token:
+            raise WorldError(f"App '{served.app}' is served with a token for its {role} connection, and the "
+                             f"variable {name} is not set")
+        connection = McpHttp(served.url(role), name=f"{served.app}/{role}", timeout=self.timeout, token=token)
+        child = self._started.get(served.app)
+        until = time.monotonic() + (served.ready if child is not None else 0)
+        while True:
+            try:
+                greeted = connection.initialize()
+                break
+            except McpError as exc:
+                gone = child is not None and child[0].poll() is not None
+                if gone or getattr(exc, "refused", False) or time.monotonic() >= until:
+                    said = self._served_output(served.app)
+                    raise WorldError(
+                        (f"the service of App '{served.app}' ended before it answered" if gone else str(exc))
+                        + (f". It printed: {said}" if said else "")) from exc
+                time.sleep(0.2)
+        if role == "infra":
+            self._served_versions[served.app] = (greeted.get("serverInfo") or {}).get("version") \
+                if isinstance(greeted, dict) else None
+        return connection
+
+    def _served_output(self, app: str) -> str:
+        child = self._started.get(app)
+        try:
+            return child[1].read_text(encoding="utf-8", errors="replace").strip()[-600:] if child else ""
+        except OSError:
+            return ""
+
+    def start(self, apps: Sequence[str], served: Optional[Dict[str, Served]] = None) -> None:
         """Open the Infra connection of every App. The first Infra connection
         creates the App's state for this run; Agent connections are opened by
-        `open_agent` once the task's data is loaded."""
+        `open_agent` once the task's data is loaded. An App of `served` is a
+        service at an address, started here when the task says how."""
         if self._infra:
             raise WorldError("the world is already started")
+        self.served = dict(served or {})
+        local = [app for app in apps if app not in self.served]
         if self.registry is None:
-            self.registry = find_registry(self.runtime_root, apps)
+            self.registry = find_registry(self.runtime_root, local)
         self.state_dir.mkdir(parents=True, exist_ok=True)
         self.apps = list(apps)
         try:
             for app in self.apps:
+                if app in self.served and self.served[app].start:
+                    try:
+                        self._started[app] = launch(self.served[app], self.run_id, self.state_dir)
+                    except OSError as exc:
+                        raise WorldError(f"the service of App '{app}' could not be started "
+                                         f"({self.served[app].start[0]}: {exc})") from exc
                 connection = self._open(app, "infra")
                 self._infra[app] = connection
                 self._can_advance[app] = any(t.get("name") == ADVANCE for t in connection.list_tools())
+        except McpError as exc:
+            self.close()
+            raise WorldError(str(exc)) from exc
         except Exception:
             self.close()
             raise
@@ -287,7 +343,9 @@ class World:
         if self.registry is None:
             raise WorldError("the world is not started")
         listed = json.loads(self.registry.read_text(encoding="utf-8")).get("apps") or []
-        return {item.get("app_id"): item.get("version") for item in listed if isinstance(item, dict)}
+        versions = {item.get("app_id"): item.get("version") for item in listed if isinstance(item, dict)}
+        # A served App is not the registry's: its version is what the service said of itself.
+        return {**versions, **self._served_versions}
 
     def open_agent(self) -> None:
         """Open the Agent connections and read which tools the policy allows."""
@@ -370,6 +428,19 @@ class World:
         for connection in list(self._routers.values()) + list(self._agent.values()) + list(self._infra.values()):
             connection.close()
         self._routers, self._agent, self._infra = {}, {}, {}
+        # The services this run started are ended, each with what it started.
+        for child, _ in self._started.values():
+            if child.poll() is None:
+                try:
+                    os.killpg(child.pid, signal.SIGTERM)
+                    child.wait(timeout=5)
+                except (OSError, subprocess.TimeoutExpired):
+                    try:
+                        os.killpg(child.pid, signal.SIGKILL)
+                    except OSError:
+                        pass
+                    child.wait(timeout=5)
+        self._started = {}
 
     # -- Infra operations ---------------------------------------------------
 

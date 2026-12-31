@@ -305,6 +305,23 @@ def record(environment) -> str:
     return "".join(path.read_text() for path in sorted(environment.out.glob("*.jsonl")))
 
 
+# The memory every agent of Harbor's is given unless the run names one: all of the earlier sessions, held to
+# what Harbor can hand its agent in one turn.
+LIMITED = f"--memory full --memory-option limit={commands.MEMORY_LIMIT}"
+
+
+def test_a_turns_text_that_harbor_cannot_hand_over_is_said_and_not_tried(harbor, monkeypatch):
+    """Harbor gives its agent the text as one value of the environment, which the system holds to about
+    128 kB; a longer one would fail in `docker` with "Argument list too long"."""
+    monkeypatch.setattr(commands, "TOLD_AT_MOST", 40)
+    agent, environment = harbor()
+    whole(agent, environment)
+    assert environment.result["status"] == "stopped" and agent._inner.told == []
+    assert "Harbor gives its agent a turn's text as one value of the environment, which holds 40 at most" in \
+        environment.result["problem"]
+    assert "--memory-option limit=<characters>" in environment.result["problem"]
+
+
 def test_a_turn_that_fails_in_harbors_agent_is_tried_again_like_any_agents(harbor):
     agent, environment = harbor(fail_at=(2,))
     (context,) = whole(agent, environment)
@@ -434,7 +451,7 @@ def test_harbors_agents_are_made_by_harbor_with_the_runners_mcp_server(tmp_path,
     (server,) = inner.mcp_servers
     assert (server.name, server.transport, server.command, server.args) == (
         "pale", "stdio", "python3", ["/pale/runner/src/pale_runner/bridge.py", "/tmp/pale-turns/pale-tools/s"])
-    assert agent._spec == "outside:harbor:hermes" and agent._runner_options == "--memory full"
+    assert agent._spec == "outside:harbor:hermes" and agent._runner_options == LIMITED
     # Of Hermes's own toolsets only the runner's MCP server's is on, unless the run says otherwise:
     # the task's tools are the agent's only way to act.
     assert inner.options.toolsets == "mcp-pale"
@@ -445,7 +462,7 @@ def test_harbors_agents_are_made_by_harbor_with_the_runners_mcp_server(tmp_path,
     # Its own timers too: they wait on the machine's clock, and the task's wake-up tool is the runner's.
     assert {"ScheduleWakeup", "CronCreate", "RemoteTrigger"} <= set(code.options.disallowed_tools.split(","))
     # An agent Harbor cannot resume is told everything each turn; and a memory that was asked for is kept.
-    assert PaleAgent(tmp_path, "openai/gpt-4.1", harness="harbor:mini-swe-agent")._runner_options == "--memory full"
+    assert PaleAgent(tmp_path, "openai/gpt-4.1", harness="harbor:mini-swe-agent")._runner_options == LIMITED
     assert PaleAgent(tmp_path, "openai/gpt-4.1", harness="harbor:hermes",
                      runner_options="--memory transcripts")._runner_options == "--memory transcripts"
 

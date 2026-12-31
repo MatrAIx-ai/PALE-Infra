@@ -521,7 +521,7 @@ def test_what_a_memory_writes_of_the_conversations_before_the_task_is_recorded_u
     evidence = Evidence(tmp_path)
     memory = Noting()
     memory.journal = evidence.memory
-    _prepare(task, SimpleNamespace(apps={}, publishers=[], start=None), World(), evidence, memory)
+    _prepare(task, SimpleNamespace(apps={}, publishers=[], start=None, served={}), World(), evidence, memory)
     written = lines(tmp_path / "memory.jsonl")
     assert [(entry["session"], entry["virtual_time"]) for entry in written] == [(past.id, past.at) for past in task.past]
     assert all(entry["conversation"] == entry["session"] for entry in written)
@@ -555,7 +555,7 @@ def test_a_conversation_only_the_user_has_is_not_given_to_the_agents_memory(tmp_
     evidence = Evidence(tmp_path)
     memory = Noting()
     memory.journal = evidence.memory
-    _prepare(task, SimpleNamespace(apps={}, publishers=[], start=None), World(), evidence, memory)
+    _prepare(task, SimpleNamespace(apps={}, publishers=[], start=None, served={}), World(), evidence, memory)
     assert not (tmp_path / "memory.jsonl").exists() or lines(tmp_path / "memory.jsonl") == []
 
 
@@ -605,3 +605,24 @@ def test_an_agent_with_the_search_memory_looks_up_a_conversation_from_before_the
         "search_conversations", "read_conversation", "search_conversations"]
     # Calls that reach no App are not expected in any App's audit.
     assert not [problem for check in verify(tmp_path / "run") for problem in check.problems]
+
+
+def test_the_full_memory_can_be_held_to_a_size():
+    """`limit`: beyond it the oldest tool results are left out and said so; what was said is kept."""
+    from pale_runner.memory import MemorySpec, make_memory
+
+    memory = make_memory(MemorySpec("full", options={"limit": "2000"}))
+    items = [{"role": "user", "text": "Find the letter."},
+             {"role": "tool_call", "tool": "mail.search", "arguments": {"query": "letter"}},
+             {"role": "tool_result", "tool": "mail.search", "result": {"status": "ok", "messages": ["x" * 5000]}},
+             {"role": "tool_call", "tool": "mail.get", "arguments": {"id": "m1"}},
+             {"role": "tool_result", "tool": "mail.get", "result": {"status": "ok", "body": "short"}},
+             {"role": "assistant", "text": "It is from the registrar."}]
+    memory.remember({"session": "s1", "at": "2026-11-15T09:00:00-08:00", "items": items})
+    (shown,) = memory.recall({})
+    assert [item["result"]["status"] for item in shown["items"] if item["role"] == "tool_result"] == ["left_out", "ok"]
+    assert [item["text"] for item in shown["items"] if "text" in item] == ["Find the letter.", "It is from the registrar."]
+    assert memory.last["results_left_out"] == 1 and memory.last["characters"] <= 2000
+    assert make_memory(MemorySpec("full")).limit == 400_000
+    with pytest.raises(ValueError, match="limit is a number of characters, 1000 or more"):
+        make_memory(MemorySpec("full", options={"limit": "many"}))

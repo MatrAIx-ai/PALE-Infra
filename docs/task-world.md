@@ -224,6 +224,8 @@ due:
 - This is the form the public repository's reminders App describes for itself (its pull request #191: "a runner reads `data.reminders` from `env.snapshot`, selects the due ones and applies the fire event for each at its own time"). The example above is that App's. Tried once against it at the pull request's head of 2026-12-14, with its own example data and no agent: of its two waiting reminders, the one at 17:30 came out `delivered` and the one at 23:00, inside the phone's Sleep hours, `silenced`, each at its own time, and neither was fired again a day later. The App is not merged, so the tests here use the pinned Apps, with Calendar's entries as the records and a mail as what is fired; a reminder the agent sets has not been run against that App.
 - Not here: a session the user opens because a reminder reached them. Give that session with `optional: true` and let the task's `event_script` say through `opens` whether and when it is held, from the same state (above).
 
+**An App that is a service.** An App is a process the runner starts, unless the timeline says where it is served: `served` names, for an App, the addresses of its two connections over HTTP, and optionally the command that starts it ([served-apps.md](served-apps.md)). The address is this machine's or one beside it.
+
 **A screen for the agent.** Where the task is about doing a thing by hand in an App's own page, name the App under `screen`; the agent then sees its page and works it with a pointer and keys, and each call is recorded with the requests it caused in the App. [screen.md](screen.md) has the tools, the record and what the machine needs.
 
 ```yaml

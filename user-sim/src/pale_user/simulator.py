@@ -100,6 +100,7 @@ class SimState:
     answered: List[str] = field(default_factory=list)
     # How often each fixed reply of the task's script (`replies`) has answered.
     reply_uses: Dict[str, int] = field(default_factory=dict)
+    last_fixed: Dict[str, str] = field(default_factory=dict)  # per session, the rule that gave the last reply
 
     def to_dict(self) -> Dict[str, Any]:
         data = asdict(self)
@@ -484,13 +485,26 @@ class Simulator:
         away = info.opened_by != "user" and goal.when_away == "ignore"
         rule = None if away else next((rule for rule in rules if state.reply_uses.get(rule.id, 0) < rule.max_uses
                                        and rule.matches(message)), None)
+        # Not the same reply again to a message that asks nothing and reports nothing done. In the adapter a
+        # rule answers what the assistant chose to send (`chat.send`), and the assistant ends its work when
+        # it likes. Here every text that ends a turn is a message, so a rule that matches anything would
+        # answer the assistant's "you're welcome" as well, and that answer the next, until the uses or the
+        # turns ran out. The rule answers again once the assistant asks something or has changed something
+        # in an App, or after another rule has answered.
+        again = (rule is not None and state.last_fixed.get(session) == rule.id and "?" not in message
+                 and not event.changed)
+        if again:
+            rule = None
         if rule is not None:
             state.reply_uses[rule.id] = state.reply_uses.get(rule.id, 0) + 1
+            state.last_fixed[session] = rule.id
             return self._as_written(state, session, event, rule.id, rule.text)
         state.turn_index += 1
         now = self.clock.now()
         state.transcripts.setdefault(session, []).append({"role": "assistant", "text": message})
         reason = ("the user is away in this session" if away else
+                  "the only fixed reply that matches is the one last given, and this message asks nothing and "
+                  "follows no change in an App" if again else
                   "no fixed reply of the task's script matches this message and has uses left")
         log = {"schema": LOG_SCHEMA, "session": session, "index": state.turn_index,
                "at": now.isoformat() if now else None,
