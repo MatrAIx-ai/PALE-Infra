@@ -43,6 +43,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
+from pale_runner import failures
 from pale_runner.harness import shown_spec
 from pale_runner.grading import GRADE
 from pale_runner.verify import verify
@@ -166,6 +167,8 @@ def run_row(run: Path) -> Dict[str, Any]:
             usage[key] = round(usage.get(key, 0) + value, 6)
     row["usage"] = usage
     row["clean"] = summary["status"] == "completed" and not row["faults"] and row["verified"]
+    # Whose failure it was, each side once (failures.py); a record that does not verify is the runner's.
+    row["failed"] = failures.sources(failures.of_run(summary)) or ([] if row["verified"] else [failures.RUNNER])
     row["hinted"] = bool(summary.get("hinted"))
     budget = summary.get("budget") or {}
     row["budget_exhausted"] = budget.get("exhausted")
@@ -273,6 +276,9 @@ def summarize(out: Any) -> Dict[str, Any]:
             group["budget_not_measured"] = len([r for r in rows if r["budget_not_measured"]])
             # Runs the agent's model ended by never giving a step in the JSON loop's
             # form: faults, and not counted, but about the model, not an outage.
+            # The runs that are not clean, counted by the side that failed: {"gateway": 3, "environment": 1}.
+            group["failed"] = {side: count for side in failures.SOURCES
+                               if (count := len([r for r in rows if not r["clean"] and side in r["failed"]]))}
             group["format_faults"] = len([r for r in rows if any(f.endswith(":agent_format") for f in r["faults"])])
             kinds = {r["hinted"] for r in rows}
             group["hinted"] = kinds.pop() if len(kinds) == 1 else "mixed" if kinds else False
@@ -330,9 +336,14 @@ def render(summary: Dict[str, Any]) -> str:
             after.append(f"  step format: {group['task']} / {group['agent']}: in {group['format_faults']} run(s) the "
                          "agent's model never gave a step in the JSON loop's form (agent_format); these are faults and "
                          "not counted, but they are the model's, not an outage")
+        if group.get("failed"):
+            after.append(f"  failed: {group['task']} / {group['agent']}: of {group['runs']} run(s), "
+                         + ", ".join(f"{count} on the side of the {side}" for side, count in group["failed"].items())
+                         + " (docs/running.md)")
         for row in group["rows"]:
             if not row["clean"]:
-                after.append(f"  not clean: {row['run']}: {row['why_not_clean']}")
+                side = f" [{', '.join(row['failed'])}]" if row.get("failed") else ""
+                after.append(f"  not clean{side}: {row['run']}: {row['why_not_clean']}")
         after += [f"  not made:  {run} (see {ERROR} there)" for run in group["not_made"]]
     widths = [max(len(line[i]) for line in table) for i in range(len(head))]
     out = ["  ".join(cell.ljust(width) for cell, width in zip(line, widths)).rstrip() for line in table]

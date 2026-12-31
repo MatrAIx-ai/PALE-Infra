@@ -2,6 +2,20 @@
 
 This infrastructure has one version number. A release is the tag `vX.Y.Z` on `main`, and `pale-run --version` says which one you have. Before 1.0, the middle number goes up when a task, a record or a command made for the version before may no longer work as it was.
 
+## 0.3.7 (2026-12-31)
+
+A run or a grade that fails says whose failure it was. A task and a record of 0.3.6 are read as before.
+
+**Added**
+
+- `failures` in `run.json` and in `grade.json`: each failure with its side (`environment`, `agent`, `gateway`, `user`, `verifier`, `runner`), the session, what failed in a sentence, what the failure itself said, and the file of the record to open. `pale-run run` and `pale-run grade` print them a line each, and Harbor gets them in `metadata.pale`. [docs/running.md](docs/running.md)
+- The batch summary counts the runs that are not clean by the side that failed, for each task and agent.
+- A task made by `pale-run adopt` from a package whose verifier asks a model of its own is graded through Harbor: its image has the Python packages the package's own image pins, and `PALE_JUDGE` given to Harbor's verifier reaches the package's verifier. [docs/adopt.md](docs/adopt.md)
+
+**Changed**
+
+- A judge whose server does not answer leaves its item open as a failure of the gateway. It was reported as a check of the task that broke.
+
 ## 0.3.6 (2026-12-30)
 
 An App can be a service reached over HTTP, and two faults found when packages built on the public adapter were run with an agent of Harbor's are fixed. A task and a record of 0.3.5 are read as before.

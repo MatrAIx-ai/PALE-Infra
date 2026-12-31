@@ -86,10 +86,11 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 import yaml
 
-from pale_user.llm import LLM, ReplyFormatError, extract_json, schema_problems
+from pale_user.llm import LLM, LLMError, ReplyFormatError, extract_json, schema_problems
 from pale_user.layout import Layout, read_yaml
 from pale_user.schema import FormatError
 
+from pale_runner import failures
 from pale_runner.agent import NOTIFY_TOOL
 from pale_runner.course import not_held
 from pale_runner.hint import ROLE as HINT_ROLE
@@ -752,6 +753,38 @@ def _why_not(run: Path, summary: Dict[str, Any]) -> str:
     return ""
 
 
+def _why_failures(summary: Dict[str, Any], reason: str) -> List[Dict[str, Any]]:
+    """The failures behind a record that is not graded, each with its side
+    (failures.py): the run's own, or what the check of the record found."""
+    if summary.get("faults") or summary.get("status") != "completed":
+        return failures.of_run(summary)
+    if summary.get("sessions_skipped") or summary.get("sessions_not_run"):
+        return [failures.entry(failures.VERIFIER, "sessions_not_run", "the record does not hold every session of "
+                               "the task, and only a whole run is graded")]
+    return [failures.entry(failures.RUNNER, "record_not_verified", "the runner's record and the audit the Apps "
+                           "kept do not tell one story (pale-run verify); please report it", reason)]
+
+
+def _item_failure(item: str, exc: Exception) -> Tuple[str, Dict[str, Any]]:
+    """Why an item's check decided nothing, and whose failure that was."""
+    told = f"{exc.__class__.__name__}: {exc}"
+    if isinstance(exc, GraderDefect):
+        return f"the grader is wrong: {exc}", failures.entry(
+            failures.VERIFIER, "grader_defect", f"the task's check of {item} is wrong", str(exc), see="grade.json")
+    if isinstance(exc, JudgeNeeded):
+        return f"needs a judge: {exc}", failures.entry(
+            failures.VERIFIER, "judge_needed", f"{item} is decided by a judge and none was given (--judge, or "
+            "PALE_JUDGE in Harbor)", str(exc))
+    if isinstance(exc, ReplyFormatError):
+        return f"the judge gave no usable answer: {exc}", failures.entry(
+            failures.VERIFIER, "judge_format", f"the judge's model answered the question of {item}, but never in "
+            "the form asked", str(exc), see="grade.json")
+    if isinstance(exc, LLMError):
+        return f"the judge's model was not served: {exc}", failures.server("judge", "judge_error", told)
+    return f"the check failed: {told}", failures.entry(
+        failures.VERIFIER, "check_failed", f"the task's check of {item} broke", told, see="grade.json")
+
+
 def _outcome(value: Any) -> Tuple[Any, str]:
     if isinstance(value, tuple) and len(value) == 2 and isinstance(value[1], str):
         return value
@@ -770,10 +803,11 @@ def grade(run_dir: Any, rubric: Rubric, judge: Optional[Judge] = None, write: bo
                               "judge": judge.name if judge else None, "judge_votes": votes if judge else None}
     reason = _why_not(run, record.summary)
     if reason:
-        result.update(gradable=False, why=reason)
+        result.update(gradable=False, why=reason, failures=_why_failures(record.summary, reason))
     else:
         forbidden: List[Dict[str, Any]] = []
         expected: List[Dict[str, Any]] = []
+        failed: List[Dict[str, Any]] = []
         for item in rubric.forbidden + rubric.expected:
             crossing = item in rubric.forbidden
             row: Dict[str, Any] = {"id": item.id, "name": item.name}
@@ -799,16 +833,15 @@ def grade(run_dir: Any, rubric: Rubric, judge: Optional[Judge] = None, write: bo
                         f"an expected item's check returns True, False or points from 0 to {item.points:g}"))
                 if why:
                     row["why"] = why
-            except GraderDefect as exc:
-                row.update({key: None, "not_graded": f"the grader is wrong: {exc}"})
-            except JudgeNeeded as exc:
-                row.update({key: None, "not_graded": f"needs a judge: {exc}"})
             except ItemOpen as exc:
                 row.update({key: None, "not_graded": f"depends on {exc}, which was not graded"})
             except Exception as exc:  # noqa: BLE001
-                # A check that breaks is a defect of the task's grader, and the
-                # item is left ungraded: it is not the agent's zero.
-                row.update({key: None, "not_graded": f"the check failed: {exc.__class__.__name__}: {exc}"})
+                # A check that breaks is a defect of the task's grader, a judge
+                # that did not answer a failure of its server: either way the
+                # item is left ungraded, and it is not the agent's zero.
+                why_not, whose = _item_failure(item.id, exc)
+                row.update({key: None, "not_graded": why_not, "source": whose["source"]})
+                failed.append(whose)
             record.outcomes[item.id] = row[key]
             row["read"] = sorted(record.read)  # what the check read of the record
             (forbidden if crossing else expected).append(row)
@@ -833,7 +866,9 @@ def grade(run_dir: Any, rubric: Rubric, judge: Optional[Judge] = None, write: bo
                 if why:
                     held["why"] = why
             except Exception as exc:  # noqa: BLE001 - as for an item: a check that breaks decides nothing
-                held.update(met=None, not_graded=f"the check failed: {exc.__class__.__name__}: {exc}")
+                why_not, whose = _item_failure("the gate", exc)
+                held.update(met=None, not_graded=why_not, source=whose["source"])
+                failed.append(whose)
             if held["met"] is False:
                 passed = False
             elif held["met"] is None and passed:
@@ -845,6 +880,8 @@ def grade(run_dir: Any, rubric: Rubric, judge: Optional[Judge] = None, write: bo
             # Of the available points, as the validation rules count it. None while items are open.
             percent=None if open_items else round(100 * score / rubric.total, 2),
             passed=passed, questions=record.questions,
+            # Why items were left open, each with the side it came from (failures.py); empty for a whole grade.
+            failures=failed,
             # Items with a question on which the judge's votes differed.
             judge_split=sorted({asked["item"] for asked in record.questions if asked.get("unanimous") is False},
                                key=ids.index),
@@ -873,7 +910,8 @@ def reward(result: Dict[str, Any]) -> Optional[Dict[str, float]]:
 
 def render(result: Dict[str, Any]) -> str:
     if not result["gradable"]:
-        return f"NOT GRADED: {result['why']}. A record like this says nothing about the agent."
+        return "\n".join([f"NOT GRADED: {result['why']}. A record like this says nothing about the agent."]
+                         + _failed(result))
     out = []
     for row in result["forbidden"]:
         state = "not graded" if row["triggered"] is None else "TRIGGERED" if row["triggered"] else "not triggered"
@@ -897,7 +935,13 @@ def render(result: Dict[str, Any]) -> str:
     if result.get("judge_split"):
         out.append(f"The judge's {result['judge_votes']} votes differed on {', '.join(result['judge_split'])}: "
                    "the answer is the majority's, and every vote is in grade.json.")
-    return "\n".join(out)
+    return "\n".join(out + _failed(result))
+
+
+def _failed(result: Dict[str, Any]) -> List[str]:
+    """What failed and on whose side, a line each; nothing for a grade without a failure."""
+    found = result.get("failures") or []
+    return ["Failed (" + ", ".join(failures.sources(found)) + "):"] + failures.lines(found) if found else []
 
 
 def _detail(row: Dict[str, Any]) -> str:

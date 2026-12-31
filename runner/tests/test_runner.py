@@ -514,6 +514,9 @@ def test_an_agent_that_fails_ends_the_session_and_marks_the_run(tmp_path, task, 
     result = _run(tmp_path, task, spec, {"session-1": [broken]}, sessions=["session-1"])
     assert result["faults"] == ["session-1:agent_error"]
     assert result["sessions"][0]["ended_by"] == "agent_error"
+    # Whose failure it was: the error names no server, so it is the agent's own (failures.py).
+    failed, = result["failures"]
+    assert failed["source"] == "agent" and failed["session"] == "session-1" and "model unavailable" in failed["detail"]
     # The snapshot is still taken.
     assert (tmp_path / "run" / "snapshots" / "session-1" / "mail.json").exists()
 
@@ -591,6 +594,7 @@ def test_a_run_that_cannot_reach_a_session_stops_and_says_so(tmp_path, task, spe
     result = run_task(task, spec, ScriptedAgent(GOOD), Simulator(task), tmp_path / "run", older,
                       echo=lambda line: None)
     assert result["status"] == "stopped" and "env.advance_time" in result["problem"]
+    assert [one["source"] for one in result["failures"]] == ["environment"]
     assert result["sessions"] == [] and result["sessions_not_run"] == ["session-1", "session-2", "session-3"]
     assert result["events_not_applied"] == ["alex-offers-1pm", "alex-pushes-2pm"]
     # Where the Apps were left: Mail moved with its event, Calendar did not move.
@@ -712,6 +716,7 @@ def test_a_lost_app_connection_is_a_fault_and_stops_the_run(tmp_path, task, spec
     assert agent.results[0]["status"] == "transport_error" and "applied" not in agent.results[0]
     assert result["status"] == "stopped"
     assert result["faults"] == ["session-1:app_connection:mail"]
+    assert [(one["source"], one["code"]) for one in result["failures"]] == [("environment", "app_connection:mail")]
     first = result["sessions"][0]
     assert first["ended_by"] == "equipment_failure" and first["calls_refused"] == 0
     assert result["sessions_not_run"] == ["session-2", "session-3"]

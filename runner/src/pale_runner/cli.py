@@ -116,6 +116,7 @@ from pale_runner.memory import OWN as MEMORY_OWN
 from pale_runner.session import MEMORY_FULL, MEMORY_NONE, MEMORY_TRANSCRIPTS, RunOptions, run_task
 from pale_runner.reactions import NEXT_MESSAGE, takes, takes_problems, tool_problems
 from pale_runner.timeline import TIMELINE, Scheduler, UserView, load_world, look_problems, version_problems
+from pale_runner import failures
 from pale_runner.world import World, WorldError, default_runtime, runtime_revision
 
 
@@ -548,8 +549,13 @@ def _outcome(result: dict) -> List[str]:
     if budget.get("turns_not_measured"):
         out.append(f"budget not fully kept: the agent did not report these for every turn: "
                    f"{budget['turns_not_measured']}")
+    failed = failures.of_run(result)
+    if failed:
+        out.append("FAILED on the side of: " + ", ".join(failures.sources(failed))
+                   + (" (the run is not evidence about the agent)" if result["faults"] else ""))
+        out += failures.lines(failed)
     if result["faults"]:
-        out.append(f"faults (the run is not evidence about the agent): {result['faults']}")
+        out.append(f"faults: {result['faults']}")
         if any(fault.endswith(":agent_format") for fault in result["faults"]):
             out.append("agent_format: the agent's model answered, but never with a step in the JSON loop's form; "
                        "this is the model's, not an outage (docs/running.md)")

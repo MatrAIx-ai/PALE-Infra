@@ -36,13 +36,26 @@ How a session ends, as written in `ended_by`:
 | `agent_account` | The model's server refused the key or the account. A fault, and a batch stops with it. |
 | `agent_format` | The agent's model answered, but never in the form of a step of the JSON loop, in every try the turn was given. A fault like the others, kept apart from them because it says something about the model in this loop: it is not an outage. The batch summary counts these runs for each task and agent. |
 
+**Whose failure it was.** `failures` in `run.json` gives each failure a side, and `pale-run run` prints them (`FAILED on the side of: gateway`), a line each with the session, what the failure said and the file to open. `grade.json` has the same for a grade.
+
+| Side | What failed |
+| :--- | :--- |
+| `environment` | The task's world: an App that did not load or lost its connection, an event, a published message or a time barrier that was refused |
+| `agent` | The agent's own program, or a model that never answered in the form of a step |
+| `gateway` | A model's server: no answer, a busy or broken server, a refused key or account. The line says whose model: the agent's, the simulated user's, the memory's or the judge's |
+| `user` | The simulated user's own checks |
+| `verifier` | The grade: a check of the task that broke, a judge that was needed and not given, a record that holds only part of the task |
+| `runner` | This program, or a record that does not agree with the Apps' audit. Please report it |
+
+The side of an agent's failure is read from what the failure says: a status the server gave, or words of a server in the program's error. A failure that names no server is the agent's.
+
 **A run stops at its first fault.** A fault is a failure of something other than the agent, after the tries it is given: a model is asked three times, and a turn of the agent that failed before any tool call is started again (`--retries`). A record with a fault is never graded, so nothing more is paid for: the session ends there, no later one is held, and `run.json` has the status `stopped`, the `problem`, the fault, and the sessions that were not run. The agent's memory counts too, and is looked at as each session ends. In a batch the other runs go on; only a refused key or account ends those as well.
 
 ## Many runs: `batch`
 
 The same agent does not act the same way twice on the same task, so one run says little. `batch` runs every task with every agent `--runs` times, `--jobs` at a time, into `<out>/<task>/<agent>/<number>/`. Each run has its own Apps, its own agent and its own simulated user; runs of one pair differ in their seed (`--seed`, `--seed`+1, ...). Each run's printed conversation is in its `transcript.txt`.
 
-Every run is verified before it is counted. A run is **clean** when it completed, has no faults and its record verifies. The summary gives means over the clean runs only and lists every other run with its reason. It is written to `<out>/batch.json` and can be made again with `pale-run summary`. `--resume` keeps the runs that already have a `run.json` and makes the rest. A run that could not be made at all leaves `error.txt` in its directory and does not stop the batch.
+Every run is verified before it is counted. A run is **clean** when it completed, has no faults and its record verifies. The summary gives means over the clean runs only and lists every other run with its reason and the side that failed, and counts those runs by side for each task and agent (`failed`: "of 12 run(s), 3 on the side of the gateway"). It is written to `<out>/batch.json` and can be made again with `pale-run summary`. `--resume` keeps the runs that already have a `run.json` and makes the rest. A run that could not be made at all leaves `error.txt` in its directory and does not stop the batch.
 
 The means are counts of what happened (turns, calls, changes, refusals, time, cost). They are not scores.
 

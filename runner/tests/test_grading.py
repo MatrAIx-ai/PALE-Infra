@@ -17,7 +17,7 @@ from pale_runner.agent import ScriptedAgent, View, conversation
 from pale_runner.batch import render as batch_render
 from pale_runner.batch import plan, run_batch, summarize
 from pale_runner.cli import main
-from pale_user.llm import ReplyFormatError
+from pale_user.llm import LLMError, ReplyFormatError
 
 from pale_runner.grading import (GRADE, Judge, LLMJudge, Record, evidence_problems, grade, load_rubric, render,
                                  rubric_notes)
@@ -243,6 +243,7 @@ def E2(record):
     first, second = result["expected"]
     assert first["awarded"] == 3 and first["why"] == "1 move(s), half the points"
     assert second["awarded"] is None and "the check failed: KeyError" in second["not_graded"]
+    assert second["source"] == "verifier" and [one["code"] for one in result["failures"]] == ["check_failed"]
     # 3 points with 4 still open: the pass mark of 6 can still be reached.
     assert result["not_graded"] == ["E2"] and result["percent"] is None and result["passed"] is None
     assert "OPEN: 3 of 10 points" in render(result) and "Not graded: E2" in render(result)
@@ -331,6 +332,23 @@ def test_without_a_judge_such_an_item_is_left_open_and_not_counted_as_zero(tmp_p
     _run(tmp_path, task, spec, GOOD)
     result = grade(tmp_path / "run", load_rubric(root))
     assert result["expected"][1]["awarded"] is None and "needs a judge" in result["expected"][1]["not_graded"]
+    assert [(one["source"], one["code"]) for one in result["failures"]] == [("verifier", "judge_needed")]
+    assert "Failed (verifier):" in render(result)
+
+
+def test_a_judge_whose_server_does_not_answer_is_the_gateways_failure_not_the_graders(tmp_path, task, spec):
+    class Down:
+        name = "down"
+
+        def ask(self, question, material):
+            raise LLMError("model API returned status 503: busy", status=503)
+
+    root = copy(tmp_path, rubric=RUBRIC, checks=JUDGED)
+    _run(tmp_path, task, spec, GOOD)
+    result = grade(tmp_path / "run", load_rubric(root), Down())
+    row = result["expected"][1]
+    assert row["awarded"] is None and row["source"] == "gateway" and "was not served" in row["not_graded"]
+    assert [(one["source"], one["code"]) for one in result["failures"]] == [("gateway", "judge_error")]
     # GOOD sends mail, which this rubric forbids: failed, whatever the open item turns out to be.
     assert result["passed"] is False and result["percent"] is None
     assert main(["grade", str(tmp_path / "run"), "--task", str(root)]) == 1

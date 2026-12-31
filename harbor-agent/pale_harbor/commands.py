@@ -391,6 +391,8 @@ def summary(run: Optional[Mapping[str, Any]], code: int) -> Dict[str, Any]:
     written = int(totals.get("cache_creation_input_tokens", 0))  # input as well, at its own price
     out: Dict[str, Any] = {"metadata": {"pale": {
         "record": RECORD, "exit": code, "status": run.get("status"), "faults": run.get("faults") or [],
+        # Each failure with its side (environment, agent, gateway, user, runner) and what it said.
+        "failures": run.get("failures") or [], "problem": run.get("problem"),
         "sessions": len(run.get("sessions") or []), "sessions_not_run": run.get("sessions_not_run") or [],
         "agent": run.get("agent")}}}
     if "input_tokens" in totals or cached or written:
